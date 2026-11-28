@@ -855,7 +855,9 @@ Do not expose metrics endpoints publicly without access restrictions.
 
 **Purpose**
 
-Provide a simple physical-library attendance workflow. A student taps/scans their university ID card at a registered attendance station when entering the library. The next valid scan of the same student's card records their exit from the active visit. This module records attendance only; it does not check out books, renew loans, or create Koha circulation transactions.
+Provide a physical-library attendance workflow. A student checks in at a registered station, and the next valid identification at that same department checks them out. This module records attendance only. It does not check out books, renew loans, or create Koha circulation transactions.
+
+The first slice is `docs/superpowers/specs/2026-11-28-attendance-kiosk-design.md`. Students type their Koha card number. The server looks that number up in Koha and decides check-in or check-out. NFC hardware, stored card credentials, and operating-system kiosk lockdown remain later slices. Where this module's NFC bullets differ from that spec, the spec is the one to build first.
 
 **Student-facing kiosk workflow**
 
@@ -895,7 +897,7 @@ Provide a simple physical-library attendance workflow. A student taps/scans thei
 
 - Store check-in/check-out timestamps in timezone-aware fields and render them in the university-approved timezone (default `Asia/Manila` only after institutional confirmation).
 - Record the physical department/location and registered kiosk device for each event.
-- Define the active-visit uniqueness rule with the university: initially enforce no more than one open visit per student per configured library/department scope, with an explicit policy for a student who scans at a different department while already checked in elsewhere.
+- One student has at most one open visit across all five departments. A later identification in that same department checks them out. An identification in a different department is refused, the open visit stays open, and staff see an exception.
 - If a student forgets to scan out, keep the visit visibly marked as **open / needs review**. Do not silently invent a checkout timestamp. Authorized staff may close/correct the visit with a reason, recorded actor, and audit history.
 - Define operating-hours handling, overnight visits, holidays, duplicate taps, card replacement, student withdrawal/deactivation, and network outage procedures before production.
 - During a network outage, do not claim a scan has been recorded unless the server has durably acknowledged it. An offline queue may be considered only after a separately designed, encrypted, tamper-resistant synchronization and conflict-resolution workflow is approved; it is not part of the initial pilot.
@@ -1018,10 +1020,10 @@ Give authorized library administrators and department heads a reliable view of l
 ### 7.5 Student library entry/exit attendance
 
 1. A library staff member signs in through the normal ULMS authentication flow and opens the attendance kiosk control page with the required permission.
-2. Staff selects the registered kiosk station and department/location, verifies the NFC reader is online, and activates Locked Attendance Mode.
-3. The backend creates a scoped kiosk session tied to the registered device. The managed operating-system kiosk profile keeps the device in the attendance application; the ULMS route itself exposes no staff navigation.
-4. A student taps the approved university ID card. The reader adapter submits the credential token and an idempotency identifier to the FastAPI attendance endpoint over HTTPS.
-5. FastAPI validates the device session, reader request, credential mapping, student status, and applicable visit policy. It does not trust a student ID typed by the browser or frontend state alone.
+2. Staff selects the registered kiosk station and department/location and activates Locked Attendance Mode.
+3. The backend creates a scoped kiosk session tied to the registered device. The ULMS route exposes no staff navigation. A managed operating-system kiosk profile is still required on the real machine and is not part of the first slice.
+4. A student types their Koha card number. The station submits that number and an idempotency identifier to the FastAPI attendance endpoint over HTTPS.
+5. FastAPI validates the kiosk session, looks up the card number in Koha, and applies the visit rules on the server. The browser does not decide whether the submit is a check-in or a check-out.
 6. In one PostgreSQL transaction, the backend creates a check-in when no permitted open visit exists, or records check-out when the student has an open visit. Database constraints/locking prevent concurrent duplicate state transitions.
 7. The backend durably stores the event/visit transition and returns a minimal status response. Only then does the kiosk display “Checked in” or “Checked out” and return to the ready screen.
 8. Invalid, unknown, revoked, duplicated, or conflicting scans are rejected safely. The kiosk shows a generic message; detailed diagnostics are available only to authorized staff.
