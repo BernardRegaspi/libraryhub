@@ -12,7 +12,7 @@ from alembic import op
 from sqlalchemy.dialects import postgresql
 
 revision: str = "20261128_0008"
-down_revision: Union[str, Sequence[str], None] = "20261124_0007"
+down_revision: Union[str, Sequence[str], None] = "20261120_0005"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

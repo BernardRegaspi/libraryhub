@@ -29,7 +29,7 @@
 
 ## File structure
 
-- `apps/api/alembic/versions/20261128_0008_attendance.py` creates tables, indexes, and permission grants. Revision `20261128_0008`, down revision `20261124_0007`.
+- `apps/api/alembic/versions/20261128_0008_attendance.py` creates tables, indexes, and permission grants. Revision `20261128_0008`, down revision `20261120_0005`.
 - `apps/api/app/models/attendance.py` is the SQLAlchemy mapping.
 - `apps/api/app/services/attendance_lookup.py` turns a card number into a patron id, label, and status.
 - `apps/api/app/services/attendance_scans.py` performs the transition.
@@ -144,7 +144,7 @@ Expected: FAIL because the tables are absent, or the permission query returns an
 Create `apps/api/alembic/versions/20261128_0008_attendance.py`.
 
 - `revision = "20261128_0008"`
-- `down_revision = "20261124_0007"`
+- `down_revision = "20261120_0005"`
 - `SCHEMA = "libraryhub"`
 - UUID primary keys with `server_default=sa.text("gen_random_uuid()")`
 - `TIMESTAMPTZ` columns with `server_default=sa.text("now()")` only for `created_at` and `updated_at`
