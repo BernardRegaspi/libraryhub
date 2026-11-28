@@ -1,7 +1,7 @@
 # Attendance kiosk
 
 Date: 2026-11-28
-Status: approved in conversation, pending spec review
+Status: approved
 
 ## Purpose
 
