@@ -1,0 +1,276 @@
+# Multi-arch (amd64 + arm64) image builds for koha-docker.
+#
+# Approach mirrors koha-testing-docker (KTD): instead of slow QEMU emulation,
+# each architecture is built natively on its own GitLab SaaS runner and pushed
+# with an arch-specific tag. A final `manifest` stage stitches the per-arch
+# tags into a single multi-arch manifest published to Docker Hub as koha/koha.
+#
+# Versioning / tags
+# -----------------
+# Builds are driven by a tag passed as $KOHA_TAG (defaults to $CI_COMMIT_TAG),
+# in one of two forms:
+#
+#   vXX.YY.ZZ-N            a Koha release (docker build level 1)
+#   vXX.YY.ZZ-N-buildD     docker rebuild D of the same Koha release
+#
+# The -buildD suffix is a koha-docker-only build level: it lets us ship a new
+# image over an unchanged Koha release (a Dockerfile/run.sh change, say) without
+# colliding with Koha's own -N package revision. From the tag we derive:
+#
+#   KOHA_VERSION_FULL  = 26.05.03-1        Koha release; drives the deb tarball
+#                                          URL and the release rolling alias
+#   DOCKER_BUILD       = 1 | 2 | ...       docker rebuild level (default 1)
+#   KOHA_IMAGE_FULL    = 26.05.03-1        immutable image tag (build 1), or
+#                        26.05.03-1-build2 for rebuilds (~ is invalid in git/Docker tags, so we use -build)
+#   KOHA_VERSION_PATCH = 26.05.03          patch rolling alias
+#   KOHA_VERSION       = 26.05             minor rolling alias + apt component
+#
+# koha/koha is published with the immutable KOHA_IMAGE_FULL plus the rolling
+# aliases KOHA_VERSION_FULL, KOHA_VERSION_PATCH, KOHA_VERSION (and `stable` for
+# the current stable release). The rolling aliases always move to the newest
+# docker build, so re-releasing over the same Koha version deliberately
+# overwrites 26.05.03-1 / 26.05.03 / 26.05 to point at the latest image.
+#
+# Source of packages: each build installs the exact packages for its release
+# from the pinned per-release tarball published at
+#   https://debian.koha-community.org/koha/debs/koha-debs_<KOHA_VERSION_FULL>.tgz
+# (e.g. koha-debs_26.05.03-1.tgz). Each build job downloads that tarball and
+# extracts only koha-core + koha-l10n into a local debs/ directory, which the
+# Dockerfile then installs (its remaining Perl deps resolve from the base/Koha
+# repos). This pins the Koha packages to the immutable release tag rather than
+# tracking the rolling minor APT component. koha-common/koha-full are shipped in
+# the same tarball but intentionally NOT extracted, so rabbitmq/apache2/idzebra
+# are not dragged in as hard deps (see the koha-core note in the Dockerfile).
+#
+# Registries:
+#   - $CI_REGISTRY_IMAGE : GitLab container registry (per-arch staging tags)
+#   - koha/koha          : Docker Hub (public multi-arch manifests)
+
+image: docker:29.0.1-cli
+
+services:
+  - docker:dind
+
+stages:
+  - build
+  - manifest
+  - docs
+
+variables:
+  DOCKER_HOST: tcp://docker:2375
+  DOCKER_DRIVER: overlay2
+  FF_NETWORK_PER_BUILD: 1
+  # Docker Hub repository for the published multi-arch images.
+  DOCKERHUB_IMAGE: koha/koha
+  # Current stable Koha release. The build for this version also updates the
+  # `stable` tag. Update at each release cycle.
+  STABLE_VERSION: "26.05"
+
+before_script:
+  # Derive version strings from the tag. Two accepted forms:
+  #   vXX.YY.ZZ-N            (a Koha release; docker build level 1)
+  #   vXX.YY.ZZ-N-buildD     (a docker rebuild D of the same Koha release)
+  # The -buildD part is a koha-docker-only build level: it lets us ship a new
+  # image over an unchanged Koha release (e.g. a Dockerfile/run.sh fix) without
+  # colliding with Koha's own -N package revision. It never leaks into the
+  # tarball URL (which is keyed on the Koha release only).
+  - export KOHA_TAG="${KOHA_TAG:-$CI_COMMIT_TAG}"
+  - |
+    if [ -z "${KOHA_TAG}" ]; then
+      echo "KOHA_TAG (or CI_COMMIT_TAG) must be set, e.g. v26.05.03-1 or v26.05.03-1-build2" >&2
+      exit 1
+    fi
+  # Strip leading 'v'. VERSION_FULL is the Koha release only (drives the deb
+  # tarball URL and the Koha-release rolling alias); DOCKER_BUILD is the
+  # docker-side rebuild level (default 1 when no -buildD suffix is present).
+  - export KOHA_RELEASE=$(echo "$KOHA_TAG" | sed -e 's/^v//' -e 's/-build[0-9]*$//')
+  - export KOHA_VERSION_FULL="${KOHA_RELEASE}"
+  - export DOCKER_BUILD=$(echo "$KOHA_TAG" | sed -n 's/.*-build\([0-9][0-9]*\)$/\1/p')
+  - export DOCKER_BUILD="${DOCKER_BUILD:-1}"
+  # Immutable image tag: append -buildD only for rebuilds (>1) so the first
+  # build of a release keeps the plain XX.YY.ZZ-N tag. (~ is invalid in a
+  # Docker tag, so the suffix is rendered with a hyphen.)
+  - |
+    if [ "${DOCKER_BUILD}" -gt 1 ]; then
+      export KOHA_IMAGE_FULL="${KOHA_VERSION_FULL}-build${DOCKER_BUILD}"
+    else
+      export KOHA_IMAGE_FULL="${KOHA_VERSION_FULL}"
+    fi
+  - export KOHA_VERSION_PATCH=$(echo "$KOHA_VERSION_FULL" | sed 's/-[0-9]*$//')
+  - export KOHA_VERSION=$(echo "$KOHA_VERSION_FULL" | awk -F'[.-]' '{print $1 "." $2}')
+  - echo "KOHA_TAG=${KOHA_TAG} RELEASE=${KOHA_VERSION_FULL} IMAGE_FULL=${KOHA_IMAGE_FULL} BUILD=${DOCKER_BUILD} PATCH=${KOHA_VERSION_PATCH} MINOR=${KOHA_VERSION}"
+  # Registries
+  - echo "$GITLAB_REGISTRY_TOKEN" | docker login -u "$GITLAB_REGISTRY_USER" --password-stdin "$CI_REGISTRY"
+  - echo "$REGISTRY_PASSWORD" | docker login -u "$REGISTRY_USER" --password-stdin
+
+# ---------------------------------------------------------------------------
+# Build templates: one native job per architecture. Each pushes a per-arch
+# staging tag (keyed by the full version) to the GitLab registry.
+# ---------------------------------------------------------------------------
+.build-amd64:
+  stage: build
+  tags: [saas-linux-medium-amd64]
+  script:
+    # Fetch the pinned per-release deb tarball and stage only the packages we
+    # install: koha-core (docker-oriented metapackage) and its koha-l10n dep.
+    # We deliberately do NOT extract koha-common/koha-full, which would drag in
+    # rabbitmq/apache2/idzebra as hard deps and defeat the koha-core design.
+    # (wget is the busybox one from the docker:*-cli image; it has no curl.)
+    - wget -O koha-debs.tgz
+      "https://debian.koha-community.org/koha/debs/koha-debs_${KOHA_VERSION_FULL}.tgz"
+    - mkdir -p debs
+    - tar xzf koha-debs.tgz -C debs
+      "./koha-core_${KOHA_VERSION_FULL}_all.deb"
+      "./koha-l10n_${KOHA_VERSION_FULL}_all.deb"
+    - docker build --platform linux/amd64
+      --build-arg KOHA_VERSION=${KOHA_VERSION}
+      --build-arg BASE_IMAGE=${BASE_IMAGE:-debian:bookworm}
+      --tag $CI_REGISTRY_IMAGE:${KOHA_IMAGE_FULL}-amd64
+      --push .
+
+.build-arm64:
+  stage: build
+  tags: [saas-linux-medium-arm64]
+  script:
+    # Fetch the pinned per-release deb tarball and stage only the packages we
+    # install: koha-core (docker-oriented metapackage) and its koha-l10n dep.
+    # We deliberately do NOT extract koha-common/koha-full, which would drag in
+    # rabbitmq/apache2/idzebra as hard deps and defeat the koha-core design.
+    # (wget is the busybox one from the docker:*-cli image; it has no curl.)
+    - wget -O koha-debs.tgz
+      "https://debian.koha-community.org/koha/debs/koha-debs_${KOHA_VERSION_FULL}.tgz"
+    - mkdir -p debs
+    - tar xzf koha-debs.tgz -C debs
+      "./koha-core_${KOHA_VERSION_FULL}_all.deb"
+      "./koha-l10n_${KOHA_VERSION_FULL}_all.deb"
+    - docker build --platform linux/arm64/v8
+      --build-arg KOHA_VERSION=${KOHA_VERSION}
+      --build-arg BASE_IMAGE=${BASE_IMAGE:-debian:bookworm}
+      --tag $CI_REGISTRY_IMAGE:${KOHA_IMAGE_FULL}-arm64
+      --push .
+
+# ---------------------------------------------------------------------------
+# Manifest template: pull the per-arch images and publish multi-arch manifests
+# to Docker Hub under koha/koha with the full, patch and minor tags (plus
+# `stable` for the current stable release). Docker Hub requires the referenced
+# per-arch images to be pushed, so temporary arch tags are pushed and cleaned up.
+# ---------------------------------------------------------------------------
+.create-manifest:
+  stage: manifest
+  script:
+    - docker pull $CI_REGISTRY_IMAGE:${KOHA_IMAGE_FULL}-amd64
+    - docker pull $CI_REGISTRY_IMAGE:${KOHA_IMAGE_FULL}-arm64
+
+    # Temporary per-arch tags on Docker Hub (manifests can only reference pushed images)
+    - docker tag $CI_REGISTRY_IMAGE:${KOHA_IMAGE_FULL}-amd64 $DOCKERHUB_IMAGE:temp-${KOHA_IMAGE_FULL}-amd64-${CI_PIPELINE_ID}
+    - docker tag $CI_REGISTRY_IMAGE:${KOHA_IMAGE_FULL}-arm64 $DOCKERHUB_IMAGE:temp-${KOHA_IMAGE_FULL}-arm64-${CI_PIPELINE_ID}
+    - docker push $DOCKERHUB_IMAGE:temp-${KOHA_IMAGE_FULL}-amd64-${CI_PIPELINE_ID}
+    - docker push $DOCKERHUB_IMAGE:temp-${KOHA_IMAGE_FULL}-arm64-${CI_PIPELINE_ID}
+
+    # Publish a multi-arch manifest for each tag:
+    #   KOHA_IMAGE_FULL   immutable (XX.YY.ZZ-N, or XX.YY.ZZ-N-buildD for rebuilds)
+    #   KOHA_VERSION_FULL rolling alias for the Koha release (latest docker build)
+    #   KOHA_VERSION_PATCH / KOHA_VERSION  rolling patch / minor aliases
+    # (When DOCKER_BUILD=1, KOHA_IMAGE_FULL == KOHA_VERSION_FULL; the dedup keeps
+    # us from creating the same manifest twice.)
+    - |
+      published=""
+      for tag in "${KOHA_IMAGE_FULL}" "${KOHA_VERSION_FULL}" "${KOHA_VERSION_PATCH}" "${KOHA_VERSION}"; do
+        case " ${published} " in *" ${tag} "*) continue ;; esac
+        published="${published} ${tag}"
+        docker manifest create "${DOCKERHUB_IMAGE}:${tag}" \
+          "$DOCKERHUB_IMAGE:temp-${KOHA_IMAGE_FULL}-amd64-${CI_PIPELINE_ID}" \
+          "$DOCKERHUB_IMAGE:temp-${KOHA_IMAGE_FULL}-arm64-${CI_PIPELINE_ID}"
+        docker manifest push "${DOCKERHUB_IMAGE}:${tag}"
+      done
+
+    # `stable` alias for the current stable release
+    - |
+      if [ "${KOHA_VERSION}" = "${STABLE_VERSION}" ]; then
+        docker manifest create "${DOCKERHUB_IMAGE}:stable" \
+          "$DOCKERHUB_IMAGE:temp-${KOHA_IMAGE_FULL}-amd64-${CI_PIPELINE_ID}" \
+          "$DOCKERHUB_IMAGE:temp-${KOHA_IMAGE_FULL}-arm64-${CI_PIPELINE_ID}"
+        docker manifest push "${DOCKERHUB_IMAGE}:stable"
+      fi
+
+    # Clean up temporary Docker Hub arch tags
+    - docker run --rm lumir/remove-dockerhub-tag
+        --user "$REGISTRY_USER" --password "$REGISTRY_PASSWORD"
+        $DOCKERHUB_IMAGE:temp-${KOHA_IMAGE_FULL}-amd64-${CI_PIPELINE_ID} || true
+    - docker run --rm lumir/remove-dockerhub-tag
+        --user "$REGISTRY_USER" --password "$REGISTRY_PASSWORD"
+        $DOCKERHUB_IMAGE:temp-${KOHA_IMAGE_FULL}-arm64-${CI_PIPELINE_ID} || true
+
+# ===========================================================================
+# Jobs
+#
+# Builds trigger on a Koha release tag (vXX.YY.ZZ-N). The per-arch builds run
+# in parallel; the manifest job stitches and publishes them.
+# ===========================================================================
+build-amd64:
+  extends: .build-amd64
+  rules:
+    - if: '$CI_COMMIT_TAG =~ /^v[0-9]+\.[0-9]+\.[0-9]+-[0-9]+(-build[0-9]+)?$/'
+      when: always
+    - if: '$KOHA_TAG'
+      when: always
+
+build-arm64:
+  extends: .build-arm64
+  rules:
+    - if: '$CI_COMMIT_TAG =~ /^v[0-9]+\.[0-9]+\.[0-9]+-[0-9]+(-build[0-9]+)?$/'
+      when: always
+    - if: '$KOHA_TAG'
+      when: always
+
+manifest:
+  extends: .create-manifest
+  needs:
+    - build-amd64
+    - build-arm64
+  rules:
+    - if: '$CI_COMMIT_TAG =~ /^v[0-9]+\.[0-9]+\.[0-9]+-[0-9]+(-build[0-9]+)?$/'
+      when: always
+    - if: '$KOHA_TAG'
+      when: always
+
+# ===========================================================================
+# Docs: keep the Docker Hub repository overview in sync with DOCKERHUB.md.
+#
+# Docs-as-code: DOCKERHUB.md lives in the repo (reviewed in MRs, kept in step
+# with the code/env it documents) and this job pushes it to the koha/koha
+# Docker Hub "full description" via the Hub API. Runs on `main` whenever
+# DOCKERHUB.md changes. Reuses the same REGISTRY_USER/REGISTRY_PASSWORD used to
+# push images (username/password login -> JWT -> PATCH the repository).
+# ===========================================================================
+update-dockerhub-description:
+  stage: docs
+  # curl + jq (jq safely JSON-encodes the markdown body); the docker:*-cli
+  # image is busybox-only and has neither.
+  image: alpine:3.20
+  services: []
+  needs: []
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "main"'
+      changes:
+        - DOCKERHUB.md
+  before_script:
+    - apk add --no-cache curl jq
+  script:
+    - |
+      TOKEN=$(curl -fsSL -H "Content-Type: application/json" \
+        -d "$(jq -n --arg u "$REGISTRY_USER" --arg p "$REGISTRY_PASSWORD" \
+              '{username:$u, password:$p}')" \
+        https://hub.docker.com/v2/users/login/ | jq -r .token)
+    - |
+      if [ -z "$TOKEN" ] || [ "$TOKEN" = "null" ]; then
+        echo "Failed to obtain a Docker Hub JWT (check REGISTRY_USER/REGISTRY_PASSWORD)" >&2
+        exit 1
+      fi
+    - |
+      HTTP=$(curl -fsSL -o /dev/null -w '%{http_code}' -X PATCH \
+        -H "Authorization: JWT ${TOKEN}" \
+        -H "Content-Type: application/json" \
+        -d "$(jq -n --rawfile d DOCKERHUB.md '{full_description:$d}')" \
+        "https://hub.docker.com/v2/repositories/${DOCKERHUB_IMAGE}/")
+      echo "Docker Hub PATCH ${DOCKERHUB_IMAGE} -> HTTP ${HTTP}"
