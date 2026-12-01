@@ -30,6 +30,7 @@ import {
 } from "@/components/ui/select";
 import { fetchApi } from "@/lib/api";
 import { exportAttendanceVisits } from "@/lib/attendance/export-visits";
+import { patronFilterLabel } from "@/lib/attendance/patron-label";
 import {
   formatAttendanceTimestamp,
   formatElapsed,
@@ -53,7 +54,6 @@ import type {
   AttendanceVisitsPage,
   VisitHistoryFilters,
 } from "@/lib/attendance/types";
-import { displayName } from "@/lib/patrons/display";
 import type { PatronDirectoryItem, PatronSearchResponse } from "@/lib/patrons/types";
 
 type AttendanceDeskProps = {
@@ -513,8 +513,9 @@ function HistoryPanel({
         }).toString()}`,
       );
       setPatronHits(response.items);
-    } catch {
+    } catch (err) {
       setPatronHits([]);
+      setError(apiErrorMessage(err));
     } finally {
       setSearchBusy(false);
     }
@@ -523,7 +524,7 @@ function HistoryPanel({
   const pickPatron = (hit: PatronDirectoryItem) => {
     const id = String(hit.patron_id);
     setFilters((current) => ({ ...current, patron_id: id }));
-    setPatronLabel(`${displayName(hit)} · ID ${hit.patron_id}`);
+    setPatronLabel(patronFilterLabel(hit));
     setPatronHits([]);
     setPatronQuery("");
   };
@@ -679,7 +680,7 @@ function HistoryPanel({
                   className="flex w-full px-3 py-2 text-left hover:bg-muted/50"
                   onClick={() => pickPatron(hit)}
                 >
-                  {displayName(hit)} · ID {hit.patron_id}
+                  {patronFilterLabel(hit)}
                 </button>
               </li>
             ))}

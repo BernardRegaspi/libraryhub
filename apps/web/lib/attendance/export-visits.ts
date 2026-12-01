@@ -1,5 +1,9 @@
 import { ApiError } from "@/lib/api";
-import type { VisitHistoryFilters } from "./types.ts";
+import type { VisitHistoryFilters } from "./types";
+
+export { visitHistoryExportBody } from "./visit-history-export-body";
+
+import { visitHistoryExportBody } from "./visit-history-export-body";
 
 const CSRF_COOKIE = "libraryhub_csrf";
 
@@ -19,12 +23,7 @@ function readCsrfCookie(): string | undefined {
 export async function exportAttendanceVisits(
   filters: Partial<VisitHistoryFilters>,
 ): Promise<Blob> {
-  const body: Record<string, string> = {};
-  for (const [key, value] of Object.entries(filters)) {
-    if (value.trim().length > 0) {
-      body[key] = value;
-    }
-  }
+  const body = visitHistoryExportBody(filters);
 
   const csrf = readCsrfCookie();
   const response = await fetch("/api/v1/attendance/visits/export", {
