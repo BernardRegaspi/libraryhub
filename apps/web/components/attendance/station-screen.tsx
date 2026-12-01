@@ -159,11 +159,11 @@ export function StationScreen() {
     <div className="flex min-h-screen flex-col items-center justify-center px-6 py-12">
       <div className="w-full max-w-md space-y-6 rounded-xl border border-border bg-card p-8 shadow-sm">
         <header className="space-y-1 text-center">
-          <p className="text-lg font-semibold">Library Hub</p>
           {phase === "active" && session ? (
-            <p className="text-sm text-muted-foreground">
-              {session.department_name} · {session.location}
-            </p>
+            <>
+              <p className="text-lg font-semibold">{session.department_name}</p>
+              <p className="text-sm text-muted-foreground">{session.location}</p>
+            </>
           ) : null}
         </header>
 

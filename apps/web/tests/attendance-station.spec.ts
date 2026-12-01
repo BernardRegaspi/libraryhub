@@ -24,6 +24,8 @@ test("an active station checks in without the staff shell", async ({ page }) => 
 
   await page.goto("/attendance/station");
   await expect(page.getByRole("navigation", { name: "Staff" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Open menu" })).toHaveCount(0);
+  await expect(page.getByText("Library Hub")).toHaveCount(0);
   await expect(
     page.getByText("Enter your ID number to check in or check out."),
   ).toBeVisible();
