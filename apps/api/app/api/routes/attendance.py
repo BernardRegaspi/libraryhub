@@ -331,6 +331,7 @@ def kiosk_session_route(request: Request, db: DbSession) -> dict:
     device = db.query(AttendanceDevice).filter_by(id=kiosk.device_id).one()
     department = db.query(LibraryDepartment).filter_by(id=kiosk.department_id).one()
     return {
+        "active": True,
         "department_name": department.name,
         "location": device.location,
         "device_name": device.name,
