@@ -118,6 +118,16 @@ def test_exception_view_marks_a_twelve_hour_visit_stale(db):
     assert body["visits"][0]["visit_status"] == "active"
 
 
+def test_exception_view_marks_a_needs_review_visit_stale(db):
+    visit = _open_visit(db)
+    visit.visit_status = "needs_review"
+    visit.check_in_at = datetime.now(UTC) - timedelta(hours=13)
+    db.commit()
+    body = exception_view(db, department_id=visit.department_id)
+    assert body["visits"][0]["stale"] is True
+    assert body["visits"][0]["visit_status"] == "needs_review"
+
+
 def test_export_omits_the_card_number(db):
     visit = _open_visit(db)
     csv_text = export_csv(db, department_id=visit.department_id, filters={})

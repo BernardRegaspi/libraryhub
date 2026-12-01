@@ -242,7 +242,7 @@ def exception_view(db: Session, *, department_id: uuid.UUID) -> dict[str, Any]:
                 "check_out_at": visit.check_out_at.isoformat() if visit.check_out_at else None,
                 "location": visit.location,
                 "check_in_device_id": str(visit.check_in_device_id),
-                "stale": is_old and visit.visit_status == "active",
+                "stale": is_old,
             }
         )
 
