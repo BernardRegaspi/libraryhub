@@ -2,6 +2,7 @@ const KIOSK_CSRF_COOKIE = "libraryhub_kiosk_csrf";
 
 export type KioskSession = {
   active: boolean;
+  library_name: string;
   department_name: string;
   location: string;
   device_name: string;

@@ -19,6 +19,7 @@ from app.models.attendance import (
     AttendanceVisit,
 )
 from app.models.identity import AuditLog, LibraryDepartment
+from app.services.attendance_scans import lock_patron
 
 _INVALID_SEARCH = "That search is not valid."
 _REASON_REQUIRED = "A reason is required."
@@ -302,6 +303,8 @@ def correct_visit(
     if not stripped:
         raise AdminError(422, "reason_required", _REASON_REQUIRED)
 
+    lock_patron(db, visit.koha_patron_id)
+    db.refresh(visit)
     if visit.visit_status not in ("active", "needs_review"):
         raise AdminError(409, "visit_closed", _VISIT_CLOSED)
 
@@ -364,7 +367,13 @@ def _device_name(db: Session, device_id: uuid.UUID | None) -> str:
     return row.name if row is not None else ""
 
 
-def export_csv(db: Session, *, department_id: uuid.UUID, filters: dict) -> str:
+def export_csv(
+    db: Session,
+    *,
+    user_id: uuid.UUID,
+    department_id: uuid.UUID,
+    filters: dict,
+) -> str:
     status = filters.get("status")
     device_id = filters.get("device_id")
     patron_id = filters.get("patron_id")
@@ -424,6 +433,7 @@ def export_csv(db: Session, *, department_id: uuid.UUID, filters: dict) -> str:
     audit_filters = {key: str(value) for key, value in filters.items()}
     db.add(
         AuditLog(
+            user_id=user_id,
             action="attendance.export",
             module="attendance",
             entity_type="attendance_department",

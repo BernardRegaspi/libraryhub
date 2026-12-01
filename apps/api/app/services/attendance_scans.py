@@ -59,6 +59,10 @@ def _lock(db: Session, name: str) -> None:
     db.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": _lock_key(name)})
 
 
+def lock_patron(db: Session, koha_patron_id: str) -> None:
+    _lock(db, f"patron:{koha_patron_id}")
+
+
 def _commit_unable(
     db: Session,
     *,
@@ -291,7 +295,7 @@ def submit_scan(
         )
         return "unable"
 
-    _lock(db, f"patron:{patron.koha_patron_id}")
+    lock_patron(db, patron.koha_patron_id)
     prior = _debounced_receipt(db, koha_patron_id=patron.koha_patron_id, now=now)
     if prior is not None:
         return _copy_receipt(

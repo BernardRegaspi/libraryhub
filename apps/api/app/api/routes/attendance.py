@@ -347,6 +347,7 @@ def kiosk_session_route(request: Request, db: DbSession) -> dict:
     department = db.query(LibraryDepartment).filter_by(id=kiosk.department_id).one()
     return {
         "active": True,
+        "library_name": "USANT Library",
         "department_name": department.name,
         "location": device.location,
         "device_name": device.name,
@@ -673,6 +674,7 @@ def export_visits_route(
     _check_status(filters.get("status"))
     csv_text = export_csv(
         db,
+        user_id=payload.user.id,
         department_id=_department_id(payload),
         filters=filters,
     )

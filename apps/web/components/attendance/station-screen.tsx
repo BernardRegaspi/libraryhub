@@ -57,6 +57,7 @@ export function StationScreen() {
   const [password, setPassword] = useState("");
   const [unlocking, setUnlocking] = useState(false);
   const statusTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const scanKey = useRef<string | null>(null);
 
   const clearStatusTimer = useCallback(() => {
     if (statusTimer.current !== null) {
@@ -125,15 +126,22 @@ export function StationScreen() {
     }
     setSubmitting(true);
     setCardnumber("");
-    const idempotencyKey = crypto.randomUUID();
+    if (scanKey.current === null) {
+      scanKey.current = crypto.randomUUID();
+    }
+    const idempotencyKey = scanKey.current;
     try {
       const { result } = await submitKioskScan(value, idempotencyKey);
+      scanKey.current = null;
       if (result === "unable") {
         showTransientStatus(UNABLE_ID);
       } else {
         showTransientStatus(scanResultMessage(result));
       }
-    } catch {
+    } catch (error) {
+      if (error instanceof KioskApiError) {
+        scanKey.current = null;
+      }
       showTransientStatus(UNABLE_RECORD);
     } finally {
       setSubmitting(false);
@@ -161,7 +169,8 @@ export function StationScreen() {
         <header className="space-y-1 text-center">
           {phase === "active" && session ? (
             <>
-              <p className="text-lg font-semibold">{session.department_name}</p>
+              <p className="text-lg font-semibold">{session.library_name}</p>
+              <p className="text-sm font-medium">{session.department_name}</p>
               <p className="text-sm text-muted-foreground">{session.location}</p>
             </>
           ) : null}

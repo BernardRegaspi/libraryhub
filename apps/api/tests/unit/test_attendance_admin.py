@@ -130,7 +130,15 @@ def test_exception_view_marks_a_needs_review_visit_stale(db):
 
 def test_export_omits_the_card_number(db):
     visit = _open_visit(db)
-    csv_text = export_csv(db, department_id=visit.department_id, filters={})
+    staff = _staff(db)
+    csv_text = export_csv(
+        db,
+        user_id=staff.id,
+        department_id=visit.department_id,
+        filters={},
+    )
     assert "S-100" not in csv_text
     assert visit.koha_patron_id in csv_text
-    assert db.query(AuditLog).filter_by(action="attendance.export").count() == 1
+    audit = db.query(AuditLog).filter_by(action="attendance.export").one()
+    assert audit.user_id == staff.id
+    assert "S-100" not in str(audit.details)
