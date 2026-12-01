@@ -147,6 +147,30 @@ def _unlock_failure_count(db: Session, username: str) -> int:
     )
 
 
+def _record_permission_denial(
+    db: Session,
+    *,
+    user_id: uuid.UUID,
+    ip_address: str | None,
+    reason_code: str,
+    session: AttendanceKioskSession | None,
+) -> None:
+    details: dict[str, str] = {"reason_code": reason_code}
+    if session is not None:
+        details["department_id"] = str(session.department_id)
+        details["device_id"] = str(session.device_id)
+    db.add(
+        AuditLog(
+            user_id=user_id,
+            action="attendance.permission.denied",
+            module="attendance",
+            ip_address=ip_address,
+            details=details,
+        )
+    )
+    db.commit()
+
+
 def _record_unlock_failure(
     db: Session,
     *,
@@ -227,11 +251,25 @@ def unlock_kiosk(
         raise _inactive()
 
     if "attendance.kiosk.unlock" not in _permission_codes(db, user.id):
+        _record_permission_denial(
+            db,
+            user_id=user.id,
+            ip_address=ip_address,
+            reason_code="permission_denied",
+            session=session,
+        )
         raise KioskError(403, "permission_denied", _PERMISSION_DENIED)
 
     assignments = _user_assignments(db, user.id)
     departments = _departments_for_user(db, assignments)
     if session.department_id not in {department.id for department in departments}:
+        _record_permission_denial(
+            db,
+            user_id=user.id,
+            ip_address=ip_address,
+            reason_code="department_forbidden",
+            session=session,
+        )
         raise KioskError(403, "permission_denied", _PERMISSION_DENIED)
 
     now = _clock(db)

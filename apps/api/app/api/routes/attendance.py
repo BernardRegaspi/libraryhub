@@ -19,7 +19,7 @@ from app.models.attendance import (
     AttendanceKioskSession,
     AttendanceVisit,
 )
-from app.models.identity import LibraryDepartment, UserSession
+from app.models.identity import AuditLog, LibraryDepartment, UserSession
 from app.schemas.attendance import (
     ActivateIn,
     CorrectionIn,
@@ -135,6 +135,21 @@ def require_attendance_permission(
         except AuthError as exc:
             raise _auth_error(exc) from exc
         if code not in payload.permissions:
+            details: dict[str, str] = {
+                "reason_code": "permission_denied",
+                "code": code,
+            }
+            if payload.active_department_id is not None:
+                details["department_id"] = str(payload.active_department_id)
+            db.add(
+                AuditLog(
+                    user_id=payload.user.id,
+                    action="attendance.permission.denied",
+                    module="attendance",
+                    details=details,
+                )
+            )
+            db.commit()
             raise _permission_denied()
         if payload.active_department_id is None:
             raise _department_forbidden()
@@ -458,14 +473,17 @@ def register_device_route(
 ) -> dict:
     payload, session_row = user
     _assert_staff_csrf(request, session_row)
-    device = register_device(
-        db,
-        user_id=payload.user.id,
-        department_id=_department_id(payload),
-        name=body.name,
-        device_code=body.device_code,
-        location=body.location,
-    )
+    try:
+        device = register_device(
+            db,
+            user_id=payload.user.id,
+            department_id=_department_id(payload),
+            name=body.name,
+            device_code=body.device_code,
+            location=body.location,
+        )
+    except AdminError as exc:
+        _raise_admin(exc)
     return _device_out(device, active_ids=set())
 
 

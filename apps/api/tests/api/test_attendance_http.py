@@ -1,8 +1,8 @@
 import uuid
 
 from app.integrations.koha.exceptions import KohaError
-from app.models.attendance import AttendanceVisit
-from app.models.identity import AppUser, LibraryDepartment
+from app.models.attendance import AttendanceDevice, AttendanceVisit
+from app.models.identity import AppUser, AuditLog, LibraryDepartment
 from app.services.attendance_admin import register_device
 from app.services.attendance_scans import submit_scan
 from tests.api.test_auth import add_user, csrf_headers
@@ -196,3 +196,70 @@ def test_koha_failure_returns_attendance_unavailable(auth_client, db, monkeypatc
     assert response.status_code == 503
     assert response.json()["detail"]["code"] == "attendance_unavailable"
     assert response.json()["detail"]["message"] == "Unable to record attendance. Try again."
+
+
+def test_missing_attendance_permission_is_audited(auth_client, db):
+    add_user(
+        db,
+        username="auditor",
+        email="auditor@usant.edu.ph",
+        display_name="Audit User",
+        password=PASSWORD,
+        role_name="Auditor",
+        department_code="COLLEGE",
+    )
+    logged = auth_client.post(
+        "/api/v1/auth/login",
+        json={"username": "auditor", "password": PASSWORD},
+    )
+    assert logged.status_code == 200
+    token = auth_client.cookies["libraryhub_session"]
+    csrf = auth_client.cookies["libraryhub_csrf"]
+    user = db.query(AppUser).filter_by(username="auditor").one()
+    before = db.query(AuditLog).filter_by(action="attendance.permission.denied").count()
+    response = auth_client.get("/api/v1/attendance/devices")
+    assert response.status_code == 403
+    assert response.json()["detail"]["code"] == "permission_denied"
+    assert db.query(AuditLog).filter_by(action="attendance.permission.denied").count() == before + 1
+    row = db.query(AuditLog).filter_by(
+        action="attendance.permission.denied",
+        user_id=user.id,
+    ).one()
+    assert row.details["reason_code"] == "permission_denied"
+    assert row.details["code"] == "attendance.devices.view"
+    rendered = str(row.details)
+    assert token not in rendered
+    assert csrf not in rendered
+
+
+def test_duplicate_device_code_returns_409(auth_client, db):
+    add_user(
+        db,
+        username="station.head",
+        email="station.head@usant.edu.ph",
+        display_name="Station Head",
+        password=PASSWORD,
+        role_name="Department Head",
+        department_code="COLLEGE",
+    )
+    logged = auth_client.post(
+        "/api/v1/auth/login",
+        json={"username": "station.head", "password": PASSWORD},
+    )
+    assert logged.status_code == 200
+    code = f"station-{uuid.uuid4().hex[:8]}"
+    body = {"name": "Front desk", "device_code": code, "location": "Entrance"}
+    created = auth_client.post(
+        "/api/v1/attendance/devices",
+        json=body,
+        headers=csrf_headers(auth_client),
+    )
+    assert created.status_code == 201
+    duplicate = auth_client.post(
+        "/api/v1/attendance/devices",
+        json=body,
+        headers=csrf_headers(auth_client),
+    )
+    assert duplicate.status_code == 409
+    assert duplicate.json()["detail"]["code"] == "device_code_taken"
+    assert db.query(AttendanceDevice).filter_by(device_code=code).count() == 1

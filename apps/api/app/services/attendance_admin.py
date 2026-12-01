@@ -7,6 +7,7 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from sqlalchemy import or_, text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
@@ -24,6 +25,14 @@ _REASON_REQUIRED = "A reason is required."
 _VISIT_CLOSED = "That visit can no longer be corrected."
 _NOT_FOUND = "That visit was not found."
 _INVALID_CHECKOUT = "Check-out time is not valid."
+_DEVICE_CODE_KEY = "attendance_devices_device_code_key"
+
+
+def _is_device_code_taken(exc: IntegrityError) -> bool:
+    orig = getattr(exc, "orig", None)
+    diag = getattr(orig, "diag", None)
+    name = getattr(diag, "constraint_name", None) if diag is not None else None
+    return name == _DEVICE_CODE_KEY
 
 
 class AdminError(Exception):
@@ -75,7 +84,18 @@ def register_device(
         registered_at=now,
     )
     db.add(row)
-    db.flush()
+    try:
+        db.flush()
+    except IntegrityError as exc:
+        taken = _is_device_code_taken(exc)
+        db.rollback()
+        if not taken:
+            raise
+        raise AdminError(
+            409,
+            "device_code_taken",
+            "That station code is already in use.",
+        ) from exc
     db.add(
         AuditLog(
             user_id=user_id,

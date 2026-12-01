@@ -119,6 +119,76 @@ def test_sixth_failed_unlock_is_rate_limited(db):
     assert limited.value.status_code == 429
 
 
+def test_unlock_without_permission_is_audited_and_stays_active(db):
+    _user, device, _token, session = _activated(db)
+    auditor = add_user(
+        db,
+        username="auditor",
+        email="auditor@usant.edu.ph",
+        display_name="Audit User",
+        password="local-secret",
+        role_name="Auditor",
+        department_code="COLLEGE",
+    )
+    before = db.query(AuditLog).filter_by(action="attendance.permission.denied").count()
+    with pytest.raises(KioskError) as exc:
+        unlock_kiosk(
+            db,
+            session=session,
+            username="auditor",
+            password="local-secret",
+            ip_address="127.0.0.1",
+        )
+    assert exc.value.status_code == 403
+    assert exc.value.code == "permission_denied"
+    db.refresh(session)
+    assert session.status == "active"
+    assert db.query(AuditLog).filter_by(action="attendance.permission.denied").count() == before + 1
+    row = db.query(AuditLog).filter_by(
+        action="attendance.permission.denied",
+        user_id=auditor.id,
+    ).one()
+    assert row.details["reason_code"] == "permission_denied"
+    assert row.details["device_id"] == str(device.id)
+    assert row.details["department_id"] == str(device.department_id)
+    assert "local-secret" not in str(row.details)
+
+
+def test_unlock_outside_department_is_audited_and_stays_active(db):
+    _user, device, _token, session = _activated(db)
+    outsider = add_user(
+        db,
+        username="bob",
+        email="bob@usant.edu.ph",
+        display_name="Bob",
+        password="local-secret",
+        role_name="Librarian",
+        department_code="GRADUATE",
+    )
+    before = db.query(AuditLog).filter_by(action="attendance.permission.denied").count()
+    with pytest.raises(KioskError) as exc:
+        unlock_kiosk(
+            db,
+            session=session,
+            username="bob",
+            password="local-secret",
+            ip_address="127.0.0.1",
+        )
+    assert exc.value.status_code == 403
+    assert exc.value.code == "permission_denied"
+    db.refresh(session)
+    assert session.status == "active"
+    assert db.query(AuditLog).filter_by(action="attendance.permission.denied").count() == before + 1
+    row = db.query(AuditLog).filter_by(
+        action="attendance.permission.denied",
+        user_id=outsider.id,
+    ).one()
+    assert row.details["reason_code"] == "department_forbidden"
+    assert row.details["device_id"] == str(device.id)
+    assert row.details["department_id"] == str(device.department_id)
+    assert "local-secret" not in str(row.details)
+
+
 def test_unlock_issues_a_staff_secret_and_closes_the_kiosk(db):
     user, _device_row, _token, session = _activated(db)
     raw_token, raw_csrf = unlock_kiosk(db, session=session, username="ada", password="local-secret", ip_address=None)
