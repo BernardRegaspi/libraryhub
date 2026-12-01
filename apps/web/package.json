@@ -31,6 +31,7 @@
     "lightningcss-win32-x64-msvc": "1.33.0"
   },
   "devDependencies": {
+    "@playwright/test": "^1.51.1",
     "@tailwindcss/turbopack": "^4",
     "@types/node": "^20",
     "@types/react": "^19",
