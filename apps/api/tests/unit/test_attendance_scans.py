@@ -1,16 +1,23 @@
 import uuid
 
 import pytest
+from sqlalchemy import text
 
+from app.core.config import get_settings
 from app.integrations.koha.exceptions import KohaError
 from app.models.attendance import (
     AttendanceDevice,
     AttendanceEvent,
+    AttendanceException,
     AttendanceScanReceipt,
     AttendanceVisit,
 )
 from app.models.identity import AuditLog, LibraryDepartment
-from app.services.attendance_scans import AttendanceUnavailable, submit_scan
+from app.services.attendance_scans import (
+    AttendanceUnavailable,
+    ScanRateLimited,
+    submit_scan,
+)
 
 
 class FakeKoha:
@@ -24,11 +31,11 @@ class FakeKoha:
         return self._rows
 
 
-def _device(db):
-    department = db.query(LibraryDepartment).filter_by(code="COLLEGE").one()
+def _device(db, code="COLLEGE", device_code="college-front"):
+    department = db.query(LibraryDepartment).filter_by(code=code).one()
     device = AttendanceDevice(
         name="Front desk",
-        device_code="college-front",
+        device_code=device_code,
         department_id=department.id,
         location="Entrance",
         status="active",
@@ -103,3 +110,85 @@ def test_koha_failure_writes_nothing(db):
         )
     assert db.query(AttendanceVisit).count() == 0
     assert db.query(AttendanceScanReceipt).count() == 0
+
+
+def test_second_submit_in_the_same_department_checks_out(db, monkeypatch):
+    monkeypatch.setenv("ATTENDANCE_DEBOUNCE_SECONDS", "0")
+    get_settings.cache_clear()
+    device = _device(db)
+    patron = {"patron_id": 8, "firstname": "Ada", "surname": "Cruz"}
+    submit_scan(db, device=device, cardnumber="S-100", idempotency_key=uuid.uuid4(), client=FakeKoha([patron]))
+    result = submit_scan(db, device=device, cardnumber="S-100", idempotency_key=uuid.uuid4(), client=FakeKoha([patron]))
+    visit = db.query(AttendanceVisit).one()
+    assert result == "checked_out"
+    assert visit.visit_status == "completed"
+    assert visit.check_out_at is not None
+    assert db.query(AttendanceEvent).count() == 2
+    get_settings.cache_clear()
+
+
+def test_debounce_does_not_check_out_a_double_submit(db):
+    device = _device(db)
+    patron = {"patron_id": 8, "firstname": "Ada", "surname": "Cruz"}
+    first = submit_scan(db, device=device, cardnumber="S-100", idempotency_key=uuid.uuid4(), client=FakeKoha([patron]))
+    second = submit_scan(db, device=device, cardnumber="S-100", idempotency_key=uuid.uuid4(), client=FakeKoha([patron]))
+    assert first == second == "checked_in"
+    assert db.query(AttendanceVisit).filter_by(visit_status="active").count() == 1
+    assert db.query(AttendanceEvent).count() == 1
+    assert db.query(AttendanceScanReceipt).count() == 2
+
+
+def test_other_department_keeps_the_visit_open(db, monkeypatch):
+    monkeypatch.setenv("ATTENDANCE_DEBOUNCE_SECONDS", "0")
+    get_settings.cache_clear()
+    college = _device(db)
+    graduate = _device(db, code="GRADUATE", device_code="grad-front")
+    patron = {"patron_id": 8, "firstname": "Ada", "surname": "Cruz"}
+    submit_scan(db, device=college, cardnumber="S-100", idempotency_key=uuid.uuid4(), client=FakeKoha([patron]))
+    result = submit_scan(db, device=graduate, cardnumber="S-100", idempotency_key=uuid.uuid4(), client=FakeKoha([patron]))
+    visit = db.query(AttendanceVisit).one()
+    exception = db.query(AttendanceException).one()
+    assert result == "unable"
+    assert visit.visit_status == "active"
+    assert visit.check_out_at is None
+    assert exception.open_department_id == college.department_id
+    assert exception.department_id == graduate.department_id
+    get_settings.cache_clear()
+
+
+def test_expired_patron_can_check_out_but_cannot_check_in(db, monkeypatch):
+    monkeypatch.setenv("ATTENDANCE_DEBOUNCE_SECONDS", "0")
+    get_settings.cache_clear()
+    device = _device(db)
+    active = {"patron_id": 8, "firstname": "Ada", "surname": "Cruz", "expired": False}
+    submit_scan(db, device=device, cardnumber="S-100", idempotency_key=uuid.uuid4(), client=FakeKoha([active]))
+    expired = {"patron_id": 8, "firstname": "Ada", "surname": "Cruz", "expired": True}
+    checked_out = submit_scan(db, device=device, cardnumber="S-100", idempotency_key=uuid.uuid4(), client=FakeKoha([expired]))
+    refused = submit_scan(db, device=device, cardnumber="S-100", idempotency_key=uuid.uuid4(), client=FakeKoha([expired]))
+    assert checked_out == "checked_out"
+    assert refused == "unable"
+    assert db.query(AttendanceVisit).filter_by(visit_status="active").count() == 0
+    get_settings.cache_clear()
+
+
+def test_one_hundred_twenty_first_scan_does_not_call_koha(db):
+    device = _device(db)
+    now = db.execute(text("SELECT clock_timestamp()")).scalar_one()
+    for index in range(120):
+        db.add(
+            AttendanceScanReceipt(
+                idempotency_key=uuid.uuid4(),
+                device_id=device.id,
+                result="unable",
+                created_at=now,
+            )
+        )
+    db.commit()
+
+    class Boom:
+        def search_patrons(self, params, embed=None):
+            raise AssertionError("Koha was called")
+
+    with pytest.raises(ScanRateLimited):
+        submit_scan(db, device=device, cardnumber="S-100", idempotency_key=uuid.uuid4(), client=Boom())
+    assert db.query(AttendanceVisit).count() == 0
