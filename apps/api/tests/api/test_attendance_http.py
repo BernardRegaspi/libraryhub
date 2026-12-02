@@ -1,5 +1,6 @@
 import uuid
 
+from app.core.config import get_settings
 from app.integrations.koha.exceptions import KohaError
 from app.models.attendance import AttendanceDevice, AttendanceVisit
 from app.models.identity import AppUser, AuditLog, LibraryDepartment
@@ -19,6 +20,14 @@ class FakeKoha:
         if self._error:
             raise self._error
         return self._rows
+
+
+class SequenceKoha:
+    def __init__(self, responses):
+        self._responses = list(responses)
+
+    def search_patrons(self, params, embed=None):
+        return self._responses.pop(0)
 
 
 def _login_librarian(auth_client, db):
@@ -112,24 +121,95 @@ def test_staff_cookie_cannot_scan(auth_client, db):
     assert response.status_code == 401
 
 
-def test_scan_checked_in_body_has_no_patron(auth_client, db, monkeypatch):
+def _kiosk(auth_client, db):
     token, csrf = _activate(auth_client, db)
     auth_client.cookies.clear()
     auth_client.cookies.set("libraryhub_kiosk", token)
     auth_client.cookies.set("libraryhub_kiosk_csrf", csrf)
+    return {"X-CSRF-Token": csrf}
+
+
+def _scan(auth_client, headers, cardnumber, key):
+    return auth_client.post(
+        "/api/v1/attendance/scans",
+        json={"cardnumber": cardnumber, "idempotency_key": str(key)},
+        headers=headers,
+    )
+
+
+def test_scan_checked_in_returns_patron_label(auth_client, db, monkeypatch):
+    headers = _kiosk(auth_client, db)
     monkeypatch.setattr(
         "app.api.routes.attendance.get_koha_client",
         lambda: FakeKoha([{"patron_id": 8, "firstname": "Ada", "surname": "Cruz"}]),
     )
-    response = auth_client.post(
-        "/api/v1/attendance/scans",
-        json={"cardnumber": "S-100", "idempotency_key": str(uuid.uuid4())},
-        headers={"X-CSRF-Token": csrf},
-    )
+    response = _scan(auth_client, headers, "S-100", uuid.uuid4())
     assert response.status_code == 200
-    assert response.json() == {"result": "checked_in"}
-    assert "Ada" not in response.text
+    assert response.json() == {"result": "checked_in", "patron_label": "Ada Cruz"}
     assert "S-100" not in response.text
+    assert '"8"' not in response.text
+
+
+def test_checkout_returns_the_label_stored_on_the_visit(auth_client, db, monkeypatch):
+    monkeypatch.setenv("ATTENDANCE_DEBOUNCE_SECONDS", "0")
+    get_settings.cache_clear()
+    headers = _kiosk(auth_client, db)
+    client = SequenceKoha(
+        [
+            [{"patron_id": 8, "preferred_name": "Alex"}],
+            [{"patron_id": 8, "preferred_name": "Alexandra", "surname": "Cruz"}],
+        ]
+    )
+    monkeypatch.setattr("app.api.routes.attendance.get_koha_client", lambda: client)
+    try:
+        opened = _scan(auth_client, headers, "S-100", uuid.uuid4())
+        closed = _scan(auth_client, headers, "S-100", uuid.uuid4())
+    finally:
+        get_settings.cache_clear()
+    assert opened.json() == {"result": "checked_in", "patron_label": "Alex"}
+    assert closed.json() == {"result": "checked_out", "patron_label": "Alex"}
+
+
+def test_debounce_returns_the_original_label(auth_client, db, monkeypatch):
+    headers = _kiosk(auth_client, db)
+    monkeypatch.setattr(
+        "app.api.routes.attendance.get_koha_client",
+        lambda: FakeKoha([{"patron_id": 8, "firstname": "Ada", "surname": "Cruz"}]),
+    )
+    first = _scan(auth_client, headers, "S-100", uuid.uuid4())
+    second = _scan(auth_client, headers, "S-100", uuid.uuid4())
+    assert first.json() == second.json() == {
+        "result": "checked_in",
+        "patron_label": "Ada Cruz",
+    }
+    assert db.query(AttendanceVisit).filter_by(koha_patron_id="8").count() == 1
+
+
+def test_replay_returns_the_stored_label(auth_client, db, monkeypatch):
+    headers = _kiosk(auth_client, db)
+    monkeypatch.setattr(
+        "app.api.routes.attendance.get_koha_client",
+        lambda: FakeKoha([{"patron_id": 8, "firstname": "Ada", "surname": "Cruz"}]),
+    )
+    key = uuid.uuid4()
+    first = _scan(auth_client, headers, "S-100", key)
+    second = _scan(auth_client, headers, "S-100", key)
+    assert first.json() == second.json() == {
+        "result": "checked_in",
+        "patron_label": "Ada Cruz",
+    }
+    assert db.query(AttendanceVisit).filter_by(koha_patron_id="8").count() == 1
+
+
+def test_unable_scan_omits_patron_label(auth_client, db, monkeypatch):
+    headers = _kiosk(auth_client, db)
+    monkeypatch.setattr(
+        "app.api.routes.attendance.get_koha_client",
+        lambda: FakeKoha([]),
+    )
+    response = _scan(auth_client, headers, "NOPE", uuid.uuid4())
+    assert response.status_code == 200
+    assert response.json() == {"result": "unable"}
 
 
 def test_activate_clears_the_staff_cookie(auth_client, db):

@@ -17,6 +17,7 @@ from app.models.attendance import (
     AttendanceDevice,
     AttendanceEvent,
     AttendanceKioskSession,
+    AttendanceScanReceipt,
     AttendanceVisit,
 )
 from app.models.identity import AuditLog, LibraryDepartment, UserSession
@@ -415,7 +416,22 @@ def unlock_kiosk_route(
     return payload
 
 
-@router.post("/scans", response_model=ScanOut)
+def _scan_response(db: Session, *, idempotency_key: uuid.UUID, result: str) -> ScanOut:
+    label: str | None = None
+    if result in ("checked_in", "checked_out"):
+        receipt = (
+            db.query(AttendanceScanReceipt)
+            .filter_by(idempotency_key=idempotency_key)
+            .one()
+        )
+        if receipt.visit_id is not None:
+            visit = db.query(AttendanceVisit).filter_by(id=receipt.visit_id).one()
+            if isinstance(visit.patron_label, str) and visit.patron_label.strip():
+                label = visit.patron_label
+    return ScanOut(result=result, patron_label=label)
+
+
+@router.post("/scans", response_model=ScanOut, response_model_exclude_none=True)
 def scan_route(body: ScanIn, request: Request, db: DbSession) -> ScanOut:
     kiosk = _load_kiosk_session(request, db)
     _assert_kiosk_csrf(request, kiosk)
@@ -438,7 +454,7 @@ def scan_route(body: ScanIn, request: Request, db: DbSession) -> ScanOut:
             status_code=503,
             detail={"code": "attendance_unavailable", "message": _UNABLE},
         ) from exc
-    return ScanOut(result=result)
+    return _scan_response(db, idempotency_key=body.idempotency_key, result=result)
 
 
 @router.get("/devices")

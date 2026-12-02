@@ -14,6 +14,7 @@ class ScanIn(BaseModel):
 
 class ScanOut(BaseModel):
     result: Literal["checked_in", "checked_out", "unable"]
+    patron_label: str | None = None
 
 
 class DeviceIn(BaseModel):
