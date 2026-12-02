@@ -12,6 +12,11 @@ export type KioskSession = {
 
 export type ScanResult = "checked_in" | "checked_out" | "unable";
 
+export type ScanOutcome = {
+  result: ScanResult;
+  patron_label?: string;
+};
+
 export class KioskApiError extends Error {
   readonly status: number;
   readonly code: string | undefined;
@@ -87,7 +92,7 @@ export async function postKioskHeartbeat(): Promise<void> {
 export async function submitKioskScan(
   cardnumber: string,
   idempotencyKey: string,
-): Promise<{ result: ScanResult }> {
+): Promise<ScanOutcome> {
   const response = await fetch("/api/v1/attendance/scans", {
     method: "POST",
     headers: kioskPostHeaders(),
@@ -101,7 +106,7 @@ export async function submitKioskScan(
     const code = await readErrorCode(response);
     throw new KioskApiError(response.status, code);
   }
-  return (await response.json()) as { result: ScanResult };
+  return (await response.json()) as ScanOutcome;
 }
 
 export async function unlockKioskStation(

@@ -1,6 +1,13 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 
-test("an active station checks in without the staff shell", async ({ page }) => {
+const INSTRUCTION =
+  "Tap your university ID. Hold your card flat on the reader below the screen. Your entry or exit is recorded automatically.";
+const HELP =
+  "We couldn't record this scan. Please see the library staff at the help desk. They will sort it out with you.";
+const LOGIN_DETAIL = "You have successfully logged in to the library.";
+const LOGOUT_DETAIL = "Your library logout has been recorded successfully.";
+
+async function activeStation(page: Page) {
   await page.route("**/api/v1/attendance/kiosk/session", (route) =>
     route.fulfill({
       json: {
@@ -17,10 +24,16 @@ test("an active station checks in without the staff shell", async ({ page }) => 
   await page.route("**/api/v1/attendance/kiosk/heartbeat", (route) =>
     route.fulfill({ status: 204 }),
   );
+}
+
+test("an active station focuses the field and logs in by name", async ({ page }) => {
+  await activeStation(page);
   await page.route("**/api/v1/attendance/scans", async (route) => {
-    const body = route.request().postData() ?? "";
-    expect(body).toContain("S-100");
-    await route.fulfill({ json: { result: "checked_in" } });
+    const body = route.request().postDataJSON() as { cardnumber: string };
+    expect(body.cardnumber).toBe("S-100");
+    await route.fulfill({
+      json: { result: "checked_in", patron_label: "Ada Cruz" },
+    });
   });
 
   await page.goto("/attendance/station");
@@ -30,13 +43,48 @@ test("an active station checks in without the staff shell", async ({ page }) => 
   await expect(page.getByText("USANT Library")).toBeVisible();
   await expect(page.getByText("College Library")).toBeVisible();
   await expect(page.getByText("Entrance")).toBeVisible();
+  await expect(page.getByText(INSTRUCTION)).toBeVisible();
+  const field = page.getByLabel("ID number");
+  await expect(field).toBeFocused();
+  await page.keyboard.type("S-100");
+  await expect(field).toHaveValue("S-100");
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("Welcome, Ada Cruz!", { exact: true })).toBeVisible();
+  await expect(page.getByText(LOGIN_DETAIL)).toBeVisible();
+  await expect(field).toHaveValue("");
+  await expect(field).toBeFocused();
+  await expect(page.getByRole("button", { name: "Staff" })).toBeVisible();
   await expect(
-    page.getByText("Enter your ID number to check in or check out."),
+    page.getByText(
+      "This kiosk records library entry and exit only. It does not handle book loans.",
+    ),
   ).toBeVisible();
+});
+
+test("a login with no label says Welcome", async ({ page }) => {
+  await activeStation(page);
+  await page.route("**/api/v1/attendance/scans", (route) =>
+    route.fulfill({ json: { result: "checked_in" } }),
+  );
+  await page.goto("/attendance/station");
   await page.getByLabel("ID number").fill("S-100");
   await page.getByRole("button", { name: "Submit" }).click();
-  await expect(page.getByText("Checked in")).toBeVisible();
-  await expect(page.getByLabel("ID number")).toHaveValue("");
+  await expect(page.getByText("Welcome!", { exact: true })).toBeVisible();
+  await expect(page.getByText(LOGIN_DETAIL)).toBeVisible();
+});
+
+test("a logout uses the label from the scan", async ({ page }) => {
+  await activeStation(page);
+  await page.route("**/api/v1/attendance/scans", (route) =>
+    route.fulfill({
+      json: { result: "checked_out", patron_label: "Ada Cruz" },
+    }),
+  );
+  await page.goto("/attendance/station");
+  await page.getByLabel("ID number").fill("S-100");
+  await page.getByRole("button", { name: "Submit" }).click();
+  await expect(page.getByText("Thank you, Ada Cruz!", { exact: true })).toBeVisible();
+  await expect(page.getByText(LOGOUT_DETAIL)).toBeVisible();
 });
 
 test("a dead session offers staff sign-in and no unlock form", async ({ page }) => {
@@ -57,25 +105,8 @@ test("a dead session offers staff sign-in and no unlock form", async ({ page }) 
   );
 });
 
-test("refusal and a failed request use the station sentences", async ({
-  page,
-}) => {
-  await page.route("**/api/v1/attendance/kiosk/session", (route) =>
-    route.fulfill({
-      json: {
-        active: true,
-        library_name: "USANT Library",
-        department_name: "College Library",
-        location: "Entrance",
-        device_name: "Front desk",
-        expires_at: "2026-11-28T18:00:00+08:00",
-        can_submit: true,
-      },
-    }),
-  );
-  await page.route("**/api/v1/attendance/kiosk/heartbeat", (route) =>
-    route.fulfill({ status: 204 }),
-  );
+test("refusal and a failed request use the help-desk sentence", async ({ page }) => {
+  await activeStation(page);
   await page.goto("/attendance/station");
 
   await page.route("**/api/v1/attendance/scans", (route) =>
@@ -83,9 +114,8 @@ test("refusal and a failed request use the station sentences", async ({
   );
   await page.getByLabel("ID number").fill("NOPE");
   await page.getByRole("button", { name: "Submit" }).click();
-  await expect(
-    page.getByText("Unable to process this ID. Please contact library staff."),
-  ).toBeVisible();
+  await expect(page.getByText(HELP)).toBeVisible();
+  await expect(page.getByText("Welcome!", { exact: true })).toHaveCount(0);
 
   await page.route("**/api/v1/attendance/scans", (route) =>
     route.fulfill({
@@ -95,29 +125,12 @@ test("refusal and a failed request use the station sentences", async ({
   );
   await page.getByLabel("ID number").fill("S-100");
   await page.getByRole("button", { name: "Submit" }).click();
-  await expect(page.getByText("Unable to record attendance. Try again.")).toBeVisible();
+  await expect(page.getByText(HELP)).toBeVisible();
+  await expect(page.getByText(LOGIN_DETAIL)).toHaveCount(0);
 });
 
-test("a scan that fails without a body reuses the idempotency key", async ({
-  page,
-}) => {
-  await page.route("**/api/v1/attendance/kiosk/session", (route) =>
-    route.fulfill({
-      json: {
-        active: true,
-        library_name: "USANT Library",
-        department_name: "College Library",
-        location: "Entrance",
-        device_name: "Front desk",
-        expires_at: "2026-11-28T18:00:00+08:00",
-        can_submit: true,
-      },
-    }),
-  );
-  await page.route("**/api/v1/attendance/kiosk/heartbeat", (route) =>
-    route.fulfill({ status: 204 }),
-  );
-
+test("a scan that fails without a body reuses the idempotency key", async ({ page }) => {
+  await activeStation(page);
   const keys: string[] = [];
   await page.route("**/api/v1/attendance/scans", async (route) => {
     const body = route.request().postDataJSON() as { idempotency_key: string };
@@ -127,26 +140,66 @@ test("a scan that fails without a body reuses the idempotency key", async ({
       return;
     }
     await route.fulfill({
-      json: { result: keys.length === 2 ? "checked_in" : "checked_out" },
+      json: {
+        result: keys.length === 2 ? "checked_in" : "checked_out",
+        patron_label: "Ada Cruz",
+      },
     });
   });
 
   await page.goto("/attendance/station");
   await page.getByLabel("ID number").fill("S-100");
   await page.getByRole("button", { name: "Submit" }).click();
-  await expect(
-    page.getByText("Unable to record attendance. Try again."),
-  ).toBeVisible();
+  await expect(page.getByText(HELP)).toBeVisible();
+  await expect(page.getByText(LOGIN_DETAIL)).toHaveCount(0);
 
   await page.getByLabel("ID number").fill("S-100");
   await page.getByRole("button", { name: "Submit" }).click();
-  await expect(page.getByText("Checked in")).toBeVisible();
+  await expect(page.getByText("Welcome, Ada Cruz!", { exact: true })).toBeVisible();
 
   await page.getByLabel("ID number").fill("S-100");
   await page.getByRole("button", { name: "Submit" }).click();
-  await expect(page.getByText("Checked out")).toBeVisible();
+  await expect(page.getByText("Thank you, Ada Cruz!", { exact: true })).toBeVisible();
 
   expect(keys).toHaveLength(3);
   expect(keys[0]).toBe(keys[1]);
   expect(keys[2]).not.toBe(keys[1]);
+});
+
+test("an ID typed during a scan is sent when the response arrives", async ({ page }) => {
+  await activeStation(page);
+  const bodies: { cardnumber: string; idempotency_key: string }[] = [];
+  let releaseFirst: (() => void) | undefined;
+  const gate = new Promise<void>((resolve) => {
+    releaseFirst = resolve;
+  });
+  await page.route("**/api/v1/attendance/scans", async (route) => {
+    const body = route.request().postDataJSON() as {
+      cardnumber: string;
+      idempotency_key: string;
+    };
+    bodies.push(body);
+    if (bodies.length === 1) {
+      await gate;
+      await route.fulfill({
+        json: { result: "checked_in", patron_label: "Ada Cruz" },
+      });
+      return;
+    }
+    await route.fulfill({
+      json: { result: "checked_out", patron_label: "Bea Santos" },
+    });
+  });
+
+  await page.goto("/attendance/station");
+  const field = page.getByLabel("ID number");
+  await field.fill("S-100");
+  await page.getByRole("button", { name: "Submit" }).click();
+  await expect(page.getByText("Checking your ID")).toBeVisible();
+  await field.fill("S-200");
+  releaseFirst?.();
+  await expect(page.getByText("Thank you, Bea Santos!", { exact: true })).toBeVisible();
+  await expect(page.getByText("Welcome, Ada Cruz!", { exact: true })).toHaveCount(0);
+  expect(bodies.map((body) => body.cardnumber)).toEqual(["S-100", "S-200"]);
+  expect(bodies[0]?.idempotency_key).not.toBe(bodies[1]?.idempotency_key);
 });
