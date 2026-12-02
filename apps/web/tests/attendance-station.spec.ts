@@ -203,3 +203,33 @@ test("an ID typed during a scan is sent when the response arrives", async ({ pag
   expect(bodies.map((body) => body.cardnumber)).toEqual(["S-100", "S-200"]);
   expect(bodies[0]?.idempotency_key).not.toBe(bodies[1]?.idempotency_key);
 });
+
+test("the clock shows local hours, minutes, and seconds", async ({ page }) => {
+  await activeStation(page);
+  await page.goto("/attendance/station");
+  const clock = page.getByTestId("station-clock");
+  await expect(clock).toHaveText(/^\d{2}:\d{2}:\d{2}$/);
+  const first = (await clock.textContent()) ?? "";
+  await expect(clock).not.toHaveText(first, { timeout: 2500 });
+});
+
+test("the header uses the university seal on a cream full-screen page", async ({
+  page,
+}) => {
+  await activeStation(page);
+  await page.goto("/attendance/station");
+  const seal = page.getByRole("img", {
+    name: "Official seal of the University of Saint Anthony",
+  });
+  await expect(seal).toBeVisible();
+  await expect(seal).toHaveAttribute("src", /usant_logo_new\.png/);
+  const station = page.getByTestId("attendance-station");
+  await expect(station).toHaveCSS("background-color", "rgb(250, 247, 241)");
+  const box = await station.boundingBox();
+  const viewport = page.viewportSize();
+  expect(box).not.toBeNull();
+  expect(viewport).not.toBeNull();
+  expect(box?.height ?? 0).toBeGreaterThanOrEqual((viewport?.height ?? 0) - 1);
+  await expect(page.getByRole("navigation", { name: "Staff" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Open menu" })).toHaveCount(0);
+});

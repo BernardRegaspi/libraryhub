@@ -1,5 +1,6 @@
 "use client";
 
+import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -15,6 +16,7 @@ import {
   unlockKioskStation,
   type KioskSession,
 } from "@/lib/attendance/kiosk-api";
+import { USANT_LOGO_URL } from "@/lib/marketing/constants";
 
 const INSTRUCTION =
   "Tap your university ID. Hold your card flat on the reader below the screen. Your entry or exit is recorded automatically.";
@@ -47,14 +49,10 @@ function localStamp(date: Date): string {
   return `${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
-function manilaClock(date: Date): { time: string; day: string } {
-  const time = new Intl.DateTimeFormat("en-US", {
-    timeZone: "Asia/Manila",
-    hour: "numeric",
-    minute: "2-digit",
-  }).format(date);
+function localClock(date: Date): { time: string; day: string } {
+  const pad = (value: number) => String(value).padStart(2, "0");
+  const time = `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
   const day = new Intl.DateTimeFormat("en-US", {
-    timeZone: "Asia/Manila",
     weekday: "short",
     month: "short",
     day: "numeric",
@@ -144,9 +142,9 @@ export function StationScreen() {
   }, [phase]);
 
   useEffect(() => {
-    const paint = () => setClock(manilaClock(new Date()));
+    const paint = () => setClock(localClock(new Date()));
     paint();
-    const interval = setInterval(paint, 15_000);
+    const interval = setInterval(paint, 1_000);
     return () => clearInterval(interval);
   }, []);
 
@@ -254,12 +252,20 @@ export function StationScreen() {
     : "Attendance station";
 
   return (
-    <div className="mx-auto flex min-h-screen max-w-[1400px] flex-col gap-4 bg-cream px-4 py-4 text-ink">
+    <div
+      data-testid="attendance-station"
+      className="flex min-h-screen w-full flex-col gap-4 bg-cream px-4 py-4 text-ink"
+    >
       <header className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
         <div className="flex min-w-0 items-center gap-3">
-          <span className="grid size-11 shrink-0 place-items-center rounded-xl bg-maroon-700 text-cream">
-            <BookMark />
-          </span>
+          <Image
+            src={USANT_LOGO_URL}
+            alt="Official seal of the University of Saint Anthony"
+            width={44}
+            height={44}
+            className="size-11 shrink-0 object-contain"
+            priority
+          />
           <div className="min-w-0">
             <div className="font-display text-xl leading-tight font-semibold">
               {libraryName}
@@ -276,8 +282,11 @@ export function StationScreen() {
           ) : null}
           <div className="hidden h-10 w-px bg-maroon-700/15 sm:block" aria-hidden="true" />
           <div className="text-right tabular-nums">
-            <div className="font-mono text-2xl leading-tight font-semibold">
-              {clock?.time ?? "--:--"}
+            <div
+              data-testid="station-clock"
+              className="font-mono text-2xl leading-tight font-semibold"
+            >
+              {clock?.time ?? "--:--:--"}
             </div>
             <div className="text-sm text-ink/60">{clock?.day ?? " "}</div>
           </div>
@@ -539,20 +548,6 @@ function StagePanel({ stage, status }: { stage: Stage; status: StatusMessage }) 
         {status}
       </p>
     </div>
-  );
-}
-
-function BookMark() {
-  return (
-    <svg width="26" height="26" viewBox="0 0 44 44" aria-hidden="true">
-      <path
-        d="M10 14.5c4-1.6 8-1.2 12 1.5v14c-4-2.7-8-3.1-12-1.5v-14zM34 14.5c-4-1.6-8-1.2-12 1.5v14c4-2.7 8-3.1 12-1.5v-14z"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="2.4"
-        strokeLinejoin="round"
-      />
-    </svg>
   );
 }
 
