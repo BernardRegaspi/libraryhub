@@ -1,9 +1,11 @@
 import { expect, test, type Page } from "@playwright/test";
 
-const INSTRUCTION =
-  "Tap your university ID. Hold your card flat on the reader below the screen. Your entry or exit is recorded automatically.";
-const HELP =
-  "We couldn't record this scan. Please see the library staff at the help desk. They will sort it out with you.";
+const TAP_TITLE = "Tap your university ID";
+const TAP_DETAIL =
+  "Hold your card flat on the reader below the screen. Your entry or exit is recorded automatically.";
+const HELP_TITLE = "We couldn't record this scan";
+const HELP_DETAIL =
+  "Please see the library staff at the help desk. They will sort it out with you.";
 const LOGIN_DETAIL = "You have successfully logged in to the library.";
 const LOGOUT_DETAIL = "Your library logout has been recorded successfully.";
 
@@ -43,7 +45,8 @@ test("an active station focuses the field and logs in by name", async ({ page })
   await expect(page.getByText("USANT Library")).toBeVisible();
   await expect(page.getByText("College Library")).toBeVisible();
   await expect(page.getByText("Entrance")).toBeVisible();
-  await expect(page.getByText(INSTRUCTION)).toBeVisible();
+  await expect(page.getByRole("heading", { name: TAP_TITLE })).toBeVisible();
+  await expect(page.getByText(TAP_DETAIL)).toBeVisible();
   const field = page.getByLabel("ID number");
   await expect(field).toBeFocused();
   await page.keyboard.type("S-100");
@@ -114,7 +117,8 @@ test("refusal and a failed request use the help-desk sentence", async ({ page })
   );
   await page.getByLabel("ID number").fill("NOPE");
   await page.getByRole("button", { name: "Submit" }).click();
-  await expect(page.getByText(HELP)).toBeVisible();
+  await expect(page.getByText(HELP_TITLE)).toBeVisible();
+  await expect(page.getByText(HELP_DETAIL)).toBeVisible();
   await expect(page.getByText("Welcome!", { exact: true })).toHaveCount(0);
 
   await page.route("**/api/v1/attendance/scans", (route) =>
@@ -125,7 +129,8 @@ test("refusal and a failed request use the help-desk sentence", async ({ page })
   );
   await page.getByLabel("ID number").fill("S-100");
   await page.getByRole("button", { name: "Submit" }).click();
-  await expect(page.getByText(HELP)).toBeVisible();
+  await expect(page.getByText(HELP_TITLE)).toBeVisible();
+  await expect(page.getByText(HELP_DETAIL)).toBeVisible();
   await expect(page.getByText(LOGIN_DETAIL)).toHaveCount(0);
 });
 
@@ -150,7 +155,8 @@ test("a scan that fails without a body reuses the idempotency key", async ({ pag
   await page.goto("/attendance/station");
   await page.getByLabel("ID number").fill("S-100");
   await page.getByRole("button", { name: "Submit" }).click();
-  await expect(page.getByText(HELP)).toBeVisible();
+  await expect(page.getByText(HELP_TITLE)).toBeVisible();
+  await expect(page.getByText(HELP_DETAIL)).toBeVisible();
   await expect(page.getByText(LOGIN_DETAIL)).toHaveCount(0);
 
   await page.getByLabel("ID number").fill("S-100");

@@ -18,11 +18,13 @@ import {
 } from "@/lib/attendance/kiosk-api";
 import { USANT_LOGO_URL } from "@/lib/marketing/constants";
 
-const INSTRUCTION =
-  "Tap your university ID. Hold your card flat on the reader below the screen. Your entry or exit is recorded automatically.";
+const TAP_TITLE = "Tap your university ID";
+const TAP_DETAIL =
+  "Hold your card flat on the reader below the screen. Your entry or exit is recorded automatically.";
 const INACTIVE = "This station is not active. Please contact library staff.";
-const HELP =
-  "We couldn't record this scan. Please see the library staff at the help desk. They will sort it out with you.";
+const HELP_TITLE = "We couldn't record this scan";
+const HELP_DETAIL =
+  "Please see the library staff at the help desk. They will sort it out with you.";
 const LOGIN_DETAIL = "You have successfully logged in to the library.";
 const LOGOUT_DETAIL = "Your library logout has been recorded successfully.";
 
@@ -158,6 +160,38 @@ export function StationScreen() {
     }
   }, [phase, stage]);
 
+  useEffect(() => {
+    if (phase !== "active" || staffOpen) {
+      return;
+    }
+    const onKey = (event: KeyboardEvent) => {
+      const target = event.target;
+      if (
+        event.ctrlKey ||
+        event.metaKey ||
+        event.altKey ||
+        (target instanceof HTMLElement &&
+          (target.tagName === "INPUT" || target.tagName === "TEXTAREA"))
+      ) {
+        return;
+      }
+      if (event.key === "Enter") {
+        event.preventDefault();
+        void sendScanRef.current(cardRef.current);
+      } else if (event.key === "Backspace") {
+        event.preventDefault();
+        replaceCard(cardRef.current.slice(0, -1));
+      } else if (event.key === "Escape") {
+        replaceCard("");
+      } else if (event.key.length === 1) {
+        event.preventDefault();
+        replaceCard((cardRef.current + event.key).slice(0, 64));
+      }
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [phase, staffOpen]);
+
   sendScanRef.current = async (raw: string) => {
     const value = raw.trim();
     if (!value || inFlight.current) {
@@ -200,7 +234,8 @@ export function StationScreen() {
         showResult({
           kind: "result",
           tone: "help",
-          headline: HELP,
+          headline: HELP_TITLE,
+          detail: HELP_DETAIL,
           time: localStamp(new Date()),
         });
       }
@@ -217,7 +252,8 @@ export function StationScreen() {
       showResult({
         kind: "result",
         tone: "help",
-        headline: HELP,
+        headline: HELP_TITLE,
+        detail: HELP_DETAIL,
         time: localStamp(new Date()),
       });
     } finally {
@@ -304,13 +340,16 @@ export function StationScreen() {
 
           <section
             className="flex flex-col gap-4 rounded-3xl border border-maroon-700/15 bg-white p-5 md:p-6"
-            aria-label="Card entry"
+            aria-label="Type your card number"
           >
             <div>
-              <h2 className="font-display text-2xl font-semibold">ID number</h2>
+              <h2 className="font-display text-2xl font-semibold">
+                Or type your card number
+              </h2>
+              <p className="text-ink/60">The number printed on your library card.</p>
             </div>
             <form onSubmit={handleSubmit} className="flex flex-col gap-4">
-              <div className="space-y-2">
+              <div>
                 <Label htmlFor="kiosk-cardnumber" className="sr-only">
                   ID number
                 </Label>
@@ -321,8 +360,8 @@ export function StationScreen() {
                   onChange={(event) => replaceCard(event.target.value)}
                   autoComplete="off"
                   autoFocus
-                  placeholder="ID number"
-                  className="h-20 rounded-2xl border-maroon-700/15 bg-parchment text-center font-mono text-3xl tracking-wide text-ink placeholder:text-ink/40"
+                  placeholder="Card number"
+                  className="h-[4.5rem] caret-transparent rounded-2xl border-maroon-700/15 bg-parchment text-center font-mono text-3xl tracking-[0.4em] text-ink shadow-none placeholder:text-lg placeholder:tracking-normal placeholder:text-ink/40 focus-visible:border-maroon-700/15 focus-visible:ring-0 md:text-3xl md:placeholder:text-lg"
                 />
               </div>
               <div className="grid grid-cols-3 gap-3">
@@ -331,18 +370,24 @@ export function StationScreen() {
                     <button
                       key={key}
                       type="button"
-                      onClick={() =>
+                      onMouseDown={(event) => event.preventDefault()}
+                      onClick={() => {
                         replaceCard(
                           key === "clear"
                             ? ""
                             : key === "back"
                               ? cardRef.current.slice(0, -1)
                               : (cardRef.current + key).slice(0, 64),
-                        )
-                      }
-                      className="min-h-[4.25rem] rounded-2xl border border-maroon-700/15 bg-parchment font-mono text-2xl font-semibold text-ink transition-transform active:scale-[0.98]"
+                        );
+                        fieldRef.current?.focus();
+                      }}
+                      className={`min-h-[4.25rem] rounded-2xl border border-maroon-700/15 bg-parchment font-semibold transition-transform active:scale-[0.98] ${
+                        key === "clear" || key === "back"
+                          ? "font-sans text-base text-ink/60"
+                          : "font-mono text-[1.75rem] text-ink"
+                      }`}
                     >
-                      {key === "clear" ? "Clear" : key === "back" ? "Del" : key}
+                      {key === "clear" ? "Clear" : key === "back" ? "Delete" : key}
                     </button>
                   ),
                 )}
@@ -500,6 +545,7 @@ function StagePanel({ stage, status }: { stage: Stage; status: StatusMessage }) 
           aria-hidden="true"
         />
         <p className="font-display text-3xl font-semibold md:text-4xl">Checking your ID</p>
+        <p className="text-lg text-ink/60">This only takes a moment.</p>
       </div>
     );
   }
@@ -515,7 +561,9 @@ function StagePanel({ stage, status }: { stage: Stage; status: StatusMessage }) 
           aria-hidden="true"
         >
           <span className="text-sm font-semibold">{leaving ? "Out" : "In"}</span>
-          <span className="text-5xl font-semibold tracking-normal normal-case">{stage.time}</span>
+          <span className="text-[clamp(2.125rem,6vw,3.5rem)] leading-tight font-semibold tracking-normal normal-case">
+            {stage.time}
+          </span>
         </div>
         <h1 className="font-display text-4xl font-semibold md:text-6xl" role="status">
           {stage.headline}
@@ -533,6 +581,9 @@ function StagePanel({ stage, status }: { stage: Stage; status: StatusMessage }) 
         <h1 className="font-display text-3xl font-semibold text-balance md:text-5xl" role="status">
           {stage.headline}
         </h1>
+        {stage.detail ? (
+          <p className="max-w-md text-lg text-ink/60 md:text-xl">{stage.detail}</p>
+        ) : null}
         <div className="kiosk-bar absolute bottom-0 left-0 h-1.5 w-full origin-left bg-gold-400" />
       </div>
     );
@@ -542,9 +593,10 @@ function StagePanel({ stage, status }: { stage: Stage; status: StatusMessage }) 
     <div className="flex flex-col items-center gap-5 px-6 py-10 text-center">
       <CardMark />
       <h1 className="font-display text-4xl font-semibold tracking-tight text-balance md:text-6xl">
-        {INSTRUCTION}
+        {TAP_TITLE}
       </h1>
-      <p className="max-w-md text-lg text-ink/60 md:text-xl" role="status">
+      <p className="max-w-md text-lg text-ink/60 md:text-xl">{TAP_DETAIL}</p>
+      <p className="sr-only" role="status">
         {status}
       </p>
     </div>

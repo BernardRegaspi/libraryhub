@@ -1,0 +1,1476 @@
+<title>Library Attendance Kiosk</title>
+<meta name="claude:viewport-fit-sides" content="cover" />
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link
+  href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,600;12..96,700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@500;600&display=swap"
+  rel="stylesheet"
+/>
+<script src="https://cdn.tailwindcss.com/3.4.17"></script>
+<script>
+  tailwind.config = {
+    theme: {
+      extend: {
+        colors: {
+          bg: "var(--bg)",
+          surface: "var(--surface)",
+          ink: "var(--ink)",
+          muted: "var(--muted)",
+          line: "var(--line)",
+          brand: "var(--brand)",
+          "brand-ink": "var(--brand-ink)",
+          in: "var(--in)",
+          "in-bg": "var(--in-bg)",
+          out: "var(--out)",
+          "out-bg": "var(--out-bg)",
+          warn: "var(--warn)",
+          "warn-bg": "var(--warn-bg)",
+          key: "var(--key)",
+        },
+        fontFamily: {
+          display: ["Bricolage Grotesque", "Inter", "system-ui", "sans-serif"],
+          sans: ["Inter", "system-ui", "sans-serif"],
+          mono: ["JetBrains Mono", "ui-monospace", "monospace"],
+        },
+      },
+    },
+  };
+</script>
+<style>
+  /* Layout concept: one focused attendance screen. Left stage shows the scan state like a library date stamp; right card is the typed card-number keypad (first slice). Prototype controls sit in a separate floating dock. */
+  :root {
+    --bg: #edf0f6;
+    --surface: #ffffff;
+    --ink: #0f1b33;
+    --muted: #55637f;
+    --line: #d3dae8;
+    --brand: #1f3fb8;
+    --brand-ink: #ffffff;
+    --in: #0a7566;
+    --in-bg: #daf2ec;
+    --out: #4a3ebe;
+    --out-bg: #e5e2fa;
+    --warn: #9a4707;
+    --warn-bg: #faead2;
+    --key: #f5f7fc;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #0a1226;
+      --surface: #121b33;
+      --ink: #e8edfa;
+      --muted: #9aa7c6;
+      --line: #27345b;
+      --brand: #7f9cff;
+      --brand-ink: #0a1226;
+      --in: #4fd1b6;
+      --in-bg: #0f2e2d;
+      --out: #aaa2ff;
+      --out-bg: #1f1c4b;
+      --warn: #f2a65a;
+      --warn-bg: #3a2410;
+      --key: #182243;
+      color-scheme: dark;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #0a1226;
+    --surface: #121b33;
+    --ink: #e8edfa;
+    --muted: #9aa7c6;
+    --line: #27345b;
+    --brand: #7f9cff;
+    --brand-ink: #0a1226;
+    --in: #4fd1b6;
+    --in-bg: #0f2e2d;
+    --out: #aaa2ff;
+    --out-bg: #1f1c4b;
+    --warn: #f2a65a;
+    --warn-bg: #3a2410;
+    --key: #182243;
+    color-scheme: dark;
+  }
+  html,
+  body {
+    height: 100%;
+  }
+  body {
+    background: var(--bg);
+    color: var(--ink);
+    font-family: "Inter", system-ui, sans-serif;
+    font-size: 16px;
+    padding-left: max(16px, env(safe-area-inset-left, 0px));
+    padding-right: max(16px, env(safe-area-inset-right, 0px));
+    padding-block: 16px;
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+  input,
+  select {
+    -webkit-user-select: text;
+    user-select: text;
+  }
+  :focus-visible {
+    outline: 3px solid var(--brand);
+    outline-offset: 3px;
+    border-radius: 12px;
+  }
+  .tnum {
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* Tap graphic */
+  .ring {
+    transform-box: fill-box;
+    transform-origin: center;
+    animation: ring 2.8s ease-out infinite;
+    opacity: 0;
+  }
+  .ring.r2 {
+    animation-delay: 0.9s;
+  }
+  .ring.r3 {
+    animation-delay: 1.8s;
+  }
+  @keyframes ring {
+    0% {
+      transform: scale(0.55);
+      opacity: 0.7;
+    }
+    100% {
+      transform: scale(1.7);
+      opacity: 0;
+    }
+  }
+  .spinner {
+    width: 72px;
+    height: 72px;
+    border-radius: 999px;
+    border: 7px solid var(--line);
+    border-top-color: var(--brand);
+    animation: spin 0.9s linear infinite;
+  }
+  @keyframes spin {
+    to {
+      transform: rotate(360deg);
+    }
+  }
+
+  /* Date-stamp result */
+  .stamp {
+    display: inline-flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+    padding: 18px 34px;
+    border: 4px solid currentColor;
+    border-radius: 16px;
+    box-shadow:
+      0 0 0 3px var(--surface),
+      0 0 0 5px currentColor;
+    font-family: "JetBrains Mono", monospace;
+    text-transform: uppercase;
+    letter-spacing: 0.14em;
+    transform: rotate(-3deg);
+    animation: thud 0.45s cubic-bezier(0.2, 1.4, 0.4, 1) both;
+  }
+  .stamp .s-top {
+    font-size: 14px;
+    font-weight: 600;
+  }
+  .stamp .s-time {
+    font-size: clamp(34px, 6vw, 56px);
+    font-weight: 600;
+    letter-spacing: 0.02em;
+    line-height: 1.1;
+  }
+  .stamp .s-sub {
+    font-size: 12px;
+    font-weight: 500;
+    opacity: 0.85;
+  }
+  @keyframes thud {
+    0% {
+      transform: rotate(-8deg) scale(1.5);
+      opacity: 0;
+    }
+    100% {
+      transform: rotate(-3deg) scale(1);
+      opacity: 1;
+    }
+  }
+
+  .bar {
+    position: absolute;
+    left: 0;
+    bottom: 0;
+    height: 6px;
+    width: 100%;
+    transform-origin: left;
+  }
+  .bar.run {
+    animation: drain 4.5s linear forwards;
+  }
+  @keyframes drain {
+    from {
+      transform: scaleX(1);
+    }
+    to {
+      transform: scaleX(0);
+    }
+  }
+
+  .key {
+    min-height: 4.25rem;
+    border-radius: 16px;
+    background: var(--key);
+    border: 1px solid var(--line);
+    font-family: "JetBrains Mono", monospace;
+    font-size: 1.75rem;
+    font-weight: 600;
+    color: var(--ink);
+    transition:
+      transform 0.08s,
+      background 0.15s;
+  }
+  .key:active {
+    transform: scale(0.96);
+    background: var(--line);
+  }
+  .key.small {
+    font-family: "Inter", sans-serif;
+    font-size: 1rem;
+    font-weight: 600;
+    color: var(--muted);
+  }
+  .shake {
+    animation: shake 0.35s;
+  }
+  @keyframes shake {
+    20%,
+    60% {
+      transform: translateX(-6px);
+    }
+    40%,
+    80% {
+      transform: translateX(6px);
+    }
+  }
+
+  .btn {
+    border-radius: 14px;
+    font-weight: 600;
+    padding: 0.8rem 1.1rem;
+    min-height: 3rem;
+  }
+  .btn-brand {
+    background: var(--brand);
+    color: var(--brand-ink);
+  }
+  .btn-ghost {
+    background: transparent;
+    border: 1px solid var(--line);
+    color: var(--ink);
+  }
+  .field {
+    width: 100%;
+    padding: 0.75rem 0.9rem;
+    border-radius: 12px;
+    border: 1px solid var(--line);
+    background: var(--key);
+    color: var(--ink);
+    font-size: 1rem;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .ring,
+    .stamp,
+    .spinner,
+    .bar.run {
+      animation: none !important;
+    }
+    .ring {
+      opacity: 0.35;
+    }
+    .spinner {
+      border-top-color: var(--line);
+      border-right-color: var(--brand);
+    }
+  }
+</style>
+
+<div class="mx-auto flex min-h-full max-w-[1400px] flex-col gap-4">
+  <!-- Top bar -->
+  <header class="flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
+    <div class="flex items-center gap-3 min-w-0">
+      <svg width="44" height="44" viewBox="0 0 44 44" aria-hidden="true">
+        <rect width="44" height="44" rx="12" fill="var(--brand)" />
+        <path
+          d="M10 14.5c4-1.6 8-1.2 12 1.5v14c-4-2.7-8-3.1-12-1.5v-14zM34 14.5c-4-1.6-8-1.2-12 1.5v14c4-2.7 8-3.1 12-1.5v-14z"
+          fill="none"
+          stroke="var(--brand-ink)"
+          stroke-width="2.2"
+          stroke-linejoin="round"
+        />
+      </svg>
+      <div class="min-w-0">
+        <div class="font-display text-xl font-semibold leading-tight">
+          University Library
+        </div>
+        <div class="text-sm text-muted">Entry &amp; exit</div>
+      </div>
+    </div>
+    <div class="flex items-center gap-4 sm:gap-6">
+      <div class="text-right">
+        <div class="font-medium leading-tight" id="station-name">
+          Learning Commons
+        </div>
+        <div class="font-mono text-sm text-muted" id="station-id">LC-02</div>
+      </div>
+      <div class="h-10 w-px bg-line" aria-hidden="true"></div>
+      <div class="text-right tnum">
+        <div class="font-mono text-2xl font-semibold leading-tight" id="clock">
+          --:--
+        </div>
+        <div class="text-sm text-muted" id="date">&nbsp;</div>
+      </div>
+    </div>
+  </header>
+
+  <!-- Main -->
+  <main class="grid flex-1 gap-4 lg:grid-cols-[1.35fr_1fr]">
+    <!-- Stage -->
+    <section
+      class="relative flex min-h-[26rem] items-center justify-center overflow-hidden rounded-3xl border border-line bg-surface"
+      aria-label="Scan status"
+    >
+      <div id="live" class="sr-only" role="status" aria-live="assertive"></div>
+
+      <div
+        id="v-ready"
+        data-view
+        class="flex flex-col items-center gap-5 px-6 py-10 text-center"
+      >
+        <svg
+          viewBox="0 0 200 200"
+          class="h-44 w-44 text-brand md:h-56 md:w-56"
+          aria-hidden="true"
+        >
+          <g fill="none" stroke="currentColor" stroke-width="3">
+            <circle class="ring r1" cx="100" cy="100" r="46" />
+            <circle class="ring r2" cx="100" cy="100" r="46" />
+            <circle class="ring r3" cx="100" cy="100" r="46" />
+          </g>
+          <rect
+            x="62"
+            y="74"
+            width="76"
+            height="52"
+            rx="9"
+            fill="var(--surface)"
+            stroke="currentColor"
+            stroke-width="4"
+          />
+          <circle cx="82" cy="94" r="7" fill="currentColor" />
+          <rect
+            x="95"
+            y="90"
+            width="31"
+            height="4.5"
+            rx="2"
+            fill="currentColor"
+          />
+          <rect
+            x="95"
+            y="100"
+            width="22"
+            height="4.5"
+            rx="2"
+            fill="currentColor"
+            opacity=".55"
+          />
+          <rect
+            x="72"
+            y="112"
+            width="54"
+            height="4.5"
+            rx="2"
+            fill="currentColor"
+            opacity=".35"
+          />
+        </svg>
+        <h1
+          class="font-display text-4xl font-semibold tracking-tight md:text-6xl"
+          style="text-wrap: balance"
+        >
+          Tap your university ID
+        </h1>
+        <p class="max-w-md text-lg text-muted md:text-xl">
+          Hold your card flat on the reader below the screen. Your entry or exit
+          is recorded automatically.
+        </p>
+      </div>
+
+      <div
+        id="v-processing"
+        data-view
+        hidden
+        class="flex flex-col items-center gap-6 px-6 py-10 text-center"
+      >
+        <div class="spinner" aria-hidden="true"></div>
+        <h2 class="font-display text-3xl font-semibold md:text-4xl">
+          Checking your card
+        </h2>
+        <p class="text-lg text-muted">This only takes a moment.</p>
+      </div>
+
+      <div
+        id="v-in"
+        data-view
+        hidden
+        class="flex flex-col items-center gap-6 px-6 py-10 text-center"
+      >
+        <div class="stamp text-in" aria-hidden="true">
+          <span class="s-top">Checked in</span>
+          <span class="s-time" id="in-time"></span>
+          <span class="s-sub" id="in-sub"></span>
+        </div>
+        <h2 class="font-display text-4xl font-semibold md:text-6xl">
+          Checked in
+        </h2>
+        <p class="max-w-md text-lg text-muted md:text-xl">
+          Welcome. Tap your ID again when you leave to check out.
+        </p>
+      </div>
+
+      <div
+        id="v-out"
+        data-view
+        hidden
+        class="flex flex-col items-center gap-6 px-6 py-10 text-center"
+      >
+        <div class="stamp text-out" aria-hidden="true">
+          <span class="s-top">Checked out</span>
+          <span class="s-time" id="out-time"></span>
+          <span class="s-sub" id="out-sub"></span>
+        </div>
+        <h2 class="font-display text-4xl font-semibold md:text-6xl">
+          Checked out
+        </h2>
+        <p class="max-w-md text-lg text-muted md:text-xl" id="out-msg">
+          Thanks for visiting. See you next time.
+        </p>
+      </div>
+
+      <div
+        id="v-support"
+        data-view
+        hidden
+        class="flex flex-col items-center gap-5 px-6 py-10 text-center"
+      >
+        <div
+          class="grid h-24 w-24 place-items-center rounded-full bg-warn-bg text-warn"
+          aria-hidden="true"
+        >
+          <svg
+            width="48"
+            height="48"
+            viewBox="0 0 48 48"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="3.5"
+            stroke-linecap="round"
+          >
+            <circle cx="24" cy="24" r="19" />
+            <path d="M24 14v13M24 33.5v.5" />
+          </svg>
+        </div>
+        <h2
+          class="font-display text-3xl font-semibold md:text-5xl"
+          style="text-wrap: balance"
+        >
+          We couldn't record this scan
+        </h2>
+        <p class="max-w-md text-lg text-muted md:text-xl">
+          Please see the library staff at the help desk. They will sort it out
+          with you.
+        </p>
+      </div>
+
+      <div
+        id="v-reader"
+        data-view
+        hidden
+        class="flex flex-col items-center gap-5 px-6 py-10 text-center"
+      >
+        <div
+          class="grid h-24 w-24 place-items-center rounded-full bg-warn-bg text-warn"
+          aria-hidden="true"
+        >
+          <svg
+            width="48"
+            height="48"
+            viewBox="0 0 48 48"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="3.5"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          >
+            <rect x="9" y="14" width="30" height="21" rx="4" />
+            <path d="M5 5l38 38" />
+          </svg>
+        </div>
+        <h2
+          class="font-display text-3xl font-semibold md:text-5xl"
+          style="text-wrap: balance"
+        >
+          Card tapping is unavailable
+        </h2>
+        <p class="max-w-md text-lg text-muted md:text-xl">
+          Type your library card number on the keypad, or ask the library staff
+          for help.
+        </p>
+      </div>
+
+      <div
+        id="v-offline"
+        data-view
+        hidden
+        class="flex flex-col items-center gap-5 px-6 py-10 text-center"
+      >
+        <div
+          class="grid h-24 w-24 place-items-center rounded-full bg-warn-bg text-warn"
+          aria-hidden="true"
+        >
+          <svg
+            width="48"
+            height="48"
+            viewBox="0 0 48 48"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="3.5"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          >
+            <path
+              d="M6 19c9-8 27-8 36 0M13 27c6-5 16-5 22 0M21 35c2-1.6 4-1.6 6 0"
+            />
+            <path d="M5 5l38 38" />
+          </svg>
+        </div>
+        <h2
+          class="font-display text-3xl font-semibold md:text-5xl"
+          style="text-wrap: balance"
+        >
+          Attendance can't be recorded right now
+        </h2>
+        <p class="max-w-md text-lg text-muted md:text-xl">
+          Your visit has not been recorded. Please see the library staff at the
+          help desk.
+        </p>
+      </div>
+
+      <div id="bar" class="bar" aria-hidden="true"></div>
+    </section>
+
+    <!-- Keypad -->
+    <section
+      class="flex flex-col gap-4 rounded-3xl border border-line bg-surface p-5 md:p-6"
+      aria-label="Type your card number"
+    >
+      <div>
+        <h2 class="font-display text-2xl font-semibold">
+          Or type your card number
+        </h2>
+        <p class="text-muted">The number printed on your library card.</p>
+      </div>
+      <div
+        id="display"
+        class="flex min-h-[4.5rem] items-center justify-center rounded-2xl border border-line bg-key px-4 text-center"
+        role="img"
+        aria-label="No digits entered"
+      >
+        <span class="text-lg text-muted" id="ph">Card number</span>
+        <span
+          class="font-mono text-3xl tracking-[.4em] text-ink"
+          id="dots"
+          hidden
+        ></span>
+      </div>
+      <div id="keypad" class="grid grid-cols-3 gap-3"></div>
+      <button id="go" class="btn btn-brand min-h-[4rem] text-xl" type="button">
+        Continue
+      </button>
+    </section>
+  </main>
+
+  <footer
+    class="flex flex-wrap items-center justify-between gap-3 text-sm text-muted"
+  >
+    <button
+      id="staff-open"
+      type="button"
+      class="rounded-xl px-3 py-2 font-medium hover:bg-surface"
+    >
+      Staff
+    </button>
+    <p class="min-w-0 text-center">
+      This kiosk records library entry and exit only. It does not handle book
+      loans.
+    </p>
+    <span
+      id="health-dot"
+      class="inline-block h-3 w-3 rounded-full"
+      style="background: var(--in)"
+      role="img"
+      aria-label="Kiosk status indicator"
+    ></span>
+  </footer>
+</div>
+
+<!-- Staff dialog -->
+<div
+  id="staff"
+  hidden
+  class="fixed inset-0 z-40 grid place-items-center p-4"
+  style="background: rgba(7, 12, 26, 0.62)"
+  role="dialog"
+  aria-modal="true"
+  aria-labelledby="staff-title"
+>
+  <div
+    class="max-h-[92vh] w-full max-w-lg overflow-y-auto rounded-3xl border border-line bg-surface p-6 shadow-2xl"
+  >
+    <form id="staff-login" class="flex flex-col gap-4" autocomplete="off">
+      <div>
+        <h2 id="staff-title" class="font-display text-2xl font-semibold">
+          Staff sign-in
+        </h2>
+        <p class="text-muted">
+          Sign in again to unlock this kiosk screen. Needs the unlock
+          permission.
+        </p>
+      </div>
+      <label class="flex flex-col gap-1.5 text-sm font-medium" for="su"
+        >Staff username
+        <input
+          id="su"
+          class="field"
+          type="text"
+          autocomplete="off"
+          autocapitalize="off"
+          spellcheck="false"
+        />
+      </label>
+      <label class="flex flex-col gap-1.5 text-sm font-medium" for="sp"
+        >Password
+        <input id="sp" class="field" type="password" autocomplete="off" />
+      </label>
+      <p
+        id="staff-err"
+        class="rounded-xl bg-warn-bg px-3 py-2 text-sm text-warn"
+        role="alert"
+        hidden
+      ></p>
+      <div class="flex flex-wrap justify-end gap-3">
+        <button type="button" id="staff-cancel" class="btn btn-ghost">
+          Back to kiosk
+        </button>
+        <button type="submit" class="btn btn-brand">Sign in</button>
+      </div>
+      <p class="text-xs text-muted">
+        Prototype sign-in: username <span class="font-mono">staff</span>,
+        password <span class="font-mono">library</span>. Nothing is stored.
+      </p>
+    </form>
+
+    <div id="staff-panel" class="flex flex-col gap-5" hidden>
+      <div>
+        <h2 class="font-display text-2xl font-semibold">Kiosk staff panel</h2>
+        <p class="text-muted">
+          Signed in as <span class="font-mono">m.santos</span>. Visible to staff
+          only.
+        </p>
+      </div>
+
+      <dl class="grid grid-cols-2 gap-3 text-sm" id="health"></dl>
+
+      <div>
+        <h3
+          class="mb-2 text-sm font-semibold uppercase tracking-wider text-muted"
+        >
+          Emergency procedures
+        </h3>
+        <div class="divide-y divide-line rounded-2xl border border-line">
+          <details class="p-3">
+            <summary class="cursor-pointer font-medium">Reader failure</summary>
+            <p class="mt-2 text-sm text-muted">
+              Students can type their card number on the keypad. Reseat the USB
+              reader, then watch the reader status above. If it stays
+              disconnected, tell IT and note the time.
+            </p>
+          </details>
+          <details class="p-3">
+            <summary class="cursor-pointer font-medium">Network outage</summary>
+            <p class="mt-2 text-sm text-muted">
+              The kiosk says visits are not recorded and keeps no offline queue.
+              Keep a paper list of arrivals and enter corrections in ULMS once
+              the network is back.
+            </p>
+          </details>
+          <details class="p-3">
+            <summary class="cursor-pointer font-medium">
+              Power loss or restart
+            </summary>
+            <p class="mt-2 text-sm text-muted">
+              The kiosk returns to this screen only when the managed kiosk
+              profile and device registration allow it. Otherwise a staff member
+              signs in to ULMS and locks it again.
+            </p>
+          </details>
+          <details class="p-3">
+            <summary class="cursor-pointer font-medium">
+              Stuck kiosk screen
+            </summary>
+            <p class="mt-2 text-sm text-muted">
+              Unlock it below, then lock it again from the ULMS kiosk control
+              page. If the screen does not respond at all, contact IT. Leaving
+              the operating-system kiosk profile is an IT task.
+            </p>
+          </details>
+          <details class="p-3">
+            <summary class="cursor-pointer font-medium">
+              Manual attendance correction
+            </summary>
+            <p class="mt-2 text-sm text-muted">
+              Corrections are made in ULMS, not on the kiosk. Each one needs a
+              reason and is kept in the audit history.
+            </p>
+          </details>
+        </div>
+      </div>
+
+      <p class="text-xs text-muted">
+        Unlocking ends this kiosk session, signs this device out of attendance
+        mode, and records your name and the time.
+      </p>
+      <div class="flex flex-wrap justify-end gap-3">
+        <button type="button" id="panel-close" class="btn btn-ghost">
+          Back to kiosk
+        </button>
+        <button type="button" id="unlock" class="btn btn-brand">
+          Unlock kiosk screen
+        </button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Unlocked state -->
+<div
+  id="unlocked"
+  hidden
+  class="fixed inset-0 z-50 grid place-items-center bg-bg p-6 text-center"
+>
+  <div class="flex max-w-md flex-col items-center gap-4">
+    <h2 class="font-display text-4xl font-semibold">Kiosk unlocked</h2>
+    <p class="text-lg text-muted">
+      The kiosk session has ended. A staff member signs in to ULMS to continue
+      or to lock this station again.
+    </p>
+    <p class="text-sm text-muted" id="unlocked-audit"></p>
+    <button id="relock" type="button" class="btn btn-brand">
+      Lock again (prototype shortcut)
+    </button>
+  </div>
+</div>
+
+<!-- Prototype controls -->
+<aside
+  id="demo"
+  class="fixed bottom-0 right-0 z-30 flex flex-col items-end gap-2"
+  style="
+    padding: 0 max(12px, env(safe-area-inset-right, 0px))
+      max(12px, env(safe-area-inset-bottom, 0px)) 12px;
+  "
+>
+  <div
+    id="demo-panel"
+    hidden
+    class="max-h-[70vh] w-[min(22rem,calc(100vw-24px))] overflow-y-auto rounded-2xl border border-line bg-surface p-4 shadow-2xl"
+  >
+    <div class="mb-3">
+      <h2 class="font-display text-lg font-semibold">Prototype controls</h2>
+      <p class="text-xs text-muted">
+        Not part of the kiosk. Simulates cards, the reader, the network and the
+        server.
+      </p>
+    </div>
+    <label
+      class="mb-3 flex flex-col gap-1 text-xs font-semibold uppercase tracking-wider text-muted"
+      for="dept-select"
+      >This station is in
+      <select
+        id="dept-select"
+        class="field normal-case tracking-normal"
+      ></select>
+    </label>
+    <div class="mb-3 flex flex-col gap-2">
+      <div class="text-xs font-semibold uppercase tracking-wider text-muted">
+        Tap a card
+      </div>
+      <button
+        class="btn btn-ghost text-left text-sm"
+        data-scan="21000123"
+        type="button"
+      >
+        Student A: first tap checks in, next checks out
+      </button>
+      <button
+        class="btn btn-ghost text-left text-sm"
+        data-scan="21000789"
+        type="button"
+      >
+        Student B: already in here, checks out
+      </button>
+      <button
+        class="btn btn-ghost text-left text-sm"
+        data-scan="21000456"
+        type="button"
+      >
+        Student C: open visit in Law Library
+      </button>
+      <button
+        class="btn btn-ghost text-left text-sm"
+        data-scan="21000999"
+        type="button"
+      >
+        Revoked card
+      </button>
+      <button
+        class="btn btn-ghost text-left text-sm"
+        data-scan="21009999"
+        type="button"
+      >
+        Unknown card
+      </button>
+      <button
+        class="btn btn-ghost text-left text-sm"
+        data-scan="12ab"
+        type="button"
+      >
+        Malformed card
+      </button>
+      <button class="btn btn-ghost text-left text-sm" id="double" type="button">
+        Duplicate reader event (Student A, twice)
+      </button>
+    </div>
+    <div class="mb-3 grid grid-cols-2 gap-2">
+      <button class="btn btn-ghost text-sm" id="t-reader" type="button">
+        Reader: connected
+      </button>
+      <button class="btn btn-ghost text-sm" id="t-net" type="button">
+        Network: online
+      </button>
+    </div>
+    <div class="mb-1 flex items-center justify-between">
+      <div class="text-xs font-semibold uppercase tracking-wider text-muted">
+        Server ledger
+      </div>
+      <button
+        id="reset"
+        type="button"
+        class="text-xs font-medium text-brand underline"
+      >
+        Reset demo
+      </button>
+    </div>
+    <ol id="ledger" class="flex flex-col gap-1 text-xs"></ol>
+  </div>
+  <button
+    id="demo-toggle"
+    type="button"
+    class="btn btn-ghost bg-surface text-sm shadow-lg"
+    aria-expanded="false"
+  >
+    Prototype controls
+  </button>
+</aside>
+
+<script>
+  (function () {
+    "use strict";
+    var TZ = "Asia/Manila";
+    var DEPTS = [
+      { id: "LC", name: "Learning Commons", kiosk: "LC-02" },
+      { id: "LAW", name: "Law Library", kiosk: "LAW-01" },
+      { id: "PER", name: "Periodicals & Archives", kiosk: "PER-01" },
+      { id: "GRD", name: "Graduate Research Hall", kiosk: "GRD-03" },
+      { id: "REF", name: "General Reference", kiosk: "REF-01" },
+    ];
+    var RESULT_MS = 4500,
+      DEBOUNCE_MS = 2500,
+      IDLE_MS = 20000;
+
+    var $ = function (id) {
+      return document.getElementById(id);
+    };
+    var S = {
+      dept: "LC",
+      reader: true,
+      net: true,
+      buffer: "",
+      busy: false,
+      last: { card: null, at: 0 },
+      modal: false,
+      resetT: null,
+      idleT: null,
+      lockedAt: new Date(),
+      lastScanAt: null,
+      readerLostAt: null,
+    };
+
+    /* ---------- Simulated server (the real one decides check-in/out atomically in PostgreSQL) ---------- */
+    var registry, visits, ledger, handled;
+    function seed() {
+      var n = Date.now();
+      registry = {
+        21000123: "active",
+        21000456: "active",
+        21000789: "active",
+        21000999: "revoked",
+      };
+      visits = [
+        { card: "21000456", dept: "LAW", inAt: n - 50 * 60000, outAt: null },
+        { card: "21000789", dept: "LC", inAt: n - 134 * 60000, outAt: null },
+      ];
+      ledger = [];
+      handled = {};
+    }
+    function ref(card) {
+      // stand-in for a keyed hash reference; raw card numbers are never logged
+      var h = 2166136261,
+        s = "k1:" + card;
+      for (var i = 0; i < s.length; i++) {
+        h ^= s.charCodeAt(i);
+        h = Math.imul(h, 16777619);
+      }
+      return (h >>> 0).toString(16).padStart(8, "0").slice(0, 4);
+    }
+    function logEvt(kind, card, dept) {
+      ledger.unshift({
+        t: new Date(),
+        kind: kind,
+        dept: dept,
+        ref: card ? ref(card) : "----",
+      });
+      ledger = ledger.slice(0, 7);
+      renderLedger();
+    }
+    function serverScan(req) {
+      if (handled[req.id]) return handled[req.id]; // idempotency key
+      var res;
+      if (!/^\d{8}$/.test(req.card)) {
+        res = { ok: false };
+        logEvt("REJECTED", null, req.dept);
+      } else if (registry[req.card] !== "active") {
+        res = { ok: false };
+        logEvt("REJECTED", req.card, req.dept);
+      } else {
+        var open = null;
+        for (var i = 0; i < visits.length; i++)
+          if (visits[i].card === req.card && !visits[i].outAt) open = visits[i];
+        if (!open) {
+          visits.push({
+            card: req.card,
+            dept: req.dept,
+            inAt: Date.now(),
+            outAt: null,
+          });
+          res = { ok: true, type: "in", at: Date.now() };
+          logEvt("CHECK-IN", req.card, req.dept);
+        } else if (open.dept === req.dept) {
+          open.outAt = Date.now();
+          res = {
+            ok: true,
+            type: "out",
+            at: open.outAt,
+            mins: Math.floor((open.outAt - open.inAt) / 60000),
+          };
+          logEvt("CHECK-OUT", req.card, req.dept);
+        } else {
+          res = { ok: false };
+          logEvt("EXCEPTION", req.card, req.dept); // visit stays open; staff see an exception
+        }
+      }
+      handled[req.id] = res;
+      return res;
+    }
+    function callServer(req) {
+      return new Promise(function (resolve, reject) {
+        setTimeout(function () {
+          S.net ? resolve(serverScan(req)) : reject(new Error("network"));
+        }, 700);
+      });
+    }
+
+    /* ---------- Formatting ---------- */
+    var tf = new Intl.DateTimeFormat("en-PH", {
+      timeZone: TZ,
+      hour: "numeric",
+      minute: "2-digit",
+      hour12: true,
+    });
+    var df = new Intl.DateTimeFormat("en-PH", {
+      timeZone: TZ,
+      weekday: "short",
+      day: "numeric",
+      month: "short",
+      year: "numeric",
+    });
+    var sf = new Intl.DateTimeFormat("en-PH", {
+      timeZone: TZ,
+      day: "2-digit",
+      month: "short",
+      year: "numeric",
+    });
+    var tfs = new Intl.DateTimeFormat("en-PH", {
+      timeZone: TZ,
+      hour: "numeric",
+      minute: "2-digit",
+      second: "2-digit",
+      hour12: false,
+    });
+    function deptName() {
+      for (var i = 0; i < DEPTS.length; i++)
+        if (DEPTS[i].id === S.dept) return DEPTS[i];
+    }
+    function dur(m) {
+      return m < 1
+        ? "under a minute"
+        : m < 60
+          ? m + " min"
+          : Math.floor(m / 60) + " h " + (m % 60) + " min";
+    }
+    function uuid() {
+      return window.crypto && crypto.randomUUID
+        ? crypto.randomUUID()
+        : "r" + Date.now() + Math.random().toString(16).slice(2);
+    }
+
+    /* ---------- Views ---------- */
+    var VIEWS = [
+      "ready",
+      "processing",
+      "in",
+      "out",
+      "support",
+      "reader",
+      "offline",
+    ];
+    var LIVE = {
+      ready: "Ready. Tap your university ID.",
+      processing: "Checking your card.",
+      in: "Checked in.",
+      out: "Checked out.",
+      support: "We could not record this scan. Please see library staff.",
+      reader:
+        "Card tapping is unavailable. Type your card number or ask staff.",
+      offline:
+        "Attendance cannot be recorded right now. Please see library staff.",
+    };
+    var cur = "ready";
+    function home() {
+      return !S.net ? "offline" : !S.reader ? "reader" : "ready";
+    }
+    function show(v) {
+      cur = v;
+      VIEWS.forEach(function (n) {
+        $("v-" + n).hidden = n !== v;
+      });
+      $("live").textContent = LIVE[v];
+      clearTimeout(S.resetT);
+      var bar = $("bar");
+      bar.classList.remove("run");
+      if (v === "in" || v === "out" || v === "support") {
+        bar.style.background =
+          v === "in" ? "var(--in)" : v === "out" ? "var(--out)" : "var(--warn)";
+        void bar.offsetWidth;
+        bar.classList.add("run");
+        bar.hidden = false;
+        S.resetT = setTimeout(function () {
+          show(home());
+        }, RESULT_MS);
+      } else {
+        bar.style.background = "transparent";
+      }
+      var blocked = v === "offline";
+      $("keypad").toggleAttribute("inert", blocked);
+      $("go").disabled = blocked;
+      $("keypad").style.opacity = $("go").style.opacity = blocked ? 0.45 : 1;
+    }
+    function refreshHome() {
+      if (cur === "ready" || cur === "reader" || cur === "offline")
+        show(home());
+      updateDot();
+    }
+
+    /* ---------- Input buffer ---------- */
+    function renderBuffer() {
+      var n = S.buffer.length;
+      $("ph").hidden = n > 0;
+      $("dots").hidden = n === 0;
+      $("dots").textContent = "●".repeat(Math.min(n, 16));
+      $("display").setAttribute(
+        "aria-label",
+        n ? n + " characters entered" : "No digits entered",
+      );
+      clearTimeout(S.idleT);
+      if (n)
+        S.idleT = setTimeout(function () {
+          S.buffer = "";
+          renderBuffer();
+        }, IDLE_MS); // privacy: clear stale input
+    }
+    function push(c) {
+      if (S.buffer.length < 32) {
+        S.buffer += c;
+        renderBuffer();
+      }
+    }
+    function back() {
+      S.buffer = S.buffer.slice(0, -1);
+      renderBuffer();
+    }
+    function clr() {
+      S.buffer = "";
+      renderBuffer();
+    }
+    function shake() {
+      var d = $("display");
+      d.classList.remove("shake");
+      void d.offsetWidth;
+      d.classList.add("shake");
+    }
+
+    /* ---------- Scan flow ---------- */
+    function flash(msg) {
+      $("live").textContent = msg;
+    }
+    function submit(card, source) {
+      if (S.modal || S.busy) return;
+      if (!S.net) {
+        show("offline");
+        return;
+      }
+      if (source === "nfc" && !S.reader) {
+        show("reader");
+        return;
+      }
+      var t = Date.now();
+      if (S.last.card === card && t - S.last.at < DEBOUNCE_MS) {
+        flash("Scan already received.");
+        return;
+      } // duplicate reader event
+      S.last = { card: card, at: t };
+      S.busy = true;
+      clr();
+      show("processing");
+      var req = {
+        id: uuid(),
+        card: card,
+        dept: S.dept,
+        kiosk: deptName().kiosk,
+      };
+      callServer(req)
+        .then(function (res) {
+          S.busy = false;
+          S.lastScanAt = new Date();
+          var d = new Date(res.at || Date.now());
+          if (res.ok && res.type === "in") {
+            $("in-time").textContent = tf.format(d);
+            $("in-sub").textContent = sf.format(d) + " · " + deptName().name;
+            show("in");
+          } else if (res.ok && res.type === "out") {
+            $("out-time").textContent = tf.format(d);
+            $("out-sub").textContent = sf.format(d) + " · " + deptName().name;
+            $("out-msg").textContent =
+              "Visit length: " + dur(res.mins) + ". See you next time.";
+            show("out");
+          } else {
+            show("support");
+          }
+        })
+        .catch(function () {
+          S.busy = false;
+          show("offline");
+        });
+    }
+    function goTyped() {
+      if (S.buffer.length < 4) {
+        shake();
+        return;
+      }
+      submit(S.buffer, "typed");
+    }
+
+    /* ---------- Keypad + keyboard wedge ---------- */
+    (function buildKeys() {
+      var host = $("keypad"),
+        labels = [
+          "1",
+          "2",
+          "3",
+          "4",
+          "5",
+          "6",
+          "7",
+          "8",
+          "9",
+          "Clear",
+          "0",
+          "Delete",
+        ];
+      labels.forEach(function (k) {
+        var b = document.createElement("button");
+        b.type = "button";
+        b.textContent = k;
+        b.className = "key" + (k.length > 1 ? " small" : "");
+        b.addEventListener("click", function () {
+          k === "Clear" ? clr() : k === "Delete" ? back() : push(k);
+        });
+        host.appendChild(b);
+      });
+    })();
+    $("go").addEventListener("click", goTyped);
+    document.addEventListener("keydown", function (e) {
+      if (S.modal || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.target.closest && e.target.closest("#demo")) return;
+      if (e.key === "Enter") {
+        e.preventDefault();
+        goTyped();
+      } else if (e.key === "Backspace") {
+        e.preventDefault();
+        back();
+      } else if (e.key === "Escape") {
+        clr();
+      } else if (e.key.length === 1) {
+        e.preventDefault();
+        push(e.key);
+      }
+    });
+    document.addEventListener("contextmenu", function (e) {
+      e.preventDefault();
+    });
+
+    /* ---------- Clock + status ---------- */
+    function tick() {
+      var n = new Date();
+      $("clock").textContent = tf.format(n);
+      $("date").textContent = df.format(n);
+    }
+    setInterval(tick, 1000);
+    tick();
+    function updateDot() {
+      var ok = S.reader && S.net;
+      $("health-dot").style.background = ok ? "var(--in)" : "var(--warn)";
+      $("health-dot").setAttribute(
+        "aria-label",
+        ok ? "Kiosk status: normal" : "Kiosk status: needs staff attention",
+      );
+    }
+    function applyStation() {
+      var d = deptName();
+      $("station-name").textContent = d.name;
+      $("station-id").textContent = d.kiosk;
+    }
+
+    /* ---------- Staff unlock ---------- */
+    function openStaff() {
+      S.modal = true;
+      $("staff").hidden = false;
+      $("staff-login").hidden = false;
+      $("staff-panel").hidden = true;
+      $("staff-err").hidden = true;
+      $("su").value = "";
+      $("sp").value = "";
+      setTimeout(function () {
+        $("su").focus();
+      }, 30);
+    }
+    function closeStaff() {
+      S.modal = false;
+      $("staff").hidden = true;
+      $("su").value = "";
+      $("sp").value = "";
+    }
+    function health() {
+      var rows = [
+        [
+          "Card reader",
+          S.reader
+            ? "Connected"
+            : "Disconnected since " +
+              (S.readerLostAt ? tfs.format(S.readerLostAt) : "--"),
+          S.reader,
+        ],
+        ["Network", S.net ? "Online" : "Offline", S.net],
+        ["Station", deptName().name + " · " + deptName().kiosk, true],
+        ["Locked since", tf.format(S.lockedAt) + " by m.santos", true],
+        [
+          "Last scan",
+          S.lastScanAt ? tfs.format(S.lastScanAt) : "None yet",
+          true,
+        ],
+        ["Kiosk profile", "Managed profile active (checked by IT)", true],
+      ];
+      $("health").innerHTML = rows
+        .map(function (r) {
+          return (
+            '<div class="rounded-xl border border-line p-3"><dt class="text-xs font-semibold uppercase tracking-wider text-muted">' +
+            r[0] +
+            '</dt><dd class="mt-1 font-medium" style="color:' +
+            (r[2] ? "var(--ink)" : "var(--warn)") +
+            '">' +
+            r[1] +
+            "</dd></div>"
+          );
+        })
+        .join("");
+    }
+    $("staff-open").addEventListener("click", openStaff);
+    $("staff-cancel").addEventListener("click", closeStaff);
+    $("panel-close").addEventListener("click", closeStaff);
+    document.addEventListener("keydown", function (e) {
+      if (e.key === "Escape" && S.modal) closeStaff();
+    });
+    var fails = 0;
+    $("staff-login").addEventListener("submit", function (e) {
+      e.preventDefault();
+      var ok = $("su").value.trim() === "staff" && $("sp").value === "library";
+      $("sp").value = ""; // credentials never kept
+      if (!ok) {
+        fails++;
+        var m = $("staff-err");
+        m.hidden = false;
+        m.textContent =
+          fails >= 3
+            ? "Sign-in failed again. Ask a supervisor, or contact IT if this keeps happening."
+            : "That username or password did not work. Try again.";
+        return;
+      }
+      fails = 0;
+      $("su").value = "";
+      $("staff-login").hidden = true;
+      $("staff-panel").hidden = false;
+      health();
+    });
+    $("unlock").addEventListener("click", function () {
+      var n = new Date();
+      logEvt("UNLOCK", null, S.dept);
+      $("unlocked-audit").textContent =
+        "Logged: m.santos unlocked " +
+        deptName().kiosk +
+        " at " +
+        tfs.format(n) +
+        ".";
+      closeStaff();
+      $("unlocked").hidden = false;
+      S.modal = true;
+      clr();
+    });
+    $("relock").addEventListener("click", function () {
+      $("unlocked").hidden = true;
+      S.modal = false;
+      S.lockedAt = new Date();
+      logEvt("LOCK", null, S.dept);
+      show(home());
+    });
+
+    /* ---------- Prototype controls ---------- */
+    function renderLedger() {
+      var el = $("ledger");
+      if (!ledger.length) {
+        el.innerHTML = '<li class="text-muted">No events yet.</li>';
+        return;
+      }
+      el.innerHTML = ledger
+        .map(function (l) {
+          var tone =
+            l.kind === "CHECK-IN"
+              ? "var(--in)"
+              : l.kind === "CHECK-OUT"
+                ? "var(--out)"
+                : l.kind === "LOCK" || l.kind === "UNLOCK"
+                  ? "var(--brand)"
+                  : "var(--warn)";
+          return (
+            '<li class="flex items-center justify-between gap-2 rounded-lg border border-line px-2 py-1.5 tnum"><span class="font-mono text-muted">' +
+            tfs.format(l.t) +
+            '</span><span class="font-semibold" style="color:' +
+            tone +
+            '">' +
+            l.kind +
+            '</span><span class="font-mono text-muted">' +
+            l.dept +
+            " · " +
+            l.ref +
+            "</span></li>"
+          );
+        })
+        .join("");
+    }
+    var sel = $("dept-select");
+    DEPTS.forEach(function (d) {
+      var o = document.createElement("option");
+      o.value = d.id;
+      o.textContent = d.name;
+      sel.appendChild(o);
+    });
+    sel.addEventListener("change", function () {
+      S.dept = sel.value;
+      applyStation();
+    });
+    document.querySelectorAll("[data-scan]").forEach(function (b) {
+      b.addEventListener("click", function () {
+        submit(b.getAttribute("data-scan"), "nfc");
+      });
+    });
+    $("double").addEventListener("click", function () {
+      submit("21000123", "nfc");
+      submit("21000123", "nfc");
+    });
+    $("t-reader").addEventListener("click", function () {
+      S.reader = !S.reader;
+      S.readerLostAt = S.reader ? null : new Date();
+      this.textContent = "Reader: " + (S.reader ? "connected" : "disconnected");
+      refreshHome();
+    });
+    $("t-net").addEventListener("click", function () {
+      S.net = !S.net;
+      this.textContent = "Network: " + (S.net ? "online" : "offline");
+      refreshHome();
+    });
+    $("reset").addEventListener("click", function () {
+      seed();
+      S.last = { card: null, at: 0 };
+      renderLedger();
+      show(home());
+    });
+    $("demo-toggle").addEventListener("click", function () {
+      var p = $("demo-panel");
+      p.hidden = !p.hidden;
+      this.setAttribute("aria-expanded", String(!p.hidden));
+      this.textContent = p.hidden ? "Prototype controls" : "Close controls";
+    });
+
+    seed();
+    renderLedger();
+    applyStation();
+    renderBuffer();
+    show("ready");
+    updateDot();
+  })();
+</script>
