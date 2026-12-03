@@ -58,6 +58,16 @@ Patron delete, fine payments, extended attributes, password changes, and the pub
 
 On 2026-11-19 the configured staff host’s OpenAPI document identified Koha `25.06.00`. That text records what the host reported on that date; ULMS does not hardcode a Koha version at runtime.
 
+## Circulation
+
+Circulation transactions stay in Koha. ULMS stores `circulation_requests` and audit rows only. It does not copy open loans into PostgreSQL.
+
+The browser calls ULMS only under `/api/v1/circulation` for capabilities, patron and item lookups, checkout, check-in, renewal, verify, patron-scoped current loans, and history when that capability is recorded. The API server uses the Koha staff REST API entries recorded in `apps/api/app/integrations/koha/circulation.py`.
+
+Current loans use `GET /patrons/{patron_id}/checkouts` with `x-koha-embed: item.biblio`. Checkout uses `POST /checkouts` with `patron_id` and `item_id`. This host answered that route with a parameter error for an empty body and “Item not found” for an unknown item. History uses `GET /checkouts` for open loans and `GET /checkouts?checked_in=1` for returned loans, both with `x-koha-embed: item.biblio,patron`, newest checkout date first. Check-in, renewal, single-loan reads, and renewal preview remain unsupported until the same host answers those routes. `POST /checkins` is not present on this host.
+
+ULMS never sends a Koha override header. Due dates and fines come only from Koha responses.
+
 ## Related docs
 
 - `plan/plan.md` — product scope
