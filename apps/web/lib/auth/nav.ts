@@ -68,6 +68,13 @@ export const STAFF_NAV: StaffNavItem[] = [
     icon: BarcodeIcon,
   },
   {
+    group: "Library",
+    label: "Attendance",
+    href: "/attendance",
+    permission: "attendance.records.view",
+    icon: IdentityCardIcon,
+  },
+  {
     group: "Communication",
     label: "Notifications",
     href: "/notifications",

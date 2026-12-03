@@ -49,6 +49,8 @@ Treat each as a configurable organizational unit. Do not assume that its name is
 - Make the new Koha instance the authoritative source for bibliographic, item, patron, and circulation records managed by the library system.
 - Store ULMS-only information in a standalone PostgreSQL database managed by the university.
 - Provide a secure path to introduce student self-service accounts.
+- Provide NFC-enabled student library entry/exit check-in and check-out at managed attendance kiosks.
+- Give authorized library staff attendance dashboards showing active students, peak visiting periods, visit duration, and student-level usage totals.
 - Improve reporting, notifications, auditability, and operational visibility.
 - Make the system maintainable, testable, accessible, and suitable for university deployment.
 
@@ -62,6 +64,8 @@ The project is successful when:
 - The five departments can be configured and reported on independently, with approved cross-department views for central administrators.
 - ULMS-only data is stored in standalone PostgreSQL with versioned migrations, validation, audit history, and tested backup/restore procedures.
 - A student pilot can authenticate and access approved self-service features without duplicating patron records.
+- Students can check in and out by scanning their approved NFC-enabled university ID at a staff-authorized, locked attendance kiosk; each accepted scan produces one correctly recorded state transition.
+- Authorized staff can view accurate attendance records and analytics, including active visits, peak hours, and total visit time, with filters and privacy-appropriate access.
 - Critical workflows pass automated tests and user acceptance testing (UAT).
 - Monitoring, logging, backup, restore, security, and operational documentation are in place before production launch.
 
@@ -90,6 +94,8 @@ Use these labels throughout implementation:
 8. **Build vertical slices.** Complete a workflow from UI to API to data/integration and tests before starting many disconnected screens.
 9. **Use feature flags for incomplete or conditional integrations.** A missing Koha capability must be shown as unavailable, not simulated as a successful production action.
 10. **No production changes during development.** Use a Koha test/staging environment, fixtures, and mock responses until explicit approval for production integration testing is given.
+11. **Attendance is a ULMS-owned workflow.** Store library entry/exit visits in PostgreSQL; do not create Koha circulation events or modify Koha patron records to represent physical attendance.
+12. **Kiosk security has two layers.** Enforce kiosk-only routes and permissions in the application, and use a managed operating-system kiosk/assigned-access profile to restrict browser exit, app switching, and access to the desktop. A webpage by itself cannot guarantee that the browser cannot be closed.
 
 ### 2.3 Explicit non-goals for the first release
 
@@ -99,7 +105,7 @@ Use these labels throughout implementation:
 - Building a separate bibliographic catalog that competes with Koha.
 - Recreating every Koha feature before identifying which features are already configured and used.
 - Enabling all student accounts without approved identity matching and access policies.
-- Implementing online payments, biometric attendance, RFID/self-check hardware, SMS gateways, or external student-information-system integration before their requirements, costs, credentials, and approvals are known.
+- Implementing online payments, biometric attendance, RFID-based circulation/self-check hardware, SMS gateways, or external student-information-system integration before their requirements, costs, credentials, and approvals are known. NFC-enabled campus ID attendance is described as a separate Core follow-up module and remains subject to hardware, identity, privacy, and university approval.
 - Guaranteeing high availability from a single server. High availability requires separate infrastructure and operational design.
 
 ---
@@ -137,6 +143,11 @@ Staff / Students / Library Administrators
                   |
                   v
              FastAPI Backend
+                  ^
+                  |
+      HTTPS / scoped device session
+                  |
+ Managed attendance kiosk + NFC reader
         __________|______________
        |            |             |
        v            v             v
@@ -262,6 +273,9 @@ libraryhub/
 │   ├── app/
 │   │   ├── (auth)/
 │   │   ├── (dashboard)/
+│   │   │   └── attendance/      # Staff attendance analytics and device management
+│   │   ├── (kiosk)/             # Isolated attendance-only layout; no staff navigation
+│   │   │   └── attendance/      # Locked student NFC scan screen
 │   │   ├── catalog/
 │   │   ├── student/
 │   │   └── api/                 # Only if Next.js server routes/BFF are intentionally used
@@ -365,7 +379,10 @@ Do not create empty files and large placeholder modules solely to match this tre
 | Notifications and delivery logs | ULMS PostgreSQL | Durable notices and status history |
 | Audit logs | ULMS PostgreSQL, append-only by application policy | Record sensitive actions and access |
 | Dashboard preferences and saved report settings | ULMS PostgreSQL | Persist user preferences and report definitions |
-| Analytics | Derived from Koha REST API and ULMS data | Clearly label source, freshness, and any incomplete data |
+| Student library entry/exit attendance | ULMS PostgreSQL | Store check-in/check-out visits, kiosk events, device references, and audited corrections; attendance is not a Koha circulation transaction |
+| NFC card credential mapping | ULMS PostgreSQL or approved university identity source | Store only the minimum approved credential token/hash and student identity reference; do not store raw card payloads by default |
+| Attendance analytics | Derived from ULMS attendance visit records | Show active/completed/stale visit rules, timezone, date range, and data freshness |
+| Other analytics | Derived from Koha REST API and ULMS data | Clearly label source, freshness, and any incomplete data |
 | Uploaded documents/attachments | Approved file storage | Store metadata and secure file references in PostgreSQL |
 | Historical data from old R230 Koha | Not available to the new project by default | Import only from a university-authorized export/backup, using a documented rehearsal and reconciliation |
 
@@ -413,6 +430,8 @@ Do not hardcode branch IDs in application logic. A super administrator should co
 5. **Student / Patron** — self-service access to their own account and permitted library features only. Activate after identity and patron-link approval.
 6. **Auditor / Read-only Viewer** — approved read-only dashboards, reports, and audit views.
 
+A registered kiosk device is a machine identity, not a student or staff user role. Its device credential is limited to the attendance endpoints and must not inherit staff permissions. A staff member remains the accountable actor for activation, unlock, and manual corrections.
+
 ### 5.2 Permission design
 
 Use role-based access control (RBAC) plus department scope. Permissions should be fine-grained, such as:
@@ -429,6 +448,14 @@ Use role-based access control (RBAC) plus department scope. Permissions should b
 - `notifications.send`, `notifications.manage`
 - `settings.manage`
 - `audit.view`
+- `attendance.kiosk.access` — open the attendance kiosk setup/control page.
+- `attendance.kiosk.activate` — activate or place an approved kiosk device into locked attendance mode.
+- `attendance.kiosk.unlock` — leave locked attendance mode after staff reauthentication.
+- `attendance.devices.view`, `attendance.devices.manage` — view/register/configure/revoke kiosk devices.
+- `attendance.records.view` — view identifiable student visit records within assigned department scope.
+- `attendance.analytics.view` — view approved attendance analytics and aggregated reports.
+- `attendance.records.export` — export attendance records when explicitly authorized.
+- `attendance.records.correct` — correct or close an erroneous/stale visit with a reason and audit trail.
 
 Every protected API endpoint must verify both permission and department scope. A user must not gain access to another department by changing a URL, request body, query parameter, or frontend state.
 
@@ -440,6 +467,11 @@ Every protected API endpoint must verify both permission and department scope. A
 - Use secure, HttpOnly, SameSite cookies or another documented secure session strategy. Define CSRF protection where cookie-based authentication is used.
 - Define session expiry, idle timeout, logout, password reset, account lockout/rate limiting, and staff account deactivation procedures.
 - Students must be linked to the correct Koha patron using an approved unique identifier and a reviewed matching process. Do not silently match by name alone.
+- Attendance kiosk access is staff-authenticated. A staff member with the required attendance permissions must authenticate before opening the kiosk control page and activating a registered kiosk in locked attendance mode.
+- Locked attendance mode exposes only the student scan/status screen and the minimum kiosk health endpoints; it must not expose staff navigation, dashboards, catalog administration, patron lookup, or other ULMS pages.
+- Unlocking the application kiosk requires fresh staff credential verification and an audit event. Do not reuse a student's scan as an unlock credential or expose staff credentials in the kiosk client.
+- Use a dedicated, restricted kiosk session/device token rather than leaving a general staff dashboard session available to students. Kiosk tokens must be device-bound, short-lived/renewable, revocable, and scoped only to attendance operations.
+- A kiosk browser must run in a managed OS kiosk/assigned-access profile. Application-level locking cannot prevent operating-system shortcuts, browser termination, device shutdown, or access outside the browser; OS-level exit and device administration must be controlled separately by authorized IT staff.
 
 ---
 
@@ -494,6 +526,7 @@ The modules below describe the target product. The MVP subset and dependencies a
 - Department-specific dashboard for department staff.
 - Catalog search shortcut.
 - Summary cards for available metrics that can be reliably sourced: item count, active loans, overdue loans, holds, registered patrons, and circulation activity, depending on Koha API support.
+- Attendance summary cards (active students now, visits today, and peak visiting period) only when Modules 23–24 are approved, enabled, and the viewer has the required attendance permissions.
 - Today's circulation summary and recent activity.
 - Department comparison for authorized central users.
 - API/integration status indicator (connected, degraded, unavailable, last successful check).
@@ -696,6 +729,8 @@ Check the new Koha serials configuration and API coverage before implementing a 
 - Patron counts and activity, with privacy-aware aggregation.
 - Holds and fulfillment statistics.
 - Inventory/stocktake exceptions.
+- Daily/weekly/monthly student library attendance, active visits, unique visitors, peak visiting hours/days, total completed visit hours, average/median duration, and stale/unclosed visits when Modules 23–24 are enabled.
+- Student-level visit history and cumulative hours only for roles with explicit identifiable-record permissions.
 - Acquisitions and spending, only if those workflows are implemented and data is reliable.
 - Department comparison for authorized central administrators.
 - System integration health and API error trends.
@@ -766,16 +801,16 @@ Do not use the ULMS as a general-purpose document repository without retention, 
 
 Do not assume all five departments offer the same facilities or policies.
 
-### Module 19 — Visitor/attendance statistics (**Optional / requires policy approval**)
+### Module 19 — Anonymous visitor and occupancy counts (**Optional / requires policy approval**)
 
 **Features to evaluate**
 
-- Manual or approved electronic visitor count.
+- Manual or approved anonymous visitor counts when a department needs an occupancy estimate that is separate from identified student check-in/check-out.
 - Department/day/time statistics.
-- Anonymous counts by default.
-- If identifiable attendance is required, obtain privacy/legal approval, retention rules, and access restrictions before implementation.
+- Anonymous counts by default; do not infer identities from anonymous counts.
+- Coordinate with Module 23 and Module 24 so anonymous counters are not mixed with identified attendance visits or double-counted.
 
-Do not introduce biometrics or unnecessary personal tracking.
+Do not introduce biometrics or unnecessary personal tracking. Identifiable student entry/exit attendance is specified separately in Modules 23 and 24 and requires its own approval.
 
 ### Module 20 — Administration, audit, and system configuration (**MVP**)
 
@@ -815,6 +850,130 @@ Do not introduce biometrics or unnecessary personal tracking.
 - Alerts for service down, sustained API failure, queue backlog, disk usage, backup failure, and resource exhaustion.
 
 Do not expose metrics endpoints publicly without access restrictions.
+
+### Module 23 — Student library entry/exit and NFC attendance kiosk (**Core follow-up; hardware and policy dependent**)
+
+**Purpose**
+
+Provide a physical-library attendance workflow. A student checks in at a registered station, and the next valid identification at that same department checks them out. This module records attendance only. It does not check out books, renew loans, or create Koha circulation transactions.
+
+The first slice is `docs/superpowers/specs/2026-11-28-attendance-kiosk-design.md`. Students type their Koha card number. The server looks that number up in Koha and decides check-in or check-out. NFC hardware, stored card credentials, and operating-system kiosk lockdown remain later slices. Where this module's NFC bullets differ from that spec, the spec is the one to build first.
+
+**Student-facing kiosk workflow**
+
+- The kiosk is available only after an authorized library staff member signs in to the ULMS and opens the attendance kiosk control page.
+- Staff selects the registered device's department/location, confirms the station, and activates **Locked Attendance Mode**.
+- Once locked, the display shows only a focused attendance screen: library branding, a prompt to tap the university ID, scan status, and a non-sensitive success/error message.
+- First valid scan for a student with no open visit records **Check-in** with the kiosk, department/location, and server timestamp.
+- The next valid scan for that same student while a visit is open records **Check-out** and closes that visit. The system must determine the transition atomically on the server; do not rely only on frontend state.
+- Show clear feedback such as “Checked in” or “Checked out” and return the display to the ready-to-scan state. Do not show a student's full profile, student number, borrowing history, or other private details on the public kiosk screen.
+- Unknown, revoked, malformed, or unlinked cards must not create visits. Show a generic message and provide a staff support path without disclosing whether a specific student record exists.
+- Debounce duplicate reader events and use an idempotency/request identifier so one physical tap cannot create multiple check-ins/check-outs.
+- Prevent concurrent scans at multiple kiosks from creating overlapping visits. Enforce the approved visit uniqueness rule transactionally in PostgreSQL.
+- Support reader disconnect/reconnect status and show a staff-only device health indicator. Do not silently accept scans when the reader is unavailable.
+
+**NFC/card-reader requirements**
+
+- Support the university-approved NFC reader/card format and capture only the approved card identifier or credential payload required to identify the student.
+- Verify the exact reader model, operating system, driver, browser, card type, and integration method before implementation. Desktop USB readers may expose keyboard-wedge or PC/SC interfaces; do not assume browser-native Web NFC is available or appropriate on desktop computers.
+- Implement a reader adapter boundary so the attendance workflow is not tightly coupled to one reader model. Prefer a supported keyboard-wedge/PC-SC integration or a university-approved local bridge where required; document device permissions and installation steps.
+- Map the scanned credential to an approved student identity source and, where approved, the corresponding Koha patron link. Do not create or update Koha patron records during an attendance scan.
+- Do not treat a publicly readable NFC UID or an unprotected card number as strong proof of identity. NFC identifiers can be copied or emulated depending on the card technology. Prefer a cryptographically protected campus credential where supported; otherwise document the cloning/spoofing risk and obtain written university risk acceptance before launch. Consider an additional approved verification factor for higher-risk use cases; do not introduce biometrics.
+- Store a keyed hash/token reference for card matching where feasible. Do not store raw card payloads, full card UIDs, or student ID numbers in application logs. Card replacement, revocation, and re-issue must be supported.
+
+**Staff access and locked browser behavior**
+
+- The attendance kiosk route/control page requires a staff account with `attendance.kiosk.access` and the relevant department scope.
+- Only staff with `attendance.kiosk.activate` may start Locked Attendance Mode. Record the staff actor, station, department, activation time, and device state.
+- While locked, students must not be able to navigate to other ULMS routes, reveal the staff sidebar, change the URL to reach staff pages, or use an in-app logout/navigation control. Backend authorization must reject non-kiosk requests from the kiosk device session even if a URL is entered manually.
+- Provide no student-visible browser close, minimize, back-to-staff, or exit controls while in Locked Attendance Mode.
+- To unlock the ULMS kiosk screen, require fresh library staff username/password or the university-approved staff authentication method and `attendance.kiosk.unlock`. On success, revoke the kiosk-only session and return to a staff-authenticated control/sign-in screen; log who unlocked it and when. Never place staff credentials in local storage, URL parameters, scan payloads, or frontend-readable device configuration.
+- A browser page cannot reliably prevent the browser or operating system from being closed. Enforce the requested close/app-switch restrictions using Windows Assigned Access, ChromeOS kiosk mode, or another university-managed kiosk policy appropriate to the selected device. Configure the kiosk browser to launch the attendance route in full-screen/kiosk mode and restrict app switching/desktop access.
+- Staff credentials unlock the ULMS attendance mode; exiting the operating-system kiosk profile or changing device policy remains an IT-managed action unless the university explicitly provisions a secure staff-assisted OS exit process. Do not imply that the web app can override OS security controls.
+- Recover safely after browser refresh, crash, or device restart: restore the registered device to the attendance route only when the managed kiosk profile and a valid device registration permit it. Do not restore a privileged staff session from browser storage.
+- Add a staff-only emergency procedure for reader failure, network outage, power loss, stuck kiosk state, and manual attendance correction. Manual corrections require a reason and audit trail.
+
+**Visit and exception rules**
+
+- Store check-in/check-out timestamps in timezone-aware fields and render them in the university-approved timezone (default `Asia/Manila` only after institutional confirmation).
+- Record the physical department/location and registered kiosk device for each event.
+- One student has at most one open visit across all five departments. A later identification in that same department checks them out. An identification in a different department is refused, the open visit stays open, and staff see an exception.
+- If a student forgets to scan out, keep the visit visibly marked as **open / needs review**. Do not silently invent a checkout timestamp. Authorized staff may close/correct the visit with a reason, recorded actor, and audit history.
+- Define operating-hours handling, overnight visits, holidays, duplicate taps, card replacement, student withdrawal/deactivation, and network outage procedures before production.
+- During a network outage, do not claim a scan has been recorded unless the server has durably acknowledged it. An offline queue may be considered only after a separately designed, encrypted, tamper-resistant synchronization and conflict-resolution workflow is approved; it is not part of the initial pilot.
+
+**Acceptance criteria**
+
+- An authorized staff member can activate the registered kiosk and place it in Locked Attendance Mode.
+- Students can only see the scan screen and cannot access staff routes through normal UI navigation or direct URL attempts.
+- A valid first scan creates one check-in; a valid subsequent scan for the active visit creates one check-out.
+- Duplicate and concurrent scans cannot create duplicate or overlapping visit records.
+- Unknown/revoked card scans do not create attendance records or leak student data.
+- Staff reauthentication is required to unlock the ULMS attendance screen, and activation/unlock/correction events are audited.
+- OS-managed kiosk restrictions are tested on the actual target device; browser-only restrictions are not accepted as kiosk lockdown.
+- Stale visits are identifiable and can only be corrected by authorized staff with a reason.
+
+
+### Module 24 — Library attendance analytics and reports (**Core follow-up; depends on Module 23**)
+
+**Purpose**
+
+Give authorized library administrators and department heads a reliable view of library usage based on the check-in/check-out records created by Module 23. The analytics module must distinguish completed visits from currently active or stale/unclosed visits.
+
+**Dashboard summary cards**
+
+- Active students currently checked in, with an explicit “as of” timestamp and department/location scope.
+- Total visits for the selected date range.
+- Unique students who visited during the selected date range.
+- Total completed visit hours and average/median visit duration, with incomplete visits excluded or clearly separated.
+- Students currently checked in by department/location.
+- Peak visiting hour/day and busiest day of the week.
+- Open/stale visits awaiting check-out review.
+
+**Charts and visual analytics**
+
+- Bar chart of check-ins by hour of day to identify peak library hours.
+- Bar chart of visits by weekday.
+- Line chart of daily/weekly/monthly visits and unique visitors over time.
+- Department/location comparison for authorized central users.
+- Visit-duration distribution (for example, duration bands) and trend over time.
+- Optional academic-period comparison (semester, term, or school year) when the university supplies approved calendar definitions.
+- Use Recharts and the existing chart design conventions. Every chart must have a title, labels, selected date range, empty/loading/error states, and accessible text/table equivalent.
+
+**Student-level attendance data table**
+
+- Search and filter by approved student identifier/name fields, department/location, date range, visit status, and academic classification only where an approved authoritative identity source provides those fields.
+- Display only the minimum fields required by the viewer's permission: masked student identifier, permitted display name, department/location, check-in time, check-out time, visit duration, current/open status, and visit count or cumulative hours for the selected period.
+- Provide a student attendance detail view showing visit history, total completed library hours, visit count, and average duration for an authorized date range. Allow an authorized staff member to select a student and review their cumulative hours across the chosen period; do not expose this view to other students.
+- Clearly distinguish completed duration from the elapsed duration of an active visit. Do not add an active visit's current elapsed time to finalized completed-hours totals without labeling it separately.
+- Do not create public student rankings or expose one student's attendance history to another student.
+
+**Filters, reports, and exports**
+
+- Filters: date range, department/library location, visit status, academic year/term, and permitted student identifier/grouping fields.
+- Date presets: today, yesterday, this week, this month, current term, and custom range, subject to institutional calendar configuration.
+- Server-side aggregation and pagination for detail tables; never load every visit into the browser.
+- CSV/Excel export for authorized staff; PDF summary export only if requested by the university. Exports must respect department scope, masking, and `attendance.records.export` permission.
+- Reports include daily attendance, monthly/term trends, peak hours, active visits, student visit history, total library hours, average visit duration, and stale/unclosed visits.
+- Display data source, generation time, timezone, applied filters, inclusion/exclusion rules, and freshness on every report.
+- Use PostgreSQL queries/materialized summaries or scheduled aggregation only when measured scale requires it. Raw visit events remain the authoritative ULMS attendance record; summaries must be reproducible.
+
+**Permissions and privacy**
+
+- Aggregated analytics may be available to department heads and central administrators within their assigned scope.
+- Identifiable student-level visit history and exports require separate permissions and should be limited to designated staff roles with a documented library purpose.
+- A staff member must not see another department's identifiable visits by changing filters or URLs.
+- Student accounts must not be able to access staff attendance analytics or another student's visit history.
+- Define retention, deletion/anonymization, correction, and disclosure rules with the university before production.
+
+**Acceptance criteria**
+
+- Active counts match the set of currently open visit records for the selected scope and timestamp.
+- Peak-hour and visit-duration metrics are computed from persisted event timestamps in the configured timezone.
+- Incomplete/stale visits are not silently counted as completed visits.
+- Department scoping and identifiable-data permissions are enforced by FastAPI.
+- Summary cards, charts, detail tables, and exports use the same documented aggregation rules.
+- Analytics are tested against a known fixture dataset, including edge cases such as midnight, overnight hours, duplicate scans, corrected visits, and daylight/timezone handling where applicable.
 
 ---
 
@@ -858,7 +1017,30 @@ Do not expose metrics endpoints publicly without access restrictions.
 5. An authorized librarian resolves mismatches; no automatic duplicate patron is created.
 6. Student self-service is enabled for a pilot group and tested for cross-account data leakage.
 
-### 7.5 Notification workflow
+### 7.5 Student library entry/exit attendance
+
+1. A library staff member signs in through the normal ULMS authentication flow and opens the attendance kiosk control page with the required permission.
+2. Staff selects the registered kiosk station and department/location and activates Locked Attendance Mode.
+3. The backend creates a scoped kiosk session tied to the registered device. The ULMS route exposes no staff navigation. A managed operating-system kiosk profile is still required on the real machine and is not part of the first slice.
+4. A student types their Koha card number. The station submits that number and an idempotency identifier to the FastAPI attendance endpoint over HTTPS.
+5. FastAPI validates the kiosk session, looks up the card number in Koha, and applies the visit rules on the server. The browser does not decide whether the submit is a check-in or a check-out.
+6. In one PostgreSQL transaction, the backend creates a check-in when no permitted open visit exists, or records check-out when the student has an open visit. Database constraints/locking prevent concurrent duplicate state transitions.
+7. The backend durably stores the event/visit transition and returns a minimal status response. Only then does the kiosk display “Checked in” or “Checked out” and return to the ready screen.
+8. Invalid, unknown, revoked, duplicated, or conflicting scans are rejected safely. The kiosk shows a generic message; detailed diagnostics are available only to authorized staff.
+9. Staff reauthenticates to unlock the ULMS kiosk mode. The backend revokes the kiosk-only session and records the actor, device, time, and outcome. OS kiosk exit remains governed by the approved device-management policy.
+10. A forgotten checkout remains open/stale until an authorized correction workflow closes it with a reason. Do not silently manufacture a checkout timestamp.
+
+### 7.6 Attendance analytics and reporting
+
+1. An authorized staff member opens the attendance analytics module and selects a permitted department/location and date range.
+2. FastAPI checks `attendance.analytics.view` and, for identifiable records, the additional record-view permission and department scope.
+3. The service queries authoritative `library_visits` records or a clearly identified, rebuildable summary derived from them.
+4. Summary cards calculate active visits, total/unique visits, completed visit hours, average/median duration, peak hour/day, and stale visits using documented inclusion rules.
+5. Charts and tables use the same filters, timezone, and aggregation definitions. Detail tables are paginated server-side.
+6. Exports require `attendance.records.export`, respect department scope and masking, and are audit logged.
+7. Every view/report displays the selected date range, timezone, generation time, and whether active/stale visits are included or excluded.
+
+### 7.7 Notification workflow
 
 1. A confirmed event occurs or a scheduled job identifies a condition.
 2. The backend creates a durable notification record in PostgreSQL.
@@ -887,6 +1069,11 @@ Organize FastAPI routes by domain. Example route prefixes (final naming may be r
 /api/v1/notifications
 /api/v1/announcements
 /api/v1/reports
+/api/v1/attendance/kiosk
+/api/v1/attendance/scans
+/api/v1/attendance/visits
+/api/v1/attendance/analytics
+/api/v1/attendance/devices
 /api/v1/admin
 /api/v1/integrations/koha
 /api/v1/health
@@ -902,6 +1089,9 @@ Rules:
 - Use request/correlation IDs across frontend, backend, Koha calls, and background tasks.
 - Return safe user-facing error messages; keep detailed diagnostics in restricted logs.
 - Do not expose raw stack traces or internal Koha credentials.
+- Kiosk endpoints must authenticate a registered device session and expose only the attendance operations allowed for that device. Do not trust a browser-supplied device ID without a device-bound credential.
+- Make scan requests idempotent and perform check-in/check-out state transitions atomically in PostgreSQL. Define safe conflict responses for duplicate taps or an already-open visit.
+- Analytics endpoints must enforce role, department, record-level privacy, and export permissions on the backend; frontend filters are not authorization controls.
 
 ---
 
@@ -953,6 +1143,12 @@ The exact schema must be designed after discovery. The following are candidate U
 - `report_exports`
 - `inventory_sessions`
 - `inventory_scans`
+- `kiosk_devices` — registered attendance stations, assigned department/location, status, and non-secret device metadata.
+- `kiosk_sessions` — kiosk activation/lock/unlock lifecycle, activating/unlocking staff references, timestamps, and status; never store staff passwords or reusable credentials.
+- `nfc_card_mappings` — approved student identity reference and keyed credential hash/token, status, issue/revocation timestamps; avoid storing raw NFC payloads.
+- `library_visits` — student identity reference, department/location, kiosk/device reference, check-in timestamp, nullable check-out timestamp, status, and correction metadata.
+- `attendance_events` — minimal event/audit metadata for accepted/rejected scans, idempotency reference, device, outcome, and timestamp; do not persist raw card payloads.
+- `attendance_daily_summaries` — optional derived/pre-aggregated metrics if volume justifies them; must be rebuildable from authoritative visit records.
 - `uploaded_files` — metadata and storage references only, if file management is approved.
 - `system_settings`
 
@@ -963,7 +1159,7 @@ The exact schema must be designed after discovery. The following are candidate U
 - Include `created_at`, `updated_at`, and actor metadata where appropriate.
 - Use soft deletion only where there is a documented retention and restore need; do not soft-delete authoritative Koha records locally.
 - Apply retention rules to logs and personal data.
-- Add database constraints for uniqueness and valid states.
+- Add database constraints for uniqueness and valid states. For attendance, use a database-enforced uniqueness/locking strategy for the approved “one open visit per student per library/department scope” rule and a unique idempotency key for each processed reader event. Do not depend on frontend checks to prevent duplicate or overlapping visits.
 - Store time values consistently; use timezone-aware timestamps.
 - Keep Alembic migrations small, reviewable, and reversible when practical. Alembic is the only schema migration authority for the ULMS schema.
 - Never store card/payment credentials or plaintext passwords.
@@ -980,6 +1176,10 @@ The exact schema must be designed after discovery. The following are candidate U
 - Use toast notifications for brief feedback and persistent notification records for important events.
 - Support keyboard navigation, visible focus, semantic HTML, labels, contrast, and screen-reader-friendly controls.
 - Keep tables usable with server-side pagination, filters, column selection, and export where appropriate.
+- Provide a dedicated attendance kiosk layout with no staff sidebar or general navigation while Locked Attendance Mode is active. Keep the public display simple, high-contrast, keyboard/focus safe, and readable at the actual kiosk viewing distance.
+- Display scan-ready, processing, check-in success, check-out success, invalid-card, reader-disconnected, and service-unavailable states with clear recovery behavior. Avoid displaying full student identifiers or sensitive account details.
+- Provide staff-only kiosk status, device registration, activation, unlock, and troubleshooting views outside the locked student screen.
+- Attendance dashboards must distinguish active, completed, and stale/unclosed visits and display timezone, filters, source, and last-updated time.
 - Do not overload dashboards with decorative charts that have no operational purpose.
 - Keep public catalog access distinct from authenticated staff administration.
 
@@ -1019,6 +1219,9 @@ Record at minimum:
 - Sensitive patron lookup and export events where required by policy.
 - Circulation operations initiated through ULMS (safe Koha transaction references only).
 - Inventory adjustments and approvals.
+- Attendance kiosk activation, unlock, device registration/revocation, and device configuration changes.
+- Attendance check-in/check-out outcomes, rejected/invalid scan events where policy requires, and all staff corrections/closures of visits; do not include raw NFC payloads.
+- Staff access to identifiable attendance histories and attendance exports, where required by policy.
 - Notification/bulk-message actions.
 - Configuration and integration changes.
 
@@ -1032,6 +1235,11 @@ Audit logs should be append-only to ordinary application users. Access to audit 
 - Avoid placing sensitive personal data in URLs, browser logs, analytics events, or notifications.
 - Review CSV/Excel/PDF exports for personal data leakage.
 - Define who may view patron borrowing history and for what reason.
+- Treat identifiable attendance history and the association between a student and their library visit times as restricted personal data. Document the library purpose, lawful/institutional basis, privacy notice, retention schedule, correction process, and authorized viewer roles before launch.
+- Do not expose student ID numbers, raw NFC UIDs/card payloads, or identifiable visit histories on the public kiosk screen, in URLs, analytics telemetry, or general application logs.
+- Keep raw NFC values out of logs. Prefer a server-side keyed hash/token mapping; restrict card mapping administration and support credential revocation/replacement. A hash does not make a clonable card secure, so card technology risk must still be assessed.
+- Log every staff view/export/correction of identifiable attendance data as required by university policy. Require a reason for manual visit correction/closure and retain the before/after audit record.
+- Define whether student attendance data is visible to the student themselves. Do not enable student access by default; if approved, allow only their own records and provide a correction/reporting channel.
 
 ---
 
@@ -1045,6 +1253,9 @@ Audit logs should be append-only to ordinary application users. Access to audit 
 - Cache only safe/read-heavy data with explicit TTL and invalidation rules.
 - Do not cache circulation writes or present stale availability as guaranteed.
 - Avoid N+1 API calls to Koha; use batching only when supported.
+- Keep attendance scan processing short and transactional. Resolve the student credential, determine check-in/check-out state, and persist the visit/event atomically in PostgreSQL.
+- Index visit timestamps, student references, department/location, status, and kiosk device references for the common attendance filters and active-visit queries. Add query plans and retention/partitioning decisions only after measuring volume.
+- Use background jobs or pre-aggregated summaries for large attendance reports; do not make the kiosk wait for analytics aggregation.
 - Use background jobs for large reports, imports, and bulk notifications.
 - Apply request timeouts and circuit-breaker/degraded-mode behavior for Koha outages.
 - Ensure one slow Koha API request does not block unrelated ULMS functions.
@@ -1058,6 +1269,7 @@ These are proposed targets, not claims about current system performance:
 - Dashboard initial usable render: under 3 seconds on the approved campus network and target devices, subject to measurement.
 - No unbounded queries or unpaginated catalog/patron responses.
 - All background jobs expose state and failure information.
+- Attendance scan endpoints should meet a separately measured low-latency target on the campus network; record reader-to-server and server-to-acknowledgement timings during the pilot. Do not mark a scan complete before durable server acknowledgement.
 - Recovery procedures are tested, not merely documented.
 
 ### 12.3 Availability and failure behavior
@@ -1091,8 +1303,10 @@ These are proposed targets, not claims about current system performance:
 6. Playwright tests for critical journeys: login, department selection, catalog search, patron lookup, and approved circulation workflow.
 7. Regression tests for student-to-patron linkage and prevention of cross-account access.
 8. Load tests for catalog search, dashboard, login, and approved circulation operations using non-production data.
-9. Backup/restore rehearsal and disaster recovery test.
-10. Accessibility checks and keyboard-only navigation review.
+9. Attendance-specific tests for NFC reader input, duplicate-tap debounce, invalid/revoked cards, concurrent scans across stations, state transitions, stale visits, staff unlock authorization, kiosk recovery after refresh/restart, and reader/network failure.
+10. Playwright and physical-device UAT for Locked Attendance Mode, including attempts to access staff routes directly. Verify browser exit/app-switch restrictions through the selected OS kiosk policy, not only frontend behavior.
+11. Backup/restore rehearsal and disaster recovery test.
+12. Accessibility checks and keyboard-only navigation review.
 
 ### 13.3 Critical end-to-end scenarios
 
@@ -1104,6 +1318,11 @@ These are proposed targets, not claims about current system performance:
 - An unverified branch mapping blocks branch-dependent operations.
 - A notification persists after WebSocket disconnect/reconnect.
 - A large report runs as a background job and can be downloaded only by an authorized user.
+- A valid student NFC scan checks in once, and the next valid scan checks out once; duplicate/concurrent reader events do not create duplicate visits.
+- An unknown/revoked card is rejected without exposing student details or creating a visit.
+- A kiosk device can be activated by an authorized staff member, remains on the attendance-only route, rejects direct staff-route access, and requires fresh staff authentication to unlock.
+- The managed operating-system kiosk policy prevents ordinary users from closing the browser or switching to staff/desktop applications on the deployed device.
+- Attendance analytics reconcile to the fixture visit records, with active and stale visits separated from completed-duration totals.
 - A backup can restore the PostgreSQL ULMS schema/data and approved file metadata in a documented isolated test environment.
 - The FastAPI runtime connects with a restricted database role; migration credentials are separate and privileged access is not used for ordinary requests.
 - No public internet route exposes PostgreSQL, MariaDB, Koha administrative interfaces, or privileged management endpoints.
@@ -1130,6 +1349,8 @@ Run the major systems in separate VMs on Proxmox VE so that their operating syst
 **VM 3 — PostgreSQL:** Standalone PostgreSQL database for ULMS-owned records, Alembic migrations, connection pooling only if justified, and independent backup/WAL handling. Do not expose database ports publicly.
 
 **VM 4 — supporting services (optional initially):** Redis, Prometheus, Grafana, and OpenTelemetry Collector. These may be combined with the application VM at small scale only if resource monitoring shows adequate headroom; separate them as operations mature.
+
+**Attendance kiosk endpoints/devices:** Each physical attendance computer is a registered station assigned to a department/location and configured with a university-managed OS kiosk/assigned-access profile. The NFC reader is attached to that endpoint and uses a verified driver/protocol or approved local reader adapter. Kiosk endpoints connect to the ULMS over the private campus network/HTTPS; they do not connect directly to PostgreSQL or Koha. Device secrets are provisioned and revocable, and kiosk devices are patched and managed by university IT. These endpoints do not require a separate application VM by default.
 
 Suggested starting resource allocations (final values must be tuned with actual benchmarks). On a 128 GB host, begin near the lower end of each range and preserve at least 16 GB for Proxmox and burst headroom; 256 GB is strongly preferred for comfortable separation and future growth:
 
@@ -1219,6 +1440,9 @@ The timeline assumes timely access to an authorized Koha test environment, a des
 - Design the new Koha instance: library/branch structure for the five departments, item types, patron categories, circulation rules, fines/fees policy, cataloging standards, staff roles, and OPAC configuration.
 - Decide whether an authorized export from the old Koha can be obtained. If not, approve clean start and data-entry/import procedures for newly supplied records.
 - Confirm identity provider/SSO availability and student identifier matching policy.
+- Confirm the attendance purpose, privacy notice, retention/correction policy, and staff roles permitted to view identifiable visit histories.
+- Identify the target kiosk computer OS/browser, NFC reader model/card technology, reader protocol, device-management method, station locations, procurement owner, and maintenance owner. Test the exact card payload and assess cloning/spoofing risk.
+- Define the visit uniqueness rule across the five departments and the process for forgotten checkout, overnight visits, duplicate scans, reader/network outage, and manual corrections.
 - Gather approved branding, user roles, privacy rules, report requirements, retention rules, and deployment constraints. Approve direct PostgreSQL topology, database role plan, resource allocation, and backup/restore requirements.
 - Establish baseline load-test assumptions for 300–500 logged-in accounts/sessions and estimate peak active users separately. Do not treat logged-in users as simultaneous transactions.
 
@@ -1367,12 +1591,17 @@ The timeline assumes timely access to an authorized Koha test environment, a des
 - Add item comparison and exception reports.
 - Confirm university identity and student-to-patron matching policy.
 - Implement student authentication and self-service read views for a pilot group.
+- Build the registered kiosk device model, staff activation/unlock flow, NFC reader adapter, visit state transitions, and exception handling for one pilot location.
+- Implement the attendance analytics dashboard and verify cards/charts/tables against a known test dataset.
+- Test the selected OS kiosk/assigned-access policy on the physical target device, including restart/recovery and attempts to close/switch away from the browser.
 - Test privacy isolation and account-link correction workflow.
 
 **Deliverables**
 
 - Inventory pilot.
 - Student account/patron linking pilot, if approved.
+- NFC attendance kiosk pilot at an approved library location, if reader hardware, device management, identity mapping, and privacy approval are complete.
+- Attendance analytics pilot for authorized staff, including active student count, peak hours, total completed visit hours, and stale/open visit review.
 - Student catalog and personal account views for enabled features.
 
 **Exit gate:** No cross-student data leakage; all item updates remain Koha-authoritative.
@@ -1427,6 +1656,7 @@ The timeline assumes timely access to an authorized Koha test environment, a des
 Prioritize based on actual use and approved requirements:
 
 - Advanced analytics and scheduled reports.
+- Expand NFC attendance kiosks to additional departments after pilot evidence and approval.
 - Email/SMS/push provider integrations.
 - Acquisitions and serials enhancements if not adequately handled by Koha.
 - Document management and OCR.
@@ -1456,6 +1686,7 @@ Prioritize based on actual use and approved requirements:
 
 ### 16.2 MVP may include only after verification
 
+- NFC student library attendance kiosk and attendance analytics, after approval of reader/card compatibility, OS kiosk management, student identity mapping, privacy/retention policy, and physical-device testing. These remain Core follow-up features and must not be represented as MVP-complete before the kiosk pilot passes its acceptance tests.
 - Checkout, check-in, renewals.
 - Holds.
 - Patron create/update.
@@ -1471,7 +1702,7 @@ These are not assumed available merely because Koha exists. Implement only after
 - Full acquisitions/serials replacement.
 - OCR/document repository.
 - Room booking and equipment management.
-- Biometric or RFID integrations.
+- Biometric attendance or RFID-based circulation/self-check integrations. (The separately scoped NFC ID-card attendance kiosk is a Core follow-up, not an MVP requirement.)
 - Microservices or Kubernetes.
 - High availability across multiple physical servers.
 
@@ -1508,6 +1739,10 @@ Never let an AI coding agent deploy to production, run destructive migrations, c
 | Koha installation/configuration expertise not assigned | Incorrect MARC settings, branch policies, search index, or database backup may affect operations | Assign a Koha administrator/implementation partner and approve a configuration worksheet |
 | Five departments may not map directly to five Koha branches | Incorrect item availability and circulation scope | Confirm library/branch model and configure mapping explicitly |
 | Student identity source unknown | Duplicate/wrong patron linkage or privacy breach | Confirm SSO/SIS source and stable unique identifier before student rollout |
+| NFC card/reader compatibility and security are unknown | Scans may fail, card identifiers may be cloned, or the browser may not support the reader | Test the exact card technology, reader model, OS, driver/protocol, and credential security; approve a reader adapter and document residual risk before procurement/pilot |
+| Browser kiosk mode alone cannot secure the computer | Students may close the browser, switch applications, or access staff routes/desktop tools | Use application route/API restrictions plus a university-managed OS kiosk/assigned-access profile; test on the target device and document the IT-managed exit procedure |
+| Students may forget to scan out or multiple kiosks may receive scans concurrently | Active counts and visit-hour analytics may be inaccurate or duplicate visits may be created | Define stale-visit handling and cross-location rules; enforce atomic transitions/idempotency and require reasoned staff correction rather than silently inventing exit times |
+| Attendance data is identifiable and behavior-revealing | Privacy, retention, or unauthorized disclosure risk | Obtain university privacy approval, define purpose/notice/retention/access/export rules, and restrict identifiable history to designated staff |
 | Single physical server hosts all systems | Hardware failure affects Koha, ULMS, and PostgreSQL at once | Maintain independent backups, offsite copy, UPS, tested recovery, and a recovery-time plan; add a second physical host for HA later if required |
 | R760xs complete configuration may exceed ₱550,000 | Budget may not cover memory, SSDs, UPS, and backup storage | Obtain itemized quotations and prioritize RAM, enterprise SSD RAID10, redundant power, support, UPS, and backup target |
 | 300–500 logged-in sessions do not define peak concurrent workload | Server sizing may be inaccurate | Measure active-user and request rates separately; run k6 tests at realistic concurrency levels |
@@ -1529,6 +1764,11 @@ Never let an AI coding agent deploy to production, run destructive migrations, c
 - Which university identity provider, if any, should be used?
 - Which roles and staff members should access each department?
 - What student identifier may be used for safe patron matching?
+- Which NFC campus ID card technology and payload are available? Does the card provide a protected credential or only a readable UID/student number?
+- Which reader models, kiosk computer OS, browser, and device-management/assigned-access solution will be procured and supported? Who maintains the physical kiosks?
+- Should a student have only one open visit across all five departments, or one per library/department? Can students check out at a different department kiosk from the one used to check in?
+- What is the approved process for forgotten checkout, overnight visits, duplicate scans, reader/network failure, card replacement, and staff corrections?
+- Which staff roles can view aggregated attendance, identifiable visit histories, student total hours, and exports? What is the retention/deletion policy and student notice?
 - Which Koha functions must be accessible through ULMS versus Koha's native staff interface?
 - Which reports are required by department heads and central management?
 - What privacy, retention, and audit policies apply?
@@ -1584,6 +1824,10 @@ You are the senior full-stack engineer responsible for implementing libraryhub, 
 8. Test migrations, role permissions, backup/restore, and connection-pool behavior against non-production databases before deployment.
 9. The university owns database patching, service health, maintenance, backups, restore, network security, secrets, and incident response.
 10. Do not access the old R230 Koha system or import its data unless the university grants written authorization and provides an approved export.
+11. Treat NFC attendance as a ULMS-only PostgreSQL workflow. Never write attendance events into Koha tables or misrepresent check-in/check-out as circulation.
+12. Implement kiosk security in both frontend and backend, and document the OS-level kiosk/assigned-access configuration. Do not claim a browser page alone prevents closing, app switching, or OS access.
+13. Do not store raw NFC card payloads or expose student identifiers on the public kiosk screen. Assess card cloning/spoofing risk and require university approval for the selected credential technology.
+14. Attendance analytics must be derived from persisted visit records with explicit timezone, completed/open/stale visit rules, role/department restrictions, and reproducible calculations.
 
 ### 19.3 Required workflow for every task
 
@@ -1609,9 +1853,10 @@ Follow this order unless a documented dependency requires a change:
 7. Staff patron lookup and safe identity mapping.
 8. Dashboard, announcements, durable notifications, and basic reports.
 9. Circulation/holds only after capability and policy approval.
-10. Inventory and approved student pilot.
-11. Observability, security hardening, performance, UAT, deployment, and training.
-12. Optional modules only through approved scope changes.
+10. Inventory, approved student pilot, and a limited NFC attendance kiosk pilot after reader/OS/privacy approval.
+11. Attendance analytics, reconciliation, kiosk device hardening, and physical-device UAT.
+12. Observability, security hardening, performance, UAT, deployment, and training.
+13. Optional modules only through approved scope changes.
 
 ### 19.5 Required documentation artifacts
 
@@ -1626,6 +1871,8 @@ Maintain these documents as the implementation evolves:
 - `infrastructure/postgres/README.md` — PostgreSQL installation, roles, tuning, updates, backup/restore, access restrictions, and troubleshooting. Never include actual secrets.
 - `infrastructure/koha/README.md` — Koha release, supported OS/database/search engine, branch policies, API setup, backup/restore, and maintenance notes. Never include actual secrets.
 - `docs/operations-runbook.md` — monitoring, backups, restore, incident handling, and troubleshooting.
+- `docs/attendance-kiosk.md` — kiosk registration, reader compatibility/adapter, staff activation/unlock, OS kiosk profile, recovery, device management, and troubleshooting.
+- `docs/attendance-privacy-and-retention.md` — attendance purpose, notice, access roles, retention, correction, export, and deletion rules approved by the university.
 - `docs/decisions/` — short ADRs for significant architectural decisions.
 - `CHANGELOG.md` — user-visible changes by release.
 
@@ -1656,6 +1903,7 @@ Do not begin by implementing every module. First perform a repository and requir
 5. A prioritized MVP backlog split into small implementation tasks.
 6. A list of risks and required human approvals.
 7. A proposed Phase 1 implementation plan with testable acceptance criteria.
+8. An attendance kiosk discovery checklist covering the NFC reader/card, OS kiosk restrictions, device registration, privacy/retention approval, visit rules, and analytics requirements.
 
 After the human reviews that assessment, implement the repository foundation and proceed phase by phase.
 
@@ -1674,6 +1922,9 @@ Use this checklist to track progress. Mark an item complete only when its delive
 - [ ] Complete Koha API capability matrix.
 - [ ] Confirm five department-to-branch mapping.
 - [ ] Confirm identity provider and student identifier policy.
+- [ ] Identify NFC card technology, reader model, kiosk OS/browser, device-management method, and physical station locations.
+- [ ] Approve student attendance purpose, privacy notice, identifiable-history roles, retention, correction, and export rules.
+- [ ] Define forgotten-checkout, multiple-department, duplicate-scan, and outage procedures.
 - [ ] Approve roles, permissions, privacy, and retention requirements.
 - [ ] Approve MVP scope and UAT representatives.
 
@@ -1698,6 +1949,7 @@ Use this checklist to track progress. Mark an item complete only when its delive
 - [ ] Implement authentication.
 - [ ] Implement RBAC and department scoping.
 - [ ] Implement staff account management.
+- [ ] Add attendance kiosk and analytics permissions to RBAC.
 - [ ] Configure all five departments.
 - [ ] Implement Koha branch mapping management.
 - [ ] Implement audit logging.
@@ -1723,6 +1975,12 @@ Use this checklist to track progress. Mark an item complete only when its delive
 - [ ] Implement basic reports and CSV export.
 - [ ] Implement inventory/stocktake pilot.
 - [ ] Approve and implement student identity/patron pilot.
+- [ ] Verify NFC card/reader compatibility and credential security on the target kiosk computer.
+- [ ] Implement registered kiosk device management and staff-controlled activation/unlock.
+- [ ] Implement student NFC check-in/check-out with atomic, idempotent visit transitions.
+- [ ] Configure and test OS-level kiosk/assigned-access restrictions.
+- [ ] Implement attendance analytics cards, charts, tables, filters, and permitted exports.
+- [ ] Test stale visits, staff corrections, reader/network failure, and cross-department access controls.
 - [ ] Add Redis/Celery where justified.
 - [ ] Add WebSocket delivery if required.
 - [ ] Add Prometheus/Grafana/OpenTelemetry.
@@ -1733,6 +1991,8 @@ Use this checklist to track progress. Mark an item complete only when its delive
 - [ ] Complete security review and dependency scan.
 - [ ] Complete load/performance tests.
 - [ ] Complete UAT in all five departments.
+- [ ] Complete physical kiosk and NFC-reader UAT at the pilot location, including lock/unlock, restart recovery, and operating-system restrictions.
+- [ ] Reconcile attendance analytics against a known test dataset and confirm report permissions/retention.
 - [ ] Configure TLS, server-side secrets, private network rules, and restricted database administration access.
 - [ ] Configure automated PostgreSQL backups and prove restore to a separate environment.
 - [ ] Complete monitoring and alerting.
@@ -1747,6 +2007,8 @@ Use this checklist to track progress. Mark an item complete only when its delive
 
 Deploy a fresh, independently managed Koha instance as the library system of record, then build the ULMS as the modern staff/student experience and integration layer around it. The first priority is to approve the Koha configuration, verify its REST API capabilities, map the five departments, and establish identity/access policies. Any data migration from the inaccessible old R230 must come from a university-authorized export; otherwise the new installation begins with approved clean data.
 
-The most important architectural rule is: **Koha owns Koha library transactions and records; self-hosted PostgreSQL owns ULMS-specific application data; FastAPI is the secure application/data-access boundary between the Next.js frontend, PostgreSQL, and the new Koha REST API.**
+The most important architectural rule is: **Koha owns Koha library transactions and records; self-hosted PostgreSQL owns ULMS-specific application data, including physical library attendance; FastAPI is the secure application/data-access boundary between the Next.js frontend, PostgreSQL, and the new Koha REST API.**
+
+For NFC attendance, the student ID scan is an attendance credential, not a Koha circulation operation. A first valid scan checks the student in; the next valid scan closes that active visit. Staff must activate and unlock the kiosk, and the deployed computer must use a managed OS-level kiosk profile in addition to application-level route/API restrictions. Attendance analytics must be based on persisted visit records and restricted according to approved university privacy and retention rules.
 
 Do not sacrifice data integrity, patron privacy, or production safety to make an AI-generated feature appear complete. When an API capability or policy is unknown, document the gap, keep the affected feature disabled, and request an authorized decision rather than guessing.

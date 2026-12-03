@@ -37,6 +37,16 @@ class Settings(BaseSettings):
     koha_opac_url: str | None = Field(default=None, validation_alias="KOHA_OPAC_URL")
     koha_api_timeout: float = Field(default=15, validation_alias="KOHA_API_TIMEOUT")
 
+    attendance_debounce_seconds: int = Field(
+        default=3, validation_alias="ATTENDANCE_DEBOUNCE_SECONDS"
+    )
+    attendance_stale_after_hours: int = Field(
+        default=12, validation_alias="ATTENDANCE_STALE_AFTER_HOURS"
+    )
+    attendance_kiosk_session_hours: int = Field(
+        default=14, validation_alias="ATTENDANCE_KIOSK_SESSION_HOURS"
+    )
+
 
 @lru_cache
 def get_settings() -> Settings:
