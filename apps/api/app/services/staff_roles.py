@@ -16,7 +16,13 @@ from app.models.identity import (
     UserSession,
 )
 from app.schemas.auth import CurrentUserOut
-from app.schemas.staff import StaffAssignmentOut, StaffUserListOut, StaffUserOut
+from app.schemas.staff import (
+    StaffAssignmentOut,
+    StaffDepartmentOut,
+    StaffRoleOut,
+    StaffUserListOut,
+    StaffUserOut,
+)
 from app.services.auth import AuthError, assert_csrf, load_session
 
 _DEPARTMENT_ROLES = frozenset({"Department Head", "Librarian"})
@@ -134,7 +140,26 @@ def list_staff_users(
         )
         for user in users
     ]
-    return StaffUserListOut(items=items, total=total)
+    role_rows = db.query(Role).order_by(Role.name).all()
+    department_rows = (
+        db.query(LibraryDepartment)
+        .filter_by(is_active=True)
+        .order_by(LibraryDepartment.name)
+        .all()
+    )
+    return StaffUserListOut(
+        items=items,
+        total=total,
+        roles=[StaffRoleOut(id=role.id, name=role.name) for role in role_rows],
+        departments=[
+            StaffDepartmentOut(
+                id=department.id,
+                code=department.code,
+                name=department.name,
+            )
+            for department in department_rows
+        ],
+    )
 
 
 def _validate_role_department(

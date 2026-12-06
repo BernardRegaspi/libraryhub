@@ -6,9 +6,16 @@ function argvIncludesLoginSpec(argv: string[]): boolean {
   return argv.some((arg) => /login\.spec/.test(arg));
 }
 
+function argvIncludesStaffRolesSpec(argv: string[]): boolean {
+  return argv.some((arg) => /staff-roles\.spec/.test(arg));
+}
+
 function argvIncludesOtherSpecs(argv: string[]): boolean {
   return argv.some(
-    (arg) => /\.spec\.ts/.test(arg) && !/login\.spec/.test(arg),
+    (arg) =>
+      /\.spec\.ts/.test(arg) &&
+      !/login\.spec/.test(arg) &&
+      !/staff-roles\.spec/.test(arg),
   );
 }
 
@@ -19,6 +26,8 @@ function argvNamesAnySpec(argv: string[]): boolean {
 const namesAnySpec = argvNamesAnySpec(testArgv);
 const loginSpecsRequested =
   !namesAnySpec || argvIncludesLoginSpec(testArgv);
+const staffRolesSpecsRequested =
+  !namesAnySpec || argvIncludesStaffRolesSpec(testArgv);
 const otherSpecsRequested =
   !namesAnySpec || argvIncludesOtherSpecs(testArgv);
 
@@ -37,12 +46,24 @@ const loginWebServer = {
   },
 };
 
+const staffRolesWebServer = {
+  command: "npm run dev -- -p 3002",
+  url: "http://127.0.0.1:3002",
+  reuseExistingServer: true,
+  env: {
+    API_PROXY_TARGET: "http://127.0.0.1:8800",
+  },
+};
+
 const webServers = [];
 if (otherSpecsRequested) {
   webServers.push(defaultWebServer);
 }
 if (loginSpecsRequested) {
   webServers.push(loginWebServer);
+}
+if (staffRolesSpecsRequested) {
+  webServers.push(staffRolesWebServer);
 }
 
 export default defineConfig({
@@ -52,7 +73,7 @@ export default defineConfig({
   projects: [
     {
       name: "default",
-      testIgnore: /login\.spec\.ts/,
+      testIgnore: [/login\.spec\.ts/, /staff-roles\.spec\.ts/],
       use: {
         baseURL: "http://127.0.0.1:3000",
       },
@@ -62,6 +83,13 @@ export default defineConfig({
       testMatch: /login\.spec\.ts/,
       use: {
         baseURL: "http://127.0.0.1:3001",
+      },
+    },
+    {
+      name: "staff-roles",
+      testMatch: /staff-roles\.spec\.ts/,
+      use: {
+        baseURL: "http://127.0.0.1:3002",
       },
     },
   ],

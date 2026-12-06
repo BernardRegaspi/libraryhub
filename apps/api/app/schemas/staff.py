@@ -18,9 +18,22 @@ class StaffUserOut(BaseModel):
     assignments: list[StaffAssignmentOut]
 
 
+class StaffRoleOut(BaseModel):
+    id: UUID
+    name: str
+
+
+class StaffDepartmentOut(BaseModel):
+    id: UUID
+    code: str
+    name: str
+
+
 class StaffUserListOut(BaseModel):
     items: list[StaffUserOut]
     total: int
+    roles: list[StaffRoleOut]
+    departments: list[StaffDepartmentOut]
 
 
 class RoleAssignmentIn(BaseModel):

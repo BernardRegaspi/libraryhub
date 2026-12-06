@@ -95,6 +95,10 @@ def test_super_administrator_lists_users(auth_client, db):
     assert len(ada["assignments"]) == 1
     assert ada["assignments"][0]["role_name"] == "Student"
     assert ada["assignments"][0]["department_id"] is None
+    role_names = {role["name"] for role in payload["roles"]}
+    department_codes = {dept["code"] for dept in payload["departments"]}
+    assert "Librarian" in role_names
+    assert "COLLEGE" in department_codes
 
 
 def test_list_rejects_invalid_paging(auth_client, db):
