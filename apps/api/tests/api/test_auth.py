@@ -78,8 +78,13 @@ def establish_session(client, db, username: str) -> None:
         )
     )
     db.commit()
-    client.cookies.set("libraryhub_session", raw_token)
-    client.cookies.set("libraryhub_csrf", raw_csrf)
+    cookie_domain = "testserver.local"
+    client.cookies.set(
+        "libraryhub_session", raw_token, path="/", domain=cookie_domain
+    )
+    client.cookies.set(
+        "libraryhub_csrf", raw_csrf, path="/", domain=cookie_domain
+    )
 
 
 def test_me_requires_a_live_session(auth_client, db):

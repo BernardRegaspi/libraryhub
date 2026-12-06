@@ -2,13 +2,23 @@ from __future__ import annotations
 
 import uuid
 from datetime import UTC, date, datetime, timedelta
+from typing import TYPE_CHECKING
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
-from app.integrations.koha.authentication import PatronAuthError, authenticate_patron
+from app.integrations.koha.authentication import (
+    PatronAuthError,
+    authenticate_patron,
+    block_reason,
+)
+from app.integrations.koha.client import KohaClient
+from app.integrations.koha.exceptions import KohaError, KohaNotFound
+
+if TYPE_CHECKING:
+    from starlette.requests import Request
 from app.models.identity import (
     AppUser,
     AuditLog,
@@ -34,6 +44,7 @@ GLOBAL_ROLE_NAMES = frozenset(
 )
 
 SESSION_MAX_AGE_SECONDS = 400 * 24 * 60 * 60
+PATRON_RECHECK_SECONDS = 15 * 60
 
 
 def manila_today() -> date:
@@ -397,7 +408,11 @@ _UNAUTHENTICATED = AuthError(401, "unauthenticated", "Sign in required.")
 
 
 def load_session(
-    db: Session, raw_token: str | None
+    db: Session,
+    raw_token: str | None,
+    request: Request | None = None,
+    koha_client=None,
+    today: date | None = None,
 ) -> tuple[CurrentUserOut, UserSession]:
     if not raw_token:
         raise _UNAUTHENTICATED
@@ -414,7 +429,7 @@ def load_session(
 
     if session_row.revoked_at is not None:
         raise _UNAUTHENTICATED
-    if session_row.expires_at <= now or session_row.idle_expires_at <= now:
+    if session_row.expires_at <= now:
         session_row.revoked_at = now
         db.commit()
         raise _UNAUTHENTICATED
@@ -425,12 +440,50 @@ def load_session(
         db.commit()
         raise _UNAUTHENTICATED
 
-    if session_row.last_seen_at < now - timedelta(minutes=1):
-        session_row.last_seen_at = now
-        session_row.idle_expires_at = now + timedelta(minutes=30)
+    session_row.expires_at = now + timedelta(seconds=SESSION_MAX_AGE_SECONDS)
+    session_row.idle_expires_at = session_row.expires_at
+    session_row.last_seen_at = now
+    identity = (
+        db.query(AuthIdentity)
+        .filter_by(user_id=session_row.user_id, provider="koha")
+        .one_or_none()
+    )
+    if identity is not None and (
+        session_row.patron_checked_at is None
+        or session_row.patron_checked_at <= now - timedelta(seconds=PATRON_RECHECK_SECONDS)
+    ):
+        client = koha_client if koha_client is not None else KohaClient(get_settings())
+        check_day = today if today is not None else manila_today()
+        try:
+            patron = client.get_patron(int(identity.provider_subject))
+        except KohaNotFound:
+            patron = None
+            unreachable = False
+        except KohaError:
+            patron = None
+            unreachable = True
+        else:
+            unreachable = False
+        if unreachable:
+            db.commit()
+        else:
+            reason = None if patron is None else block_reason(patron, check_day)
+            if patron is None or reason is not None:
+                session_row.revoked_at = now
+                db.commit()
+                raise AuthError(
+                    401,
+                    "account_blocked",
+                    "This library account cannot sign in. Ask the library for help.",
+                )
+            session_row.patron_checked_at = now
+            db.commit()
+    else:
         db.commit()
-        db.refresh(session_row)
+    if request is not None:
+        request.state.renew_libraryhub_session = True
 
+    db.refresh(session_row)
     payload = build_current_user(db, user, session_row)
     return payload, session_row
 
@@ -486,8 +539,11 @@ def logout(
     csrf_header: str | None,
     csrf_cookie: str | None,
     ip_address: str | None,
+    request: Request | None = None,
 ) -> None:
-    payload, session_row = load_session(db, raw_token)
+    payload, session_row = load_session(db, raw_token, request=request)
+    if request is not None:
+        request.state.renew_libraryhub_session = False
     _verify_csrf(session_row, csrf_header, csrf_cookie)
 
     now = datetime.now(UTC)

@@ -132,7 +132,7 @@ def require_attendance_permission(
     ) -> tuple[CurrentUserOut, UserSession]:
         raw_token = request.cookies.get("libraryhub_session")
         try:
-            payload, session_row = load_session(db, raw_token)
+            payload, session_row = load_session(db, raw_token, request=request)
         except AuthError as exc:
             raise _auth_error(exc) from exc
         if code not in payload.permissions:
@@ -412,7 +412,7 @@ def unlock_kiosk_route(
         _raise_kiosk(exc)
     _clear_cookie_pair(response, "libraryhub_kiosk", "libraryhub_kiosk_csrf")
     _set_staff_cookies(response, raw_token, raw_csrf)
-    payload, _session_row = load_session(db, raw_token)
+    payload, _session_row = load_session(db, raw_token, request=request)
     return payload
 
 

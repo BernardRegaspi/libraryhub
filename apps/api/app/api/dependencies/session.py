@@ -24,7 +24,7 @@ def get_catalog_user(
 ) -> tuple[CurrentUserOut, UserSession]:
     raw_token = request.cookies.get("libraryhub_session")
     try:
-        payload, session_row = load_session(db, raw_token)
+        payload, session_row = load_session(db, raw_token, request=request)
     except AuthError as exc:
         raise HTTPException(
             status_code=exc.status_code,
@@ -53,7 +53,7 @@ def require_patron_permission(
     ) -> tuple[CurrentUserOut, UserSession]:
         raw_token = request.cookies.get("libraryhub_session")
         try:
-            payload, session_row = load_session(db, raw_token)
+            payload, session_row = load_session(db, raw_token, request=request)
         except AuthError as exc:
             raise HTTPException(
                 status_code=exc.status_code,
@@ -84,7 +84,7 @@ def require_circulation_permission(
     ) -> tuple[CurrentUserOut, UserSession]:
         raw_token = request.cookies.get("libraryhub_session")
         try:
-            payload, session_row = load_session(db, raw_token)
+            payload, session_row = load_session(db, raw_token, request=request)
         except AuthError as exc:
             raise HTTPException(
                 status_code=exc.status_code,
@@ -115,7 +115,7 @@ def require_inventory_permission(
     ) -> tuple[CurrentUserOut, UserSession]:
         raw_token = request.cookies.get("libraryhub_session")
         try:
-            payload, session_row = load_session(db, raw_token)
+            payload, session_row = load_session(db, raw_token, request=request)
         except AuthError as exc:
             raise HTTPException(
                 status_code=exc.status_code,

@@ -1,10 +1,13 @@
 import json
-from datetime import date
+import re
+from datetime import UTC, date, datetime, timedelta
 
 import pytest
 
 from app.core.config import get_settings
 from app.integrations.koha.exceptions import KohaConnectionError
+from app.models.identity import UserSession
+from app.services.tokens import hash_secret
 from app.models.identity import (
     AppUser,
     AuditLog,
@@ -62,6 +65,7 @@ class FakeKohaState:
         self.validate_outcome: str | None = None
         self.search_rows: dict[tuple[str, str], list[dict]] | None = None
         self.validate_error: Exception | None = None
+        self.get_patron_error: Exception | None = None
 
     def search_patrons(self, params: dict, *, embed: str | None = None) -> list[dict]:
         q = json.loads(params["q"])
@@ -108,8 +112,17 @@ def koha_fake(monkeypatch: pytest.MonkeyPatch):
         def search_patrons(self, params: dict, *, embed: str | None = None) -> list[dict]:
             return self._state.search_patrons(params, embed=embed)
 
+        def get_patron(self, patron_id: int, *, embed: str | None = None) -> dict:
+            if self._state.get_patron_error is not None:
+                raise self._state.get_patron_error
+            assert patron_id == self._state.patron["patron_id"]
+            return dict(self._state.patron)
+
     monkeypatch.setattr("app.api.routes.auth.KohaClient", FakeKohaClient)
+    monkeypatch.setattr("app.integrations.koha.client.KohaClient", FakeKohaClient)
+    monkeypatch.setattr("app.services.auth.KohaClient", FakeKohaClient)
     monkeypatch.setattr("app.api.routes.auth.manila_today", lambda: FIXED_TODAY)
+    monkeypatch.setattr("app.services.auth.manila_today", lambda: FIXED_TODAY)
     monkeypatch.delenv("KOHA_STUDENT_CATEGORIES", raising=False)
     get_settings.cache_clear()
     yield state
@@ -121,6 +134,23 @@ def login(auth_client, username: str, password: str = KOHA_PASSWORD):
         "/api/v1/auth/login",
         json={"username": username, "password": password},
     )
+
+
+def _session_row(db, auth_client) -> UserSession:
+    raw = auth_client.cookies["libraryhub_session"]
+    return db.query(UserSession).filter_by(token_hash=hash_secret(raw)).one()
+
+
+def _max_age_for_session_cookie(set_cookie_headers: list[str], name: str) -> int | None:
+    prefix = f"{name}="
+    for header in set_cookie_headers:
+        if not header.startswith(prefix):
+            continue
+        match = re.search(r"Max-Age=(\d+)", header, re.IGNORECASE)
+        if match is None:
+            return None
+        return int(match.group(1))
+    return None
 
 
 def _login_failures(db, identifier: str):
@@ -328,3 +358,70 @@ def test_koha_unavailable_does_not_count_failure(auth_client, db, koha_fake):
         "message": "The sign-in service is unavailable.",
     }
     assert _login_failures(db, "student8").count() == 0
+
+
+def test_old_idle_deadline_stays_signed_in(auth_client, db, koha_fake):
+    login(auth_client, "student8")
+    session = _session_row(db, auth_client)
+    yesterday = datetime.now(UTC) - timedelta(days=1)
+    session.last_seen_at = yesterday
+    session.idle_expires_at = yesterday
+    db.commit()
+
+    me = auth_client.get("/api/v1/auth/me")
+    assert me.status_code == 200
+
+    db.refresh(session)
+    assert session.expires_at > datetime.now(UTC) + timedelta(days=399)
+
+
+def test_absolute_expiry_revokes(auth_client, db, koha_fake):
+    login(auth_client, "student8")
+    session = _session_row(db, auth_client)
+    session.expires_at = datetime.now(UTC) - timedelta(seconds=1)
+    db.commit()
+
+    me = auth_client.get("/api/v1/auth/me")
+    assert me.status_code == 401
+
+    db.refresh(session)
+    assert session.revoked_at is not None
+
+
+def test_debarred_recheck_revokes(auth_client, db, koha_fake):
+    login(auth_client, "student8")
+    session = _session_row(db, auth_client)
+    session.patron_checked_at = datetime.now(UTC) - timedelta(minutes=16)
+    db.commit()
+    koha_fake.patron["debarred"] = FIXED_TODAY.isoformat()
+
+    me = auth_client.get("/api/v1/auth/me")
+    assert me.status_code == 401
+    assert me.json()["detail"] == ACCOUNT_BLOCKED
+
+
+def test_unreachable_recheck_keeps_the_session(auth_client, db, koha_fake):
+    login(auth_client, "student8")
+    session = _session_row(db, auth_client)
+    old_checked = datetime.now(UTC) - timedelta(minutes=16)
+    session.patron_checked_at = old_checked
+    db.commit()
+    koha_fake.get_patron_error = KohaConnectionError()
+
+    me = auth_client.get("/api/v1/auth/me")
+    assert me.status_code == 200
+
+    db.refresh(session)
+    assert session.patron_checked_at == old_checked
+
+
+def test_logout_does_not_renew_the_cookie(auth_client, db, koha_fake):
+    login(auth_client, "student8")
+    headers = {"X-CSRF-Token": auth_client.cookies["libraryhub_csrf"]}
+    logout = auth_client.post("/api/v1/auth/logout", headers=headers)
+    assert logout.status_code == 204
+    assert auth_client.get("/api/v1/auth/me").status_code == 401
+
+    set_cookies = logout.headers.get_list("set-cookie")
+    max_age = _max_age_for_session_cookie(set_cookies, "libraryhub_session")
+    assert max_age is None or max_age <= 0

@@ -81,7 +81,7 @@ def me_route(
 ) -> CurrentUserOut:
     raw_token = request.cookies.get("libraryhub_session")
     try:
-        payload, session_row = load_session(db, raw_token)
+        payload, session_row = load_session(db, raw_token, request=request)
     except AuthError as exc:
         raise HTTPException(
             status_code=exc.status_code,
@@ -123,6 +123,7 @@ def logout_route(
             request.headers.get("X-CSRF-Token"),
             request.cookies.get("libraryhub_csrf"),
             ip_address,
+            request,
         )
     except AuthError as exc:
         raise HTTPException(

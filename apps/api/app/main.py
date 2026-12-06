@@ -15,6 +15,7 @@ from app.api.routes import (
 )
 from app.core.config import get_settings
 from app.core.logging import configure_logging
+from app.services.auth import SESSION_MAX_AGE_SECONDS
 
 configure_logging()
 logger = logging.getLogger(__name__)
@@ -38,6 +39,26 @@ def create_app() -> FastAPI:
         request.state.request_id = request_id
         response = await call_next(request)
         response.headers["X-Request-ID"] = request_id
+        return response
+
+    @app.middleware("http")
+    async def renew_libraryhub_session(request: Request, call_next):
+        response = await call_next(request)
+        if not getattr(request.state, "renew_libraryhub_session", False):
+            return response
+        secure = get_settings().environment != "development"
+        base = {
+            "max_age": SESSION_MAX_AGE_SECONDS,
+            "path": "/",
+            "samesite": "lax",
+            "secure": secure,
+        }
+        token = request.cookies.get("libraryhub_session")
+        csrf = request.cookies.get("libraryhub_csrf")
+        if token:
+            response.set_cookie("libraryhub_session", token, httponly=True, **base)
+        if csrf:
+            response.set_cookie("libraryhub_csrf", csrf, httponly=False, **base)
         return response
 
     app.include_router(health_router, prefix=settings.api_v1_prefix)
