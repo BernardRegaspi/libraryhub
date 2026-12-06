@@ -299,17 +299,29 @@ function ComparisonSection({ rows }: { rows: ComparisonRow[] }) {
               accessibilityLayer
               layout="vertical"
               data={mapped}
-              margin={{ left: 8, right: 8 }}
+              margin={{ left: 0, right: 8 }}
             >
               <XAxis type="number" allowDecimals={false} hide />
               <YAxis
                 type="category"
-                dataKey="name"
-                width={120}
+                dataKey="code"
+                width={72}
                 tickLine={false}
                 axisLine={false}
+                tick={{ fontSize: 12 }}
               />
-              <ChartTooltip content={<ChartTooltipContent />} />
+              <ChartTooltip
+                content={
+                  <ChartTooltipContent
+                    labelFormatter={(_value, payload) => {
+                      const row = payload?.[0]?.payload as
+                        | ComparisonRow
+                        | undefined;
+                      return row?.name ?? String(_value);
+                    }}
+                  />
+                }
+              />
               <ChartLegend content={<ChartLegendContent />} />
               <Bar
                 dataKey="active_loans"
@@ -331,7 +343,7 @@ function ComparisonSection({ rows }: { rows: ComparisonRow[] }) {
         {unmapped.length > 0 ? (
           <ul className="space-y-1 text-sm text-muted-foreground">
             {unmapped.map((row) => (
-              <li key={row.department_id}>{row.name}</li>
+              <li key={row.department_id}>{row.code}</li>
             ))}
           </ul>
         ) : null}
