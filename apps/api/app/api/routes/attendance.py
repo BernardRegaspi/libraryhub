@@ -53,7 +53,13 @@ from app.services.attendance_scans import (
     ScanRateLimited,
     submit_scan,
 )
-from app.services.auth import SESSION_MAX_AGE_SECONDS, AuthError, assert_csrf, load_session
+from app.services.auth import (
+    SESSION_MAX_AGE_SECONDS,
+    AuthError,
+    assert_csrf,
+    load_session,
+    manila_today,
+)
 
 router = APIRouter(prefix="/attendance", tags=["attendance"])
 
@@ -407,6 +413,8 @@ def unlock_kiosk_route(
             username=body.username,
             password=body.password,
             ip_address=ip_address,
+            koha_client=get_koha_client(),
+            today=manila_today(),
         )
     except KioskError as exc:
         _raise_kiosk(exc)
