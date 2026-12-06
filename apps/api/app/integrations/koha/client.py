@@ -181,14 +181,14 @@ class KohaClient:
                 "POST",
                 f"{api_root(self._settings.koha_base_url)}/auth/password/validation",
                 "/auth/password/validation",
-                content=json.dumps({"username": identifier, "password": password}),
+                content=json.dumps({"identifier": identifier, "password": password}),
                 headers={
                     "Authorization": f"Bearer {token}",
                     "Accept": "application/json",
                     "Content-Type": "application/json",
                 },
             )
-        if response.status_code == 204:
+        if response.status_code in (201, 204):
             return "valid"
         if response.status_code in (400, 401):
             return "invalid"

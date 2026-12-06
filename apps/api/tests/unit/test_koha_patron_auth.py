@@ -217,6 +217,28 @@ def test_debarred_today_raises_restricted():
     assert exc.value.reason == "restricted"
 
 
+def test_validation_201_sends_identifier_and_returns_patron():
+    seen = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/oauth/token"):
+            return httpx.Response(200, json={"access_token": "staff-token", "expires_in": 3600})
+        if request.url.path.endswith("/auth/password/validation"):
+            seen["body"] = json.loads(request.content)
+            return httpx.Response(
+                201,
+                json={"patron_id": 8, "userid": "ada", "cardnumber": "S-100"},
+            )
+        if request.url.path.endswith("/patrons"):
+            return httpx.Response(200, json=[PATRON])
+        raise AssertionError(f"unexpected {request.method} {request.url.path}")
+
+    client = KohaClient(Settings(), transport=httpx.MockTransport(handler))
+    result = authenticate_patron(client, "ada", "secret", TODAY)
+    assert seen["body"] == {"identifier": "ada", "password": "secret"}
+    assert result["patron_id"] == 8
+
+
 def test_timeout_raises_unavailable():
     client = KohaClient(
         Settings(),
