@@ -10,8 +10,7 @@ import type { CurrentUser } from "@/lib/auth/types";
 
 const KOHA_EYEBROW = "Koha sign-in";
 const WELCOME_TITLE = "Welcome back";
-const KOHA_LINE =
-  "Use your Koha username or card number and password.";
+const KOHA_LINE = "Sign in to continue to your library workspace.";
 const USERNAME_LABEL = "Username or card number";
 const PASSWORD_LABEL = "Password";
 const INVALID_MESSAGE = "Those credentials are not valid.";
@@ -142,9 +141,8 @@ test("disables submit while login is in flight", async ({ page }) => {
 
   await page.getByLabel(USERNAME_LABEL).fill("ada");
   await page.getByLabel(PASSWORD_LABEL).fill("koha-secret");
-  const submit = page.getByRole("button", { name: "Sign in", exact: true });
-  await submit.click();
-  await expect(submit).toBeDisabled();
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Signing in…" })).toBeDisabled();
   releaseLogin?.();
 });
 

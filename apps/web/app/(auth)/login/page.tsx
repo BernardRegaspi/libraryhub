@@ -89,12 +89,16 @@ export default async function LoginPage({ searchParams }: LoginPageProps) {
         </p>
       </aside>
 
-      <div className="flex flex-1 items-center justify-center bg-background p-6 lg:p-12">
-        <div className="w-full max-w-md rounded-3xl bg-card p-6 text-card-foreground shadow-sm ring-1 ring-border">
-          <Suspense fallback={null}>
-            <LoginForm />
-          </Suspense>
-        </div>
+      <div className="flex min-h-svh flex-1 items-center justify-center bg-cream px-4 py-10">
+        <Suspense
+          fallback={
+            <p className="text-sm text-stone-600" role="status">
+              Loading sign-in.
+            </p>
+          }
+        >
+          <LoginForm />
+        </Suspense>
       </div>
     </div>
   );
