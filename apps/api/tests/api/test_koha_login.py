@@ -174,12 +174,19 @@ def test_koha_login_creates_user_identity_and_session(auth_client, db, koha_fake
     response = login(auth_client, "student8")
     assert response.status_code == 200
     assert "libraryhub_session" in response.cookies
-    assert response.json()["permissions"] == []
+    body = response.json()
+    assert _role_name(body) == "Library Administrator"
+    permissions = body["permissions"]
+    assert "dashboard.view" in permissions
+    assert "student.view" not in permissions
     assert _koha_user_count(db) == 1
     identity = db.query(AuthIdentity).filter_by(provider="koha", provider_subject="8").one()
     assert db.query(UserCredential).filter_by(user_id=identity.user_id).count() == 0
     assert identity.provider_subject == "8"
     assert identity.koha_borrowernumber == "8"
+    assignment = db.query(UserRoleAssignment).filter_by(user_id=identity.user_id).one()
+    assert assignment.department_id is None
+    assert assignment.assigned_by is None
 
 
 def test_second_koha_login_reuses_same_user(auth_client, db, koha_fake):
@@ -189,6 +196,7 @@ def test_second_koha_login_reuses_same_user(auth_client, db, koha_fake):
     assert second.status_code == 200
     assert second.json()["user"]["id"] == user_id
     assert _koha_user_count(db) == 1
+    assert db.query(UserRoleAssignment).filter_by(user_id=user_id).count() == 1
 
 
 def test_invalid_password_does_not_leak_secret(auth_client, db, koha_fake):
