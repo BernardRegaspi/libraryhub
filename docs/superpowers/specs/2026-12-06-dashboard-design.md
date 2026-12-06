@@ -1,7 +1,7 @@
 # Central dashboard
 
 Date: 2026-12-06
-Status: pending review
+Status: approved
 
 ## Purpose
 
