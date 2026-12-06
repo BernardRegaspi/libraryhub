@@ -553,6 +553,14 @@ export function DashboardScreen({
     departmentId: string | null;
     range: RangeKey;
   } | null>(null);
+  const liveScopeRef = useRef({
+    departmentId,
+    range,
+    scopeStamp,
+  });
+  // Kept in sync each render so in-flight responses compare against the screen scope.
+  // eslint-disable-next-line react-hooks/refs -- intentional live scope for async queryFn
+  liveScopeRef.current = { departmentId, range, scopeStamp };
 
   if (trackedDepartmentId !== departmentId) {
     setTrackedDepartmentId(departmentId);
@@ -569,10 +577,11 @@ export function DashboardScreen({
       const data = await fetchApi<DashboardPayload>(
         `/dashboard?range=${range}${refresh ? "&refresh=true" : ""}`,
       );
+      const live = liveScopeRef.current;
       if (
-        scopeAtStart.departmentId === departmentId &&
-        scopeAtStart.range === range &&
-        stampAtStart === scopeStamp
+        scopeAtStart.departmentId === live.departmentId &&
+        scopeAtStart.range === live.range &&
+        stampAtStart === live.scopeStamp
       ) {
         lastFetchedScopeRef.current = scopeAtStart;
         setResolvedStamp(stampAtStart);
@@ -599,6 +608,10 @@ export function DashboardScreen({
     departmentId,
     range,
   );
+
+  if (!query.isFetching && dataMatchesScope && resolvedStamp !== scopeStamp) {
+    setResolvedStamp(scopeStamp);
+  }
 
   const scopeFetchPending =
     query.isFetching && resolvedStamp !== scopeStamp;
