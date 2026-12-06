@@ -36,6 +36,14 @@ class Settings(BaseSettings):
     koha_client_secret: str | None = Field(default=None, validation_alias="KOHA_CLIENT_SECRET")
     koha_opac_url: str | None = Field(default=None, validation_alias="KOHA_OPAC_URL")
     koha_api_timeout: float = Field(default=15, validation_alias="KOHA_API_TIMEOUT")
+    bootstrap_koha_patron_id: str = Field(
+        default="",
+        validation_alias="LIBRARYHUB_BOOTSTRAP_KOHA_PATRON_ID",
+    )
+    koha_student_categories: str = Field(
+        default="",
+        validation_alias="KOHA_STUDENT_CATEGORIES",
+    )
 
     attendance_debounce_seconds: int = Field(
         default=3, validation_alias="ATTENDANCE_DEBOUNCE_SECONDS"
