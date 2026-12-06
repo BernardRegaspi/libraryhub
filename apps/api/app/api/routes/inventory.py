@@ -22,9 +22,9 @@ from app.models.identity import (
     Permission,
     RolePermission,
     UserRoleAssignment,
+    UserSession,
 )
 from app.models.inventory import InventoryAdjustment, InventorySession
-from app.models.identity import UserSession
 from app.schemas.auth import CurrentUserOut
 from app.schemas.inventory import (
     AdjustmentCreateIn,

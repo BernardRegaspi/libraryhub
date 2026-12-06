@@ -3,10 +3,11 @@ from datetime import UTC, datetime, timedelta
 
 import httpx
 import pytest
+from sqlalchemy import func
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.models.circulation import CirculationRequest
-from app.models.identity import LibraryDepartment
+from app.models.identity import AppUser, LibraryDepartment
 from app.services.dashboard import clear_dashboard_cache
 from tests.api.test_auth import add_user, establish_session
 
@@ -60,6 +61,26 @@ def _librarian(db, auth_client, username="ada"):
     )
     establish_session(auth_client, db, username)
     return user
+
+
+def _super_administrator(db, auth_client):
+    username = "m.reyes"
+    exists = (
+        db.query(AppUser)
+        .filter(func.lower(AppUser.username) == username.lower())
+        .one_or_none()
+    )
+    if exists is None:
+        add_user(
+            db,
+            username=username,
+            email="m.reyes@usant.edu.ph",
+            display_name="Maria Reyes",
+            password="local-secret",
+            role_name="Super Administrator",
+            department_code=None,
+        )
+    establish_session(auth_client, db, username)
 
 
 def test_dashboard_requires_permission(auth_client, db, monkeypatch):
@@ -246,7 +267,7 @@ def test_unavailable_koha_is_not_cached(auth_client, db, monkeypatch):
 
 def test_super_administrator_receives_comparison(auth_client, db, monkeypatch):
     _install(monkeypatch, _ok_handler)
-    establish_session(auth_client, db, "m.reyes")
+    _super_administrator(db, auth_client)
     response = auth_client.get("/api/v1/dashboard", params={"range": "today"})
     assert response.status_code == 200
     body = response.json()
@@ -282,7 +303,7 @@ def test_database_failure_is_503(auth_client, db, monkeypatch):
 
 def test_active_departments_load_failure_is_503(auth_client, db, monkeypatch):
     _install(monkeypatch, _ok_handler)
-    establish_session(auth_client, db, "m.reyes")
+    _super_administrator(db, auth_client)
 
     def explode(_db):
         raise SQLAlchemyError("down")

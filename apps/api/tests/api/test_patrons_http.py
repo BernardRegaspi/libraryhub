@@ -1,8 +1,8 @@
 import httpx
 import pytest
-from tests.api.test_auth import add_user, csrf_headers, establish_session
 
 from app.integrations.koha.client import KohaClient
+from tests.api.test_auth import add_user, csrf_headers, establish_session
 
 PASSWORD = "local-secret"
 

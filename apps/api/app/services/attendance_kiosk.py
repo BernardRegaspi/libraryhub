@@ -7,8 +7,8 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
-from app.models.attendance import AttendanceDevice, AttendanceKioskSession
 from app.integrations.koha.authentication import PatronAuthError, authenticate_patron
+from app.models.attendance import AttendanceDevice, AttendanceKioskSession
 from app.models.identity import AppUser, AuditLog, AuthIdentity, UserSession
 from app.services.auth import (
     SESSION_MAX_AGE_SECONDS,

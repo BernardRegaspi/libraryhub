@@ -1,11 +1,10 @@
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from app.models.circulation import CirculationRequest
-from app.models.identity import AppUser
 from app.core.config import get_settings
+from app.models.identity import AppUser
 from app.services.circulation_errors import CirculationError
 from app.services.circulation_requests import (
     begin_request,
@@ -97,7 +96,7 @@ def test_stale_in_progress_becomes_unknown(db):
         action="renew",
         patron_id=5,
     )
-    row.updated_at = datetime.now(timezone.utc) - timedelta(seconds=120)
+    row.updated_at = datetime.now(UTC) - timedelta(seconds=120)
     db.flush()
     mark_stale_unknown(db, row, timeout_seconds=15.0)
     assert row.status == "unknown"
@@ -114,7 +113,7 @@ def test_stale_in_progress_begin_request_commits_unknown(db):
     )
     db.commit()
     timeout = get_settings().koha_api_timeout
-    row.updated_at = datetime.now(timezone.utc) - timedelta(seconds=timeout + 31)
+    row.updated_at = datetime.now(UTC) - timedelta(seconds=timeout + 31)
     db.commit()
     with pytest.raises(CirculationError) as exc:
         begin_request(

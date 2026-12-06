@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -89,10 +89,10 @@ def load_request(db: Session, request_id: uuid.UUID) -> CirculationRequest | Non
 def mark_stale_unknown(db: Session, row: CirculationRequest, *, timeout_seconds: float) -> None:
     if row.status != "in_progress":
         return
-    cutoff = datetime.now(timezone.utc) - timedelta(seconds=timeout_seconds + 30.0)
+    cutoff = datetime.now(UTC) - timedelta(seconds=timeout_seconds + 30.0)
     updated = row.updated_at
     if updated.tzinfo is None:
-        updated = updated.replace(tzinfo=timezone.utc)
+        updated = updated.replace(tzinfo=UTC)
     if updated < cutoff:
         row.status = "unknown"
         db.flush()
@@ -101,12 +101,12 @@ def mark_stale_unknown(db: Session, row: CirculationRequest, *, timeout_seconds:
 def store_result(db: Session, row: CirculationRequest, *, status: str, result: dict) -> None:
     row.status = status
     row.result = result
-    row.updated_at = datetime.now(timezone.utc)
+    row.updated_at = datetime.now(UTC)
     db.flush()
 
 
 def touch_updated(row: CirculationRequest) -> None:
-    row.updated_at = datetime.now(timezone.utc)
+    row.updated_at = datetime.now(UTC)
 
 
 def replay_response(row: CirculationRequest) -> dict:
