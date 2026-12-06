@@ -1,7 +1,7 @@
 # Koha patron authentication
 
 Date: 2026-12-06
-Status: approved in conversation, pending spec review
+Status: approved
 
 ## Purpose
 
