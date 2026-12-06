@@ -18,7 +18,9 @@ def count_collection(client, path: str, params: dict) -> CountOutcome:
     query.pop("_page", None)
     try:
         _body, headers = client.get_json(path, query)
-    except KohaRequestError:
+    except KohaRequestError as exc:
+        if exc.status_code >= 500:
+            return CountOutcome(None, "failed")
         return CountOutcome(None, "rejected")
     except KohaError:
         return CountOutcome(None, "failed")

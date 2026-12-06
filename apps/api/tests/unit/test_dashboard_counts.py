@@ -193,6 +193,25 @@ def test_rejected_holds_leave_the_other_counts():
     assert len([path for path, _params in client.calls if path == "/holds"]) == 1
 
 
+def test_server_request_errors_make_metrics_unavailable():
+    def handler(path, params):
+        raise KohaRequestError(500, ["errors"], None)
+
+    client = FakeKoha(handler)
+    metrics = build_koha_metrics(
+        client,
+        scope="all",
+        branch=None,
+        departments=[],
+        range_key="today",
+        today=TODAY,
+    )
+    assert metrics["status"] == "unavailable"
+    assert all(value is None for value in metrics["snapshots"].values())
+    assert metrics["circulation"] is None
+    assert metrics["comparison"] is None
+
+
 def test_all_connection_failures_are_unavailable():
     client = FakeKoha(lambda path, params: (_ for _ in ()).throw(KohaConnectionError()))
     metrics = build_koha_metrics(
