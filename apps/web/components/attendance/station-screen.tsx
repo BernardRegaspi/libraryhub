@@ -1,5 +1,7 @@
 "use client";
 
+/* eslint-disable react-hooks/set-state-in-effect -- kiosk session, clock, and heartbeat sync on mount */
+
 import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -192,55 +194,22 @@ export function StationScreen() {
     return () => document.removeEventListener("keydown", onKey);
   }, [phase, staffOpen]);
 
-  sendScanRef.current = async (raw: string) => {
-    const value = raw.trim();
-    if (!value || inFlight.current) {
-      return;
-    }
-    inFlight.current = true;
-    clearStatusTimer();
-    replaceCard("");
-    setStage({ kind: "processing" });
-    if (scanKey.current === null) {
-      scanKey.current = crypto.randomUUID();
-    }
-    const idempotencyKey = scanKey.current;
-    try {
-      const outcome = await submitKioskScan(value, idempotencyKey);
-      scanKey.current = null;
-      const waiting = cardRef.current.trim();
-      if (waiting) {
-        inFlight.current = false;
-        await sendScanRef.current(waiting);
+  const sendScan = useCallback(
+    async (raw: string) => {
+      const value = raw.trim();
+      if (!value || inFlight.current) {
         return;
       }
-      if (outcome.result === "checked_in") {
-        showResult({
-          kind: "result",
-          tone: "login",
-          headline: greeting("Welcome", outcome.patron_label),
-          detail: LOGIN_DETAIL,
-          time: localStamp(new Date()),
-        });
-      } else if (outcome.result === "checked_out") {
-        showResult({
-          kind: "result",
-          tone: "logout",
-          headline: greeting("Thank you", outcome.patron_label),
-          detail: LOGOUT_DETAIL,
-          time: localStamp(new Date()),
-        });
-      } else {
-        showResult({
-          kind: "result",
-          tone: "help",
-          headline: HELP_TITLE,
-          detail: HELP_DETAIL,
-          time: localStamp(new Date()),
-        });
+      inFlight.current = true;
+      clearStatusTimer();
+      replaceCard("");
+      setStage({ kind: "processing" });
+      if (scanKey.current === null) {
+        scanKey.current = crypto.randomUUID();
       }
-    } catch (error) {
-      if (error instanceof KioskApiError) {
+      const idempotencyKey = scanKey.current;
+      try {
+        const outcome = await submitKioskScan(value, idempotencyKey);
         scanKey.current = null;
         const waiting = cardRef.current.trim();
         if (waiting) {
@@ -248,19 +217,59 @@ export function StationScreen() {
           await sendScanRef.current(waiting);
           return;
         }
+        if (outcome.result === "checked_in") {
+          showResult({
+            kind: "result",
+            tone: "login",
+            headline: greeting("Welcome", outcome.patron_label),
+            detail: LOGIN_DETAIL,
+            time: localStamp(new Date()),
+          });
+        } else if (outcome.result === "checked_out") {
+          showResult({
+            kind: "result",
+            tone: "logout",
+            headline: greeting("Thank you", outcome.patron_label),
+            detail: LOGOUT_DETAIL,
+            time: localStamp(new Date()),
+          });
+        } else {
+          showResult({
+            kind: "result",
+            tone: "help",
+            headline: HELP_TITLE,
+            detail: HELP_DETAIL,
+            time: localStamp(new Date()),
+          });
+        }
+      } catch (error) {
+        if (error instanceof KioskApiError) {
+          scanKey.current = null;
+          const waiting = cardRef.current.trim();
+          if (waiting) {
+            inFlight.current = false;
+            await sendScanRef.current(waiting);
+            return;
+          }
+        }
+        showResult({
+          kind: "result",
+          tone: "help",
+          headline: HELP_TITLE,
+          detail: HELP_DETAIL,
+          time: localStamp(new Date()),
+        });
+      } finally {
+        inFlight.current = false;
+        fieldRef.current?.focus();
       }
-      showResult({
-        kind: "result",
-        tone: "help",
-        headline: HELP_TITLE,
-        detail: HELP_DETAIL,
-        time: localStamp(new Date()),
-      });
-    } finally {
-      inFlight.current = false;
-      fieldRef.current?.focus();
-    }
-  };
+    },
+    [clearStatusTimer, showResult],
+  );
+
+  useEffect(() => {
+    sendScanRef.current = sendScan;
+  }, [sendScan]);
 
   function handleSubmit(event: React.FormEvent) {
     event.preventDefault();

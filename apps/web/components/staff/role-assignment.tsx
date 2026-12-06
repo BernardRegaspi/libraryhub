@@ -93,7 +93,8 @@ function needsDepartment(roleId: string, rolesById: Map<string, StaffRole>): boo
   return role !== undefined && DEPARTMENT_ROLES.has(role.name);
 }
 
-export function RoleAssignment(_props: RoleAssignmentProps) {
+export function RoleAssignment({ me }: RoleAssignmentProps) {
+  void me;
   const [query, setQuery] = useState("");
   const [offset, setOffset] = useState(0);
   const [list, setList] = useState<StaffUserListResponse | null>(null);
