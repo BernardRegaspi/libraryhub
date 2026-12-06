@@ -1,4 +1,4 @@
-import { STAFF_NAV } from "./nav.ts";
+import { STAFF_NAV } from "@/lib/auth/nav";
 
 export function landingPath(permissions: string[], next: string | null): string {
   if (next) {
