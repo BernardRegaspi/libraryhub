@@ -1,0 +1,237 @@
+---
+# koha-docker — one foreground process per container.
+#
+# The Koha image is reused by every service; each sets KOHA_SERVICE to pick the
+# single process it runs (see scripts/run.sh). There is no supervisord.
+#
+# The `init` service is a one-shot that creates the instance (DB, koha-create,
+# languages) and writes the shared health marker. Every runtime service waits
+# for `init` to complete successfully before starting.
+#
+# Search engine:
+#   - Elasticsearch (default): enable the `es-indexer` service (profile: es).
+#   - Zebra: enable the `zebra` + `zebra-indexer` services (profile: zebra).
+# Select with e.g. `docker compose --profile es up -d`.
+
+x-koha-image: &koha-image
+    # Published multi-arch image (amd64+arm64) on Docker Hub. Clean version tags
+    # (26.05, 25.11, ..., and `stable`) are only published here; the GitLab
+    # registry holds per-arch staging tags used internally by CI.
+    image: koha/koha:${KOHA_VERSION:-stable}
+
+x-koha-common: &koha-common
+    <<: *koha-image
+    env_file:
+        - .env
+    cap_add:
+        - ALL
+    volumes:
+        - ${INSTANCE_VOLUME:-inst-data}:/var/lib/koha:delegated
+        - ${ETC_VOLUME:-etc-data}:/etc/koha/sites:delegated
+        # Apache vhost is generated once by koha-create in the init role and
+        # shared, so it stays sourced from Koha's own apache-site.conf.in.
+        - apache-sites-available:/etc/apache2/sites-available
+        - apache-sites-enabled:/etc/apache2/sites-enabled
+        - koha-log:/var/log/koha
+        - koha-cache:/var/cache/koha
+    networks:
+        - kohanet
+    depends_on:
+        init:
+            condition: service_completed_successfully
+
+services:
+    db:
+        image: mariadb:11.4
+        restart: always
+        env_file:
+            - .env
+        # Backend boundary: our config is backend-agnostic (DB_*). Map those to
+        # the image's own native variables here, so swapping the DB image only
+        # requires changing this block -- not the whole stack's env contract.
+        environment:
+            MARIADB_ROOT_PASSWORD: "${DB_ROOT_PASSWORD:-password}"
+            MARIADB_DATABASE: "${DB_NAME:-koha_${KOHA_INSTANCE}}"
+            MARIADB_USER: "${DB_USER:-koha_${KOHA_INSTANCE}}"
+            MARIADB_PASSWORD: "${DB_PASSWORD:-password}"
+        volumes:
+            - ${DB_VOLUME:-db-data}:/var/lib/mysql:delegated
+        networks:
+            - kohanet
+        healthcheck:
+            # MariaDB 11.x ships the `mariadb` client; the legacy `mysql` symlink
+            # may be absent, so prefer `mariadb` and fall back to `mysql`.
+            test: ["CMD-SHELL", "mariadb --user=${DB_USER:-root} --password=${DB_PASSWORD} --host=${DB_SERVER:-db} koha_${KOHA_INSTANCE} -e 'select 1' || mysql --user=${DB_USER:-root} --password=${DB_PASSWORD} --host=${DB_SERVER:-db} koha_${KOHA_INSTANCE} -e 'select 1'"]
+            interval: 10s
+            start_period: "2m"
+            start_interval: "2s"
+
+    es:
+        image: koha/elasticsearch-icu:9
+        profiles: ["es"]
+        environment:
+            - cluster.name=docker-cluster
+            - discovery.type=single-node
+            - bootstrap.memory_lock=true
+            - xpack.security.enabled=false
+            - "ES_JAVA_OPTS=-Xms512m -Xmx512m"
+        ulimits:
+            memlock:
+                soft: -1
+                hard: -1
+        networks:
+            - kohanet
+        healthcheck:
+            test: ["CMD", "curl", "-f", "127.0.0.1:9200"]
+            interval: 10s
+            start_period: "2m"
+            start_interval: "2s"
+
+    memcached:
+        image: memcached
+        command: memcached -m 64m
+        networks:
+            - kohanet
+        healthcheck:
+            test: ["CMD-SHELL", "/bin/bash -c 'exec 3<>/dev/tcp/localhost/11211; printf \"stats\nquit\n\" >&3'"]
+            interval: 10s
+            start_period: "2m"
+            start_interval: "5s"
+
+    # One-shot instance bootstrap. Creates DB/instance, installs languages,
+    # writes the shared health marker, then exits 0.
+    init:
+        <<: *koha-image
+        env_file:
+            - .env
+        cap_add:
+            - ALL
+        restart: "no"
+        environment:
+            KOHA_SERVICE: init
+        volumes:
+            - ${INSTANCE_VOLUME:-inst-data}:/var/lib/koha:delegated
+            - ${ETC_VOLUME:-etc-data}:/etc/koha/sites:delegated
+            - apache-sites-available:/etc/apache2/sites-available
+            - apache-sites-enabled:/etc/apache2/sites-enabled
+            - koha-log:/var/log/koha
+            - koha-cache:/var/cache/koha
+        networks:
+            - kohanet
+        depends_on:
+            db:
+                condition: service_healthy
+            memcached:
+                condition: service_healthy
+
+    # Plack/Starman application server (the OPAC/staff backend)
+    plack:
+        <<: *koha-common
+        restart: always
+        environment:
+            KOHA_SERVICE: plack
+        # The Apache plack config proxies to http://koha:5000, so expose the
+        # Plack app server under the `koha` alias as well.
+        networks:
+            kohanet:
+                aliases:
+                    - koha
+        tmpfs:
+            - /tmp
+        ulimits:
+            nofile:
+                soft: 65536
+                hard: 65536
+
+    # Apache reverse proxy in front of Plack. Publishes the OPAC/staff ports.
+    apache:
+        <<: *koha-common
+        restart: always
+        environment:
+            KOHA_SERVICE: apache
+        depends_on:
+            init:
+                condition: service_completed_successfully
+            plack:
+                condition: service_started
+        networks:
+            kohanet:
+                aliases:
+                    - "${KOHA_INTRANET_PREFIX}${KOHA_INSTANCE}${KOHA_INTRANET_SUFFIX}${KOHA_DOMAIN}"
+                    - "${KOHA_OPAC_PREFIX}${KOHA_INSTANCE}${KOHA_OPAC_SUFFIX}${KOHA_DOMAIN}"
+        ports:
+            - "8080:8080"
+            - "8081:8081"
+
+    cron:
+        <<: *koha-common
+        restart: always
+        environment:
+            KOHA_SERVICE: cron
+
+    # Background jobs workers: one container per queue (default + long_tasks).
+    worker-default:
+        <<: *koha-common
+        restart: always
+        environment:
+            KOHA_SERVICE: worker
+            WORKER_QUEUE: default
+            WORKER_MAX_PROCESSES: ${WORKER_MAX_PROCESSES:-1}
+
+    worker-long-tasks:
+        <<: *koha-common
+        restart: always
+        environment:
+            KOHA_SERVICE: worker
+            WORKER_QUEUE: long_tasks
+            WORKER_MAX_PROCESSES: ${WORKER_MAX_PROCESSES:-1}
+
+    # --- Elasticsearch search backend (default) -----------------------------
+    es-indexer:
+        <<: *koha-common
+        restart: always
+        profiles: ["es"]
+        environment:
+            KOHA_SERVICE: es-indexer
+
+    # --- Zebra search backend (alternative) ---------------------------------
+    zebra:
+        <<: *koha-common
+        restart: always
+        profiles: ["zebra"]
+        environment:
+            KOHA_SERVICE: zebra
+
+    zebra-indexer:
+        <<: *koha-common
+        restart: always
+        profiles: ["zebra"]
+        environment:
+            KOHA_SERVICE: zebra-indexer
+
+    # --- Optional protocol services -----------------------------------------
+    sip:
+        <<: *koha-common
+        restart: always
+        profiles: ["sip"]
+        environment:
+            KOHA_SERVICE: sip
+
+    z3950:
+        <<: *koha-common
+        restart: always
+        profiles: ["z3950"]
+        environment:
+            KOHA_SERVICE: z3950
+
+volumes:
+    db-data:
+    inst-data:
+    etc-data:
+    apache-sites-available:
+    apache-sites-enabled:
+    koha-log:
+    koha-cache:
+
+networks:
+    kohanet:
