@@ -118,7 +118,7 @@ export function RenewPanel({ permissions }: RenewPanelProps) {
     } finally {
       setSubmitting(false);
     }
-  }, [canRenew, preview?.checkout_id, submitting]);
+  }, [canRenew, preview, submitting]);
 
   const openConfirm = () => {
     const renewal = preview?.renewal;

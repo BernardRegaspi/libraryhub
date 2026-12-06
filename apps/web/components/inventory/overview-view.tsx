@@ -109,7 +109,7 @@ export function OverviewView({ active }: { active: boolean }) {
         scanned: summary?.scanned ?? 0,
       },
     ];
-  }, [session?.locations, summary?.expected, summary?.scanned]);
+  }, [session, summary]);
 
   const handleStart = async (id: string) => {
     if (snapshotBlocked || !canManage) {

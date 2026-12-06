@@ -110,7 +110,7 @@ export function InventoryDesk({ permissions, departmentId, userId }: InventoryDe
     if (!sessionId || !data.items.some((row) => row.id === sessionId)) {
       setSessionId(data.items[0].id);
     }
-  }, [departmentId, listSearch, sessionId]);
+  }, [listSearch, sessionId]);
 
   const refreshSession = useCallback(async () => {
     if (!sessionId) {
