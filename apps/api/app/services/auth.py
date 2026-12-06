@@ -1,20 +1,22 @@
 from __future__ import annotations
 
 import uuid
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
+from app.integrations.koha.authentication import PatronAuthError, authenticate_patron
 from app.models.identity import (
     AppUser,
     AuditLog,
+    AuthIdentity,
     LibraryDepartment,
     Permission,
     Role,
     RolePermission,
-    UserCredential,
     UserRoleAssignment,
     UserSession,
 )
@@ -25,16 +27,55 @@ from app.schemas.auth import (
     RoleBrief,
     UserOut,
 )
-from app.services.passwords import hash_password, verify_password
 from app.services.tokens import hash_secret, new_secret
 
 GLOBAL_ROLE_NAMES = frozenset(
     {"Super Administrator", "Library Administrator", "Auditor"},
 )
 
-_INVALID_PASSWORD_HASH = hash_password("invalid")
+SESSION_MAX_AGE_SECONDS = 400 * 24 * 60 * 60
 
-SESSION_MAX_AGE_SECONDS = 43200
+
+def manila_today() -> date:
+    return datetime.now(ZoneInfo("Asia/Manila")).date()
+
+
+def _student_categories(raw: str) -> set[str]:
+    return {part.strip() for part in raw.split(",") if part.strip()}
+
+
+def _display_name(patron: dict, fallback: str) -> str:
+    preferred = str(patron.get("preferred_name") or "").strip()
+    if preferred:
+        return preferred
+    parts = [
+        str(patron.get("firstname") or "").strip(),
+        str(patron.get("surname") or "").strip(),
+    ]
+    label = " ".join(part for part in parts if part)
+    return label or fallback
+
+
+def _username_taken(db: Session, username: str) -> bool:
+    return (
+        db.query(AppUser)
+        .filter(func.lower(AppUser.username) == username.lower())
+        .count()
+        > 0
+    )
+
+
+def _email_taken(db: Session, email: str) -> bool:
+    return (
+        db.query(AppUser)
+        .filter(func.lower(AppUser.email) == email.lower())
+        .count()
+        > 0
+    )
+
+
+def _koha_placeholder_email(patron_id: object) -> str:
+    return f"koha-{patron_id}@users.libraryhub.invalid"
 
 
 class AuthError(Exception):
@@ -188,6 +229,8 @@ def login(
     username: str,
     password: str,
     ip_address: str | None,
+    koha_client,
+    today: date,
 ) -> tuple[CurrentUserOut, str, str]:
     identifier = username.strip().lower()
 
@@ -198,49 +241,121 @@ def login(
             "Sign-in is temporarily paused. Try again later.",
         )
 
-    user = (
-        db.query(AppUser)
-        .filter(func.lower(AppUser.username) == identifier)
+    try:
+        patron = authenticate_patron(koha_client, username, password, today)
+    except PatronAuthError as exc:
+        reason = exc.reason
+        if reason == "unavailable":
+            raise AuthError(
+                503,
+                "koha_unavailable",
+                "The sign-in service is unavailable.",
+            ) from exc
+        user_id = None
+        if reason in ("invalid_password", "unknown_patron", "ambiguous_patron"):
+            _record_login_failure(
+                db,
+                identifier=identifier,
+                reason=reason,
+                user_id=user_id,
+                ip_address=ip_address,
+            )
+            raise AuthError(
+                401,
+                "invalid_credentials",
+                "Those credentials are not valid.",
+            ) from exc
+        if reason in ("expired", "restricted"):
+            _record_login_failure(
+                db,
+                identifier=identifier,
+                reason=reason,
+                user_id=user_id,
+                ip_address=ip_address,
+            )
+            raise AuthError(
+                401,
+                "account_blocked",
+                "This library account cannot sign in. Ask the library for help.",
+            ) from exc
+        raise
+
+    patron_id = patron["patron_id"]
+    provider_subject = str(patron_id)
+    identity = (
+        db.query(AuthIdentity)
+        .filter_by(provider="koha", provider_subject=provider_subject)
         .one_or_none()
     )
-    if user is None:
-        user = (
-            db.query(AppUser)
-            .filter(func.lower(AppUser.email) == identifier)
-            .one_or_none()
-        )
 
-    if user is None:
-        verify_password(password, _INVALID_PASSWORD_HASH)
-        _record_login_failure(
-            db,
-            identifier=identifier,
-            reason="unknown_user",
-            user_id=None,
-            ip_address=ip_address,
+    if identity is not None:
+        user = db.query(AppUser).filter_by(id=identity.user_id).one()
+        if user.status != "active":
+            _record_login_failure(
+                db,
+                identifier=identifier,
+                reason="suspended",
+                user_id=user.id,
+                ip_address=ip_address,
+            )
+            raise AuthError(
+                401,
+                "account_blocked",
+                "This library account cannot sign in. Ask the library for help.",
+            )
+        koha_label = _display_name(patron, "")
+        if koha_label:
+            user.display_name = koha_label
+        koha_email = str(patron.get("email") or "").strip()
+        placeholder = _koha_placeholder_email(patron_id)
+        if (
+            user.email == placeholder
+            and "@" in koha_email
+            and not _email_taken(db, koha_email)
+        ):
+            user.email = koha_email
+    else:
+        userid = str(patron.get("userid") or "").strip()[:64]
+        if userid and not _username_taken(db, userid):
+            new_username = userid
+        else:
+            new_username = f"koha-{patron_id}"[:64]
+        koha_email = str(patron.get("email") or "").strip()
+        if "@" in koha_email and not _email_taken(db, koha_email):
+            new_email = koha_email
+        else:
+            new_email = _koha_placeholder_email(patron_id)
+        user = AppUser(
+            username=new_username,
+            email=new_email,
+            display_name=_display_name(patron, new_username),
+            status="active",
         )
-        raise AuthError(401, "invalid_credentials", "Those credentials are not valid.")
-
-    credential = db.query(UserCredential).filter_by(user_id=user.id).one_or_none()
-    if credential is None or not verify_password(password, credential.password_hash):
-        _record_login_failure(
-            db,
-            identifier=identifier,
-            reason="invalid_password",
-            user_id=user.id,
-            ip_address=ip_address,
+        db.add(user)
+        db.flush()
+        db.add(
+            AuthIdentity(
+                user_id=user.id,
+                provider="koha",
+                provider_subject=provider_subject,
+                koha_borrowernumber=provider_subject,
+            )
         )
-        raise AuthError(401, "invalid_credentials", "Those credentials are not valid.")
-
-    if user.status != "active":
-        _record_login_failure(
-            db,
-            identifier=identifier,
-            reason="suspended",
-            user_id=user.id,
-            ip_address=ip_address,
+        has_roles = (
+            db.query(UserRoleAssignment).filter_by(user_id=user.id).count() > 0
         )
-        raise AuthError(401, "invalid_credentials", "Those credentials are not valid.")
+        category_id = str(patron.get("category_id") or "")
+        if not has_roles and category_id in _student_categories(
+            get_settings().koha_student_categories
+        ):
+            student_role = db.query(Role).filter_by(name="Student").one()
+            db.add(
+                UserRoleAssignment(
+                    user_id=user.id,
+                    role_id=student_role.id,
+                    department_id=None,
+                )
+            )
 
     assignments = _user_assignments(db, user.id)
     active_department_id = _initial_active_department_id(db, assignments)
@@ -253,9 +368,10 @@ def login(
         token_hash=hash_secret(raw_token),
         csrf_token_hash=hash_secret(raw_csrf),
         active_department_id=active_department_id,
-        expires_at=now + timedelta(hours=12),
-        idle_expires_at=now + timedelta(minutes=30),
+        expires_at=now + timedelta(seconds=SESSION_MAX_AGE_SECONDS),
+        idle_expires_at=now + timedelta(seconds=SESSION_MAX_AGE_SECONDS),
         last_seen_at=now,
+        patron_checked_at=now,
     )
     db.add(session)
     db.flush()

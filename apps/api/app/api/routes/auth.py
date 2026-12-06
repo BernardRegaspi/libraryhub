@@ -5,11 +5,13 @@ from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 from app.database.session import get_db_session
+from app.integrations.koha.client import KohaClient
 from app.schemas.auth import CurrentUserOut, LoginIn, SessionPatch
 from app.services.auth import (
     SESSION_MAX_AGE_SECONDS,
     AuthError,
     load_session,
+    manila_today,
     set_active_department,
 )
 from app.services.auth import (
@@ -35,7 +37,12 @@ def login_route(
     ip_address = request.client.host if request.client else None
     try:
         payload, raw_token, raw_csrf = login_service(
-            db, body.username, body.password, ip_address
+            db,
+            body.username,
+            body.password,
+            ip_address,
+            KohaClient(get_settings()),
+            manila_today(),
         )
     except AuthError as exc:
         raise HTTPException(
