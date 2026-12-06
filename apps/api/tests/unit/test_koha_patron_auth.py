@@ -92,6 +92,37 @@ def test_validation_204_one_userid_row_returns_patron_no_grant():
     assert grant_calls["count"] == 0
 
 
+def test_validation_204_no_patron_rows_raises_unknown_patron():
+    grant_calls = {"count": 0}
+    searches = {("userid", "ada"): [], ("cardnumber", "ada"): []}
+    client = KohaClient(
+        Settings(),
+        transport=httpx.MockTransport(
+            _staff_token_handler(grant_calls=grant_calls, patron_searches=searches)
+        ),
+    )
+    with pytest.raises(PatronAuthError) as exc:
+        authenticate_patron(client, "ada", "secret", TODAY)
+    assert exc.value.reason == "unknown_patron"
+    assert grant_calls["count"] == 0
+
+
+def test_validation_204_duplicate_userid_rows_raises_ambiguous_patron():
+    grant_calls = {"count": 0}
+    other = {**PATRON, "patron_id": 9, "cardnumber": "S-101"}
+    searches = {("userid", "ada"): [PATRON, other]}
+    client = KohaClient(
+        Settings(),
+        transport=httpx.MockTransport(
+            _staff_token_handler(grant_calls=grant_calls, patron_searches=searches)
+        ),
+    )
+    with pytest.raises(PatronAuthError) as exc:
+        authenticate_patron(client, "ada", "secret", TODAY)
+    assert exc.value.reason == "ambiguous_patron"
+    assert grant_calls["count"] == 0
+
+
 def test_validation_400_raises_invalid_password():
     client = KohaClient(
         Settings(),
