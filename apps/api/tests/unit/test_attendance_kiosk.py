@@ -3,6 +3,7 @@ from datetime import UTC, date, datetime, timedelta
 
 import pytest
 
+from app.integrations.koha.exceptions import KohaConnectionError
 from app.models.attendance import AttendanceDevice
 from app.models.identity import AppUser, AuditLog, AuthIdentity, LibraryDepartment, UserSession
 from app.services.attendance_kiosk import (
@@ -64,6 +65,12 @@ class UnlockKohaFake:
         else:
             return []
         return self._search_rows.get(key, [])
+
+
+class UnavailableUnlockKohaFake(UnlockKohaFake):
+    def validate_patron_password(self, identifier: str, password: str) -> str:
+        del identifier, password
+        raise KohaConnectionError()
 
 
 def _default_koha_fake() -> UnlockKohaFake:
@@ -173,6 +180,27 @@ def test_wrong_password_keeps_the_session(db):
     row = db.query(AuditLog).filter_by(action="attendance.kiosk.unlock_failed").one()
     assert row.details["reason"] == "invalid_password"
     assert KOHA_SECRET not in str(row.details)
+
+
+def test_koha_unavailable_during_unlock_does_not_count_failure(db):
+    _user, _device_row, _token, session = _activated(db)
+    before = db.query(AuditLog).filter_by(action="attendance.kiosk.unlock_failed").count()
+    with pytest.raises(KioskError) as exc:
+        _unlock(
+            db,
+            session=session,
+            username="ada",
+            password=KOHA_SECRET,
+            koha_client=UnavailableUnlockKohaFake(),
+        )
+    assert exc.value.status_code == 503
+    assert exc.value.code == "koha_unavailable"
+    assert exc.value.message == "The sign-in service is unavailable."
+    db.refresh(session)
+    assert session.status == "active"
+    assert db.query(AuditLog).filter_by(action="attendance.kiosk.unlock_failed").count() == before
+    for row in db.query(AuditLog).all():
+        assert KOHA_SECRET not in str(row.details)
 
 
 def test_librarian_without_the_device_department_cannot_unlock(db):
