@@ -163,8 +163,10 @@ def _permission_codes(db: Session, user_id: uuid.UUID) -> list[str]:
 
 
 def _departments_for_user(db: Session, assignments: list[AssignmentRow]) -> list[LibraryDepartment]:
-    has_global = any(a.department_id is None for a, _ in assignments)
-    if has_global:
+    has_global_scope = any(
+        a.department_id is None and role.name in GLOBAL_ROLE_NAMES for a, role in assignments
+    )
+    if has_global_scope:
         return (
             db.query(LibraryDepartment)
             .filter(LibraryDepartment.is_active.is_(True))

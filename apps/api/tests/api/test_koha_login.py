@@ -278,7 +278,10 @@ def test_student_category_grants_student_view_only(auth_client, db, koha_fake, m
     koha_fake.patron["category_id"] = "ST"
     response = login(auth_client, "student8")
     assert response.status_code == 200
-    assert set(response.json()["permissions"]) == {"catalog.view", "student.view"}
+    body = response.json()
+    assert set(body["permissions"]) == {"catalog.view", "student.view"}
+    assert body["departments"] == []
+    assert body["can_select_all_departments"] is False
 
 
 def test_faculty_category_grants_no_permissions(auth_client, db, koha_fake, monkeypatch):

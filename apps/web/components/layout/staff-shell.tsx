@@ -62,7 +62,13 @@ type StaffShellProps = {
 };
 
 function departmentSelectValue(user: CurrentUser): string {
-  return user.active_department_id ?? "all";
+  if (user.active_department_id) {
+    return user.active_department_id;
+  }
+  if (user.can_select_all_departments) {
+    return "all";
+  }
+  return "";
 }
 
 function staffRoleNames(me: CurrentUser): string {

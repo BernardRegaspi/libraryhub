@@ -225,3 +225,21 @@ test("lands on welcome when there are no permissions", async ({ page }) => {
   await page.waitForURL("**/welcome**");
   await expect(page.getByText(WELCOME_ACCOUNT_MESSAGE)).toBeVisible();
 });
+
+test("redirects a signed-in student from login to student", async ({ page }) => {
+  authMeUser = mockCurrentUser(["student.view"]);
+  await page.context().addCookies([SESSION_COOKIE]);
+  await page.goto("/login");
+  await page.waitForURL("**/student**");
+  expect(page.url()).toContain("/student");
+});
+
+test("redirects a signed-in user without permissions from login to welcome", async ({
+  page,
+}) => {
+  authMeUser = mockCurrentUser([]);
+  await page.context().addCookies([SESSION_COOKIE]);
+  await page.goto("/login");
+  await page.waitForURL("**/welcome**");
+  await expect(page.getByText(WELCOME_ACCOUNT_MESSAGE)).toBeVisible();
+});

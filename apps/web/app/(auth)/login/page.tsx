@@ -3,6 +3,7 @@ import { redirect } from "next/navigation";
 
 import { LoginBrand } from "@/components/auth/login-brand";
 import { LoginForm } from "@/components/auth/login-form";
+import { landingPath } from "@/lib/auth/landing";
 import { getCurrentUser } from "@/lib/auth/session";
 
 export const instant = false;
@@ -13,10 +14,28 @@ const heroTiles = [
   { value: "Koha", label: "Source of truth" },
 ] as const;
 
-export default async function LoginPage() {
+type LoginPageProps = {
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+};
+
+function nextFromSearchParams(
+  raw: Record<string, string | string[] | undefined>,
+): string | null {
+  const param = raw.next;
+  if (typeof param === "string") {
+    return param;
+  }
+  if (Array.isArray(param)) {
+    return param[0] ?? null;
+  }
+  return null;
+}
+
+export default async function LoginPage({ searchParams }: LoginPageProps) {
   const user = await getCurrentUser();
   if (user) {
-    redirect("/dashboard");
+    const raw = await searchParams;
+    redirect(landingPath(user.permissions, nextFromSearchParams(raw)));
   }
 
   return (
