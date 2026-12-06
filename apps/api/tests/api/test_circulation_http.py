@@ -3,20 +3,13 @@ import pytest
 
 from app.integrations.koha.client import KohaClient
 from app.models.identity import Permission, Role, RolePermission
-from tests.api.test_auth import add_user, csrf_headers
+from tests.api.test_auth import add_user, csrf_headers, establish_session
 
-try:
-    from tests.api.test_auth import PASSWORD
-except ImportError:
-    PASSWORD = "local-secret"
+PASSWORD = "local-secret"
 
 
-def _login(client, username: str) -> None:
-    response = client.post(
-        "/api/v1/auth/login",
-        json={"username": username, "password": PASSWORD},
-    )
-    assert response.status_code == 200
+def _login(client, db, username: str) -> None:
+    establish_session(client, db, username)
 
 
 def _patch_koha(monkeypatch: pytest.MonkeyPatch, handler) -> None:
@@ -48,7 +41,7 @@ def test_checkout_write_requires_csrf_and_permission(auth_client, db, monkeypatc
         department_code="COLLEGE",
     )
     _patch_koha(monkeypatch, _handler)
-    _login(auth_client, "circ-view-only")
+    _login(auth_client, db, "circ-view-only")
     response = auth_client.post(
         "/api/v1/circulation/checkouts",
         json={
@@ -82,7 +75,7 @@ def test_librarian_without_checkout_permission_denied(auth_client, db, monkeypat
     db.flush()
 
     _patch_koha(monkeypatch, _handler)
-    _login(auth_client, "circ-lib-view")
+    _login(auth_client, db, "circ-lib-view")
     response = auth_client.post(
         "/api/v1/circulation/checkouts",
         json={
@@ -107,7 +100,7 @@ def test_librarian_checkout_unsupported_without_capability(auth_client, db, monk
         department_code="COLLEGE",
     )
     _patch_koha(monkeypatch, _handler)
-    _login(auth_client, "circ-lib-write")
+    _login(auth_client, db, "circ-lib-write")
     response = auth_client.post(
         "/api/v1/circulation/checkouts",
         json={
@@ -132,7 +125,7 @@ def test_checkout_without_csrf_is_rejected(auth_client, db, monkeypatch):
         department_code="COLLEGE",
     )
     _patch_koha(monkeypatch, _handler)
-    _login(auth_client, "circ-lib-csrf")
+    _login(auth_client, db, "circ-lib-csrf")
     response = auth_client.post(
         "/api/v1/circulation/checkouts",
         json={
@@ -156,7 +149,7 @@ def test_checkout_rejects_non_positive_patron(auth_client, db, monkeypatch):
         department_code="COLLEGE",
     )
     _patch_koha(monkeypatch, _handler)
-    _login(auth_client, "circ-lib-patron")
+    _login(auth_client, db, "circ-lib-patron")
     response = auth_client.post(
         "/api/v1/circulation/checkouts",
         json={
@@ -181,7 +174,7 @@ def test_loan_search_rejects_bad_page(auth_client, db, monkeypatch):
         department_code="COLLEGE",
     )
     _patch_koha(monkeypatch, _handler)
-    _login(auth_client, "circ-lib-loans")
+    _login(auth_client, db, "circ-lib-loans")
     response = auth_client.get("/api/v1/circulation/loans", params={"patron_id": "5", "page": "0"})
     assert response.status_code == 422
     assert response.json()["detail"]["code"] == "invalid_search"

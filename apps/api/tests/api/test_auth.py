@@ -1,5 +1,7 @@
 from datetime import UTC, datetime, timedelta
 
+from sqlalchemy import func
+
 from app.models.identity import (
     AppUser,
     AuditLog,
@@ -10,8 +12,9 @@ from app.models.identity import (
     UserRoleAssignment,
     UserSession,
 )
+from app.services.auth import _initial_active_department_id, _user_assignments
 from app.services.passwords import hash_password
-from app.services.tokens import hash_secret
+from app.services.tokens import hash_secret, new_secret
 
 
 def add_user(
@@ -54,6 +57,29 @@ def add_user(
     )
     db.commit()
     return user
+
+
+def establish_session(client, db, username: str) -> None:
+    user = db.query(AppUser).filter(func.lower(AppUser.username) == username.lower()).one()
+    assignments = _user_assignments(db, user.id)
+    now = datetime.now(UTC)
+    raw_token = new_secret()
+    raw_csrf = new_secret()
+    db.add(
+        UserSession(
+            user_id=user.id,
+            token_hash=hash_secret(raw_token),
+            csrf_token_hash=hash_secret(raw_csrf),
+            active_department_id=_initial_active_department_id(db, assignments),
+            expires_at=now + timedelta(days=400),
+            idle_expires_at=now + timedelta(days=400),
+            last_seen_at=now,
+            patron_checked_at=now,
+        )
+    )
+    db.commit()
+    client.cookies.set("libraryhub_session", raw_token)
+    client.cookies.set("libraryhub_csrf", raw_csrf)
 
 
 def test_login_by_username_and_email_stores_only_the_token_hash(auth_client, db):

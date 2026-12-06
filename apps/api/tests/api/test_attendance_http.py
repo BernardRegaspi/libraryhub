@@ -6,7 +6,7 @@ from app.models.attendance import AttendanceDevice, AttendanceVisit
 from app.models.identity import AppUser, AuditLog, LibraryDepartment
 from app.services.attendance_admin import register_device
 from app.services.attendance_scans import submit_scan
-from tests.api.test_auth import add_user, csrf_headers
+from tests.api.test_auth import add_user, csrf_headers, establish_session
 
 PASSWORD = "local-secret"
 
@@ -40,12 +40,7 @@ def _login_librarian(auth_client, db):
         role_name="Librarian",
         department_code="COLLEGE",
     )
-    response = auth_client.post(
-        "/api/v1/auth/login",
-        json={"username": "ada", "password": PASSWORD},
-    )
-    assert response.status_code == 200
-    return response
+    establish_session(auth_client, db, "ada")
 
 
 def _register_device(auth_client, db):
@@ -245,11 +240,7 @@ def test_correction_without_a_reason_returns_422(auth_client, db):
         email="college.head@usant.edu.ph",
         department_code="COLLEGE",
     )
-    logged = auth_client.post(
-        "/api/v1/auth/login",
-        json={"username": "college.head", "password": PASSWORD},
-    )
-    assert logged.status_code == 200
+    establish_session(auth_client, db, "college.head")
     response = auth_client.post(
         f"/api/v1/attendance/visits/{visit.id}/corrections",
         json={"correction_type": "close", "reason": "   "},
@@ -288,11 +279,7 @@ def test_missing_attendance_permission_is_audited(auth_client, db):
         role_name="Auditor",
         department_code="COLLEGE",
     )
-    logged = auth_client.post(
-        "/api/v1/auth/login",
-        json={"username": "auditor", "password": PASSWORD},
-    )
-    assert logged.status_code == 200
+    establish_session(auth_client, db, "auditor")
     token = auth_client.cookies["libraryhub_session"]
     csrf = auth_client.cookies["libraryhub_csrf"]
     user = db.query(AppUser).filter_by(username="auditor").one()
@@ -322,11 +309,7 @@ def test_duplicate_device_code_returns_409(auth_client, db):
         role_name="Department Head",
         department_code="COLLEGE",
     )
-    logged = auth_client.post(
-        "/api/v1/auth/login",
-        json={"username": "station.head", "password": PASSWORD},
-    )
-    assert logged.status_code == 200
+    establish_session(auth_client, db, "station.head")
     code = f"station-{uuid.uuid4().hex[:8]}"
     body = {"name": "Front desk", "device_code": code, "location": "Entrance"}
     created = auth_client.post(
