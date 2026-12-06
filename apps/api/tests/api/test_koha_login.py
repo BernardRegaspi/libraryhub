@@ -284,7 +284,27 @@ def test_student_category_grants_student_view_only(auth_client, db, koha_fake, m
     assert body["can_select_all_departments"] is False
 
 
-def test_faculty_category_grants_no_permissions(auth_client, db, koha_fake, monkeypatch):
+def _role_name(body: dict) -> str:
+    return body["assignments"][0]["role"]["name"]
+
+
+def test_admin_category_grants_library_administrator(auth_client, db, koha_fake, monkeypatch):
+    monkeypatch.setenv("KOHA_STUDENT_CATEGORIES", "ST")
+    get_settings.cache_clear()
+    koha_fake.patron["category_id"] = "ADMIN"
+    koha_fake.patron["patron_id"] = 11
+    koha_fake.patron["userid"] = "bernard"
+    response = login(auth_client, "bernard")
+    assert response.status_code == 200
+    body = response.json()
+    assert _role_name(body) == "Library Administrator"
+    assert body["assignments"][0]["department_id"] is None
+    assert "dashboard.view" in body["permissions"]
+    assert "student.view" not in body["permissions"]
+    assert body["can_select_all_departments"] is True
+
+
+def test_other_category_grants_library_administrator(auth_client, db, koha_fake, monkeypatch):
     monkeypatch.setenv("KOHA_STUDENT_CATEGORIES", "ST")
     get_settings.cache_clear()
     koha_fake.patron["category_id"] = "FAC"
@@ -292,7 +312,69 @@ def test_faculty_category_grants_no_permissions(auth_client, db, koha_fake, monk
     koha_fake.patron["userid"] = "fac10"
     response = login(auth_client, "fac10")
     assert response.status_code == 200
-    assert response.json()["permissions"] == []
+    body = response.json()
+    assert _role_name(body) == "Library Administrator"
+    assert "dashboard.view" in body["permissions"]
+    assert "student.view" not in body["permissions"]
+
+
+def test_blank_category_grants_library_administrator(auth_client, db, koha_fake, monkeypatch):
+    monkeypatch.delenv("KOHA_STUDENT_CATEGORIES", raising=False)
+    get_settings.cache_clear()
+    koha_fake.patron["category_id"] = ""
+    koha_fake.patron["patron_id"] = 12
+    koha_fake.patron["userid"] = "blank12"
+    response = login(auth_client, "blank12")
+    assert response.status_code == 200
+    assert _role_name(response.json()) == "Library Administrator"
+
+
+def test_existing_user_without_role_receives_library_administrator(
+    auth_client, db, koha_fake, monkeypatch
+):
+    monkeypatch.setenv("KOHA_STUDENT_CATEGORIES", "ST")
+    get_settings.cache_clear()
+    user = AppUser(
+        username="bernard",
+        email="bernard@usant.edu.ph",
+        display_name="Bernard",
+        status="active",
+    )
+    db.add(user)
+    db.flush()
+    db.add(
+        AuthIdentity(
+            user_id=user.id,
+            provider="koha",
+            provider_subject="13",
+            koha_borrowernumber="13",
+        )
+    )
+    db.commit()
+    koha_fake.patron["category_id"] = "ADMIN"
+    koha_fake.patron["patron_id"] = 13
+    koha_fake.patron["userid"] = "bernard"
+    response = login(auth_client, "bernard")
+    assert response.status_code == 200
+    body = response.json()
+    assert _role_name(body) == "Library Administrator"
+    assert body["assignments"][0]["department_id"] is None
+    assignment = db.query(UserRoleAssignment).filter_by(user_id=user.id).one()
+    assert assignment.department_id is None
+    assert assignment.assigned_by is None
+
+
+def test_empty_student_categories_grant_admin_category(
+    auth_client, db, koha_fake, monkeypatch
+):
+    monkeypatch.delenv("KOHA_STUDENT_CATEGORIES", raising=False)
+    get_settings.cache_clear()
+    koha_fake.patron["category_id"] = "ADMIN"
+    koha_fake.patron["patron_id"] = 14
+    koha_fake.patron["userid"] = "admin14"
+    response = login(auth_client, "admin14")
+    assert response.status_code == 200
+    assert _role_name(response.json()) == "Library Administrator"
 
 
 def test_librarian_does_not_gain_student_view_from_category(auth_client, db, koha_fake, monkeypatch):

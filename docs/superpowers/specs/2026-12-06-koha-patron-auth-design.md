@@ -5,7 +5,7 @@ Status: approved
 
 ## Purpose
 
-People sign in to Library Hub with their Koha patron username or card number and their Koha password. Library Hub does not keep a second password. A session stays in place until the person logs out, the Library Hub account is suspended, or Koha reports that patron expired or debarred. A Koha login does not grant librarian or administrator access.
+People sign in to Library Hub with their Koha patron username or card number and their Koha password. Library Hub does not keep a second password. A session stays in place until the person logs out, the Library Hub account is suspended, or Koha reports that patron expired or debarred. A Koha login with no Library Hub role yet receives Student or Library Administrator, as specified in docs/superpowers/specs/2026-12-06-koha-login-role-grant-design.md.
 
 This slice replaces these rules in `docs/superpowers/specs/2026-11-16-staff-shell-session-design.md`:
 
@@ -58,7 +58,7 @@ A later login for the same patron id returns that user. It refreshes `display_na
 
 New Koha users do not get a `user_credentials` row. Sign-in and kiosk unlock do not read `user_credentials`. Existing password hashes may remain. They are not accepted.
 
-When the user has no role assignment, and the patron’s `category_id` is listed in `KOHA_STUDENT_CATEGORIES`, the login assigns the Student role with a null department. The setting is a comma-separated list of category ids, trimmed, case-sensitive, and empty by default. Any other category leaves the new user with no permissions. A user who already has a role assignment is unchanged by this setting.
+When the user has no role assignment, login assigns one role as specified in docs/superpowers/specs/2026-12-06-koha-login-role-grant-design.md. A user who already has a role assignment is unchanged.
 
 ## Bootstrap
 

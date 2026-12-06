@@ -55,6 +55,28 @@ def _student_categories(raw: str) -> set[str]:
     return {part.strip() for part in raw.split(",") if part.strip()}
 
 
+def _grant_role_if_missing(db: Session, user: AppUser, category_id: str) -> None:
+    has_roles = (
+        db.query(UserRoleAssignment).filter_by(user_id=user.id).count() > 0
+    )
+    if has_roles:
+        return
+    role_name = (
+        "Student"
+        if category_id in _student_categories(get_settings().koha_student_categories)
+        else "Library Administrator"
+    )
+    role = db.query(Role).filter_by(name=role_name).one()
+    db.add(
+        UserRoleAssignment(
+            user_id=user.id,
+            role_id=role.id,
+            department_id=None,
+            assigned_by=None,
+        )
+    )
+
+
 def _display_name(patron: dict, fallback: str) -> str:
     preferred = str(patron.get("preferred_name") or "").strip()
     if preferred:
@@ -354,21 +376,9 @@ def login(
                 koha_borrowernumber=provider_subject,
             )
         )
-        has_roles = (
-            db.query(UserRoleAssignment).filter_by(user_id=user.id).count() > 0
-        )
-        category_id = str(patron.get("category_id") or "")
-        if not has_roles and category_id in _student_categories(
-            get_settings().koha_student_categories
-        ):
-            student_role = db.query(Role).filter_by(name="Student").one()
-            db.add(
-                UserRoleAssignment(
-                    user_id=user.id,
-                    role_id=student_role.id,
-                    department_id=None,
-                )
-            )
+
+    category_id = str(patron.get("category_id") or "").strip()
+    _grant_role_if_missing(db, user, category_id)
 
     assignments = _user_assignments(db, user.id)
     active_department_id = _initial_active_department_id(db, assignments)
