@@ -12,10 +12,15 @@ function argvIncludesOtherSpecs(argv: string[]): boolean {
   );
 }
 
+function argvNamesAnySpec(argv: string[]): boolean {
+  return argv.some((arg) => /\.spec\.ts/.test(arg));
+}
+
+const namesAnySpec = argvNamesAnySpec(testArgv);
 const loginSpecsRequested =
-  testArgv.length === 0 || argvIncludesLoginSpec(testArgv);
+  !namesAnySpec || argvIncludesLoginSpec(testArgv);
 const otherSpecsRequested =
-  testArgv.length === 0 || argvIncludesOtherSpecs(testArgv);
+  !namesAnySpec || argvIncludesOtherSpecs(testArgv);
 
 const defaultWebServer = {
   command: "npm run dev",
