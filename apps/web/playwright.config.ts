@@ -1,16 +1,63 @@
 import { defineConfig } from "@playwright/test";
 
+const testArgv = process.argv.slice(2);
+
+function argvIncludesLoginSpec(argv: string[]): boolean {
+  return argv.some((arg) => /login\.spec/.test(arg));
+}
+
+function argvIncludesOtherSpecs(argv: string[]): boolean {
+  return argv.some(
+    (arg) => /\.spec\.ts/.test(arg) && !/login\.spec/.test(arg),
+  );
+}
+
+const loginSpecsRequested =
+  testArgv.length === 0 || argvIncludesLoginSpec(testArgv);
+const otherSpecsRequested =
+  testArgv.length === 0 || argvIncludesOtherSpecs(testArgv);
+
+const defaultWebServer = {
+  command: "npm run dev",
+  url: "http://127.0.0.1:3000",
+  reuseExistingServer: true,
+};
+
+const loginWebServer = {
+  command: "npm run dev -- -p 3001",
+  url: "http://127.0.0.1:3001",
+  reuseExistingServer: true,
+  env: {
+    API_PROXY_TARGET: "http://127.0.0.1:8799",
+  },
+};
+
+const webServers = [];
+if (otherSpecsRequested) {
+  webServers.push(defaultWebServer);
+}
+if (loginSpecsRequested) {
+  webServers.push(loginWebServer);
+}
+
 export default defineConfig({
   testDir: "tests",
-  use: {
-    baseURL: "http://127.0.0.1:3000",
-  },
-  webServer: {
-    command: "npm run dev",
-    url: "http://127.0.0.1:3000",
-    reuseExistingServer: true,
-    env: {
-      API_PROXY_TARGET: "http://127.0.0.1:8799",
+  webServer:
+    webServers.length === 1 ? webServers[0] : webServers,
+  projects: [
+    {
+      name: "default",
+      testIgnore: /login\.spec\.ts/,
+      use: {
+        baseURL: "http://127.0.0.1:3000",
+      },
     },
-  },
+    {
+      name: "login",
+      testMatch: /login\.spec\.ts/,
+      use: {
+        baseURL: "http://127.0.0.1:3001",
+      },
+    },
+  ],
 });
