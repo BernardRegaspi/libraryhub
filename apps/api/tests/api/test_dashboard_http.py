@@ -278,3 +278,16 @@ def test_database_failure_is_503(auth_client, db, monkeypatch):
     response = auth_client.get("/api/v1/dashboard")
     assert response.status_code == 503
     assert response.json()["detail"]["message"] == "The dashboard is unavailable. Try again."
+
+
+def test_active_departments_load_failure_is_503(auth_client, db, monkeypatch):
+    _install(monkeypatch, _ok_handler)
+    establish_session(auth_client, db, "m.reyes")
+
+    def explode(_db):
+        raise SQLAlchemyError("down")
+
+    monkeypatch.setattr("app.services.dashboard._active_departments", explode)
+    response = auth_client.get("/api/v1/dashboard", params={"range": "today"})
+    assert response.status_code == 503
+    assert response.json()["detail"]["message"] == "The dashboard is unavailable. Try again."

@@ -1,4 +1,3 @@
-import time
 import uuid
 from datetime import datetime
 
@@ -24,6 +23,14 @@ class DashboardError(Exception):
 
 def clear_dashboard_cache() -> None:
     _CACHE.clear()
+
+
+def _raise_dashboard_unavailable(exc: SQLAlchemyError) -> None:
+    raise DashboardError(
+        503,
+        "dashboard_unavailable",
+        "The dashboard is unavailable. Try again.",
+    ) from exc
 
 
 def _cache_get(key: tuple[str, str, str], now_seconds: float) -> dict | None:
@@ -123,7 +130,10 @@ def get_dashboard(
         activity_department = None
         departments: list[dict] = []
     else:
-        row = db.get(LibraryDepartment, active_department_id)
+        try:
+            row = db.get(LibraryDepartment, active_department_id)
+        except SQLAlchemyError as exc:
+            _raise_dashboard_unavailable(exc)
         if row is None:
             raise DashboardError(
                 403,
@@ -145,16 +155,12 @@ def get_dashboard(
         cached = _cache_get(key, clock())
         if cached is not None:
             return cached
-    if scope == "all":
-        departments = _active_departments(db)
     try:
+        if scope == "all":
+            departments = _active_departments(db)
         activity = recent_activity(db, activity_department)
     except SQLAlchemyError as exc:
-        raise DashboardError(
-            503,
-            "dashboard_unavailable",
-            "The dashboard is unavailable. Try again.",
-        ) from exc
+        _raise_dashboard_unavailable(exc)
     metrics = build_koha_metrics(
         client,
         scope=scope,
