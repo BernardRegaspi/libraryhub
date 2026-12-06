@@ -1,13 +1,13 @@
+import importlib.util
 import json
 import re
 from datetime import UTC, date, datetime, timedelta
+from pathlib import Path
 
 import pytest
 
 from app.core.config import get_settings
 from app.integrations.koha.exceptions import KohaConnectionError
-from app.models.identity import UserSession
-from app.services.tokens import hash_secret
 from app.models.identity import (
     AppUser,
     AuditLog,
@@ -15,10 +15,9 @@ from app.models.identity import (
     Role,
     UserCredential,
     UserRoleAssignment,
+    UserSession,
 )
-from app.services.passwords import hash_password
-import importlib.util
-from pathlib import Path
+from app.services.tokens import hash_secret
 
 _auth_spec = importlib.util.spec_from_file_location(
     "libraryhub_test_auth",

@@ -10,8 +10,8 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.integrations.koha.availability import item_status
-from app.integrations.koha.item_normalize import koha_item_barcode, normalize_koha_item
 from app.integrations.koha.exceptions import KohaConnectionError, KohaTimeoutError
+from app.integrations.koha.item_normalize import koha_item_barcode, normalize_koha_item
 from app.models.inventory import (
     InventoryExpectedItem,
     InventoryScan,
@@ -52,9 +52,10 @@ def submit_scan(
         ).all(),
     )
     session_locations = frozenset(location_rows)
-    if location_rows:
-        if station_location is None or station_location not in session_locations:
-            raise invalid_state()
+    if location_rows and (
+        station_location is None or station_location not in session_locations
+    ):
+        raise invalid_state()
 
     matches: list[dict] = []
     koha_failed = False

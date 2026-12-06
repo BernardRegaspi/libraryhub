@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -116,7 +116,7 @@ def reverse_not_found(
     if search is None or search.reversed_at is not None:
         raise invalid_state()
 
-    search.reversed_at = datetime.now(timezone.utc)
+    search.reversed_at = datetime.now(UTC)
     search.reversed_by = user_id
     search.reverse_remark = remark_clean
 

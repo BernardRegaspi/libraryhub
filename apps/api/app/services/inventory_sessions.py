@@ -2,20 +2,20 @@ from __future__ import annotations
 
 import json
 import uuid
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 from typing import Any
 
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from app.integrations.koha.availability import item_status
-from app.integrations.koha.item_normalize import koha_item_barcode, normalize_koha_item
 from app.integrations.koha.exceptions import (
     KohaConnectionError,
     KohaRequestError,
     KohaTimeoutError,
 )
 from app.integrations.koha.inventory import InventoryCapabilities
+from app.integrations.koha.item_normalize import koha_item_barcode, normalize_koha_item
 from app.models.identity import LibraryDepartment
 from app.models.inventory import (
     InventoryAdjustment,
@@ -232,7 +232,7 @@ def start_session(
             raise ambiguous_barcode()
         seen_barcodes.add(barcode)
 
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     session.status = "in_progress"
     session.started_at = now
     session.snapshot_taken_at = now
@@ -262,7 +262,7 @@ def complete_session(
     if session is None or session.status != "in_progress":
         raise invalid_state()
     session.status = "completed"
-    session.completed_at = datetime.now(timezone.utc)
+    session.completed_at = datetime.now(UTC)
     write_inventory_audit(
         db,
         user_id=user_id,
@@ -287,7 +287,7 @@ def cancel_session(
         raise invalid_state()
     previous = session.status
     session.status = "cancelled"
-    session.cancelled_at = datetime.now(timezone.utc)
+    session.cancelled_at = datetime.now(UTC)
     write_inventory_audit(
         db,
         user_id=user_id,
@@ -311,7 +311,7 @@ def reopen_session(
     if session is None or session.status != "completed":
         raise invalid_state()
     session.status = "in_progress"
-    session.reopened_at = datetime.now(timezone.utc)
+    session.reopened_at = datetime.now(UTC)
     session.completed_at = None
     write_inventory_audit(
         db,

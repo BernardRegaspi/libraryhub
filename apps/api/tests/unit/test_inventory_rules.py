@@ -37,16 +37,16 @@ def test_shelf_filter_keeps_on_shelf_copies_only():
 
 
 def test_classify_order():
-    common = dict(
-        session_home_library_id="COLLEGE",
-        session_locations=frozenset({"STACK-A"}),
-        station_location="STACK-A",
-        snapshot_location="STACK-A",
-        on_expected_list=True,
-        existing_counts=False,
-        koha_failed=False,
-        damaged=False,
-    )
+    common = {
+        "session_home_library_id": "COLLEGE",
+        "session_locations": frozenset({"STACK-A"}),
+        "station_location": "STACK-A",
+        "snapshot_location": "STACK-A",
+        "on_expected_list": True,
+        "existing_counts": False,
+        "koha_failed": False,
+        "damaged": False,
+    }
     assert classify_scan(matches=[], **common).outcome == "invalid"
     assert classify_scan(matches=[_item(), _item()], **common).outcome == "invalid"
     failed = classify_scan(matches=[], koha_failed=True, **{k: v for k, v in common.items() if k != "koha_failed"})

@@ -4,7 +4,6 @@ import uuid
 
 from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
-
 from starlette.requests import Request
 
 from app.models.identity import (

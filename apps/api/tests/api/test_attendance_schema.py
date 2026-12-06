@@ -2,7 +2,6 @@ from sqlalchemy import text
 
 from app.models.identity import Permission, Role, RolePermission
 
-
 CODES = {
     "attendance.records.view",
     "attendance.kiosk.access",
