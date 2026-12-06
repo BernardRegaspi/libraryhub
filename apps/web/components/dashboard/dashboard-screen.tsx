@@ -134,6 +134,20 @@ function formatManilaDateTime(iso: string): string {
   }).format(new Date(iso));
 }
 
+function payloadMatchesScope(
+  payload: DashboardPayload | undefined,
+  departmentId: string | null,
+  range: RangeKey,
+): boolean {
+  if (!payload) {
+    return false;
+  }
+  if (payload.range !== range) {
+    return false;
+  }
+  return (payload.department.id ?? null) === departmentId;
+}
+
 function comparisonChartRows(rows: ComparisonRow[]) {
   const mapped = rows.filter((row) => row.branch_mapped);
   const showOverdue = mapped.some((row) => row.overdue_loans !== null);
@@ -454,8 +468,15 @@ function DashboardBody({
   permissions: string[];
 }) {
   const blocks = dashboardBlocks(payload);
-  const quickActions = showQuickActions(payload, permissions);
-  const hasComparison = blocks.includes("comparison");
+  const quickActionsEnabled = showQuickActions(payload, permissions);
+  const permittedQuickActions = QUICK_ACTIONS.filter((item) =>
+    permissions.includes(item.permission),
+  );
+  const showComparisonCard =
+    blocks.includes("comparison") && payload.comparison !== null;
+  const showQuickActionsCard =
+    quickActionsEnabled && permittedQuickActions.length > 0;
+  const showLowerWide = showComparisonCard || showQuickActionsCard;
   const upperBlocks = blocks.filter(
     (block) =>
       block !== "comparison" && block !== "activity" && block !== "status",
@@ -488,18 +509,26 @@ function DashboardBody({
         }
       })}
 
-      <div className="grid gap-5 lg:grid-cols-3">
-        <div className="lg:col-span-2">
-          {hasComparison && payload.comparison ? (
-            <ComparisonSection rows={payload.comparison} />
-          ) : quickActions ? (
-            <QuickActionsPanel permissions={permissions} />
+      {showLowerWide || blocks.includes("activity") ? (
+        <div
+          className={
+            showLowerWide ? "grid gap-5 lg:grid-cols-3" : "grid gap-5"
+          }
+        >
+          {showComparisonCard && payload.comparison ? (
+            <div className="lg:col-span-2">
+              <ComparisonSection rows={payload.comparison} />
+            </div>
+          ) : showQuickActionsCard ? (
+            <div className="lg:col-span-2">
+              <QuickActionsPanel permissions={permissions} />
+            </div>
+          ) : null}
+          {blocks.includes("activity") ? (
+            <ActivitySection payload={payload} />
           ) : null}
         </div>
-        {blocks.includes("activity") ? (
-          <ActivitySection payload={payload} />
-        ) : null}
-      </div>
+      ) : null}
 
       {blocks.includes("status") ? (
         <StatusSection payload={payload} permissions={permissions} />
@@ -515,34 +544,68 @@ export function DashboardScreen({
   departmentId,
 }: DashboardScreenProps) {
   const [range, setRange] = useState<RangeKey>("14d");
-  const [refreshToken, setRefreshToken] = useState(0);
+  const [scopeStamp, setScopeStamp] = useState(0);
+  const [resolvedStamp, setResolvedStamp] = useState(-1);
+  const [trackedDepartmentId, setTrackedDepartmentId] =
+    useState(departmentId);
+  const refreshOnNextFetchRef = useRef(false);
   const lastFetchedScopeRef = useRef<{
     departmentId: string | null;
     range: RangeKey;
   } | null>(null);
 
+  if (trackedDepartmentId !== departmentId) {
+    setTrackedDepartmentId(departmentId);
+    setScopeStamp((stamp) => stamp + 1);
+  }
+
   const query = useQuery({
-    queryKey: ["dashboard", departmentId, range, refreshToken],
-    queryFn: () =>
-      fetchApi<DashboardPayload>(
-        `/dashboard?range=${range}${refreshToken > 0 ? "&refresh=true" : ""}`,
-      ).then((data) => {
-        lastFetchedScopeRef.current = { departmentId, range };
-        return data;
-      }),
+    queryKey: ["dashboard", departmentId, range],
+    queryFn: async () => {
+      const scopeAtStart = { departmentId, range };
+      const stampAtStart = scopeStamp;
+      const refresh = refreshOnNextFetchRef.current;
+      refreshOnNextFetchRef.current = false;
+      const data = await fetchApi<DashboardPayload>(
+        `/dashboard?range=${range}${refresh ? "&refresh=true" : ""}`,
+      );
+      if (
+        scopeAtStart.departmentId === departmentId &&
+        scopeAtStart.range === range &&
+        stampAtStart === scopeStamp
+      ) {
+        lastFetchedScopeRef.current = scopeAtStart;
+        setResolvedStamp(stampAtStart);
+      }
+      return data;
+    },
     placeholderData: (previousData) => {
       const last = lastFetchedScopeRef.current;
       if (
         last &&
         last.departmentId === departmentId &&
         last.range === range &&
-        previousData !== undefined
+        previousData !== undefined &&
+        payloadMatchesScope(previousData, departmentId, range)
       ) {
         return previousData;
       }
       return undefined;
     },
   });
+
+  const dataMatchesScope = payloadMatchesScope(
+    query.data,
+    departmentId,
+    range,
+  );
+
+  const scopeFetchPending =
+    query.isFetching && resolvedStamp !== scopeStamp;
+
+  const showSkeleton =
+    !query.isError &&
+    (query.isPending || !dataMatchesScope || scopeFetchPending);
 
   const headerActions = (
     <>
@@ -551,7 +614,7 @@ export function DashboardScreen({
         onValueChange={(value) => {
           if (value != null) {
             setRange(value as RangeKey);
-            setRefreshToken(0);
+            setScopeStamp((stamp) => stamp + 1);
           }
         }}
       >
@@ -569,7 +632,10 @@ export function DashboardScreen({
       <Button
         type="button"
         disabled={query.isFetching}
-        onClick={() => setRefreshToken((token) => token + 1)}
+        onClick={() => {
+          refreshOnNextFetchRef.current = true;
+          void query.refetch();
+        }}
       >
         Refresh
       </Button>
@@ -618,7 +684,7 @@ export function DashboardScreen({
             </AlertDescription>
           </Alert>
         ) : null}
-        {query.isPending ? (
+        {showSkeleton ? (
           <DashboardSkeleton />
         ) : !query.isError && query.data ? (
           <DashboardBody payload={query.data} permissions={permissions} />
