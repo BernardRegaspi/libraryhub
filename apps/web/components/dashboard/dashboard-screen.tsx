@@ -565,18 +565,21 @@ export function DashboardScreen({
   if (trackedDepartmentId !== departmentId) {
     setTrackedDepartmentId(departmentId);
     setScopeStamp((stamp) => stamp + 1);
+    // eslint-disable-next-line react-hooks/refs -- clear refresh intent on department change
+    refreshOnNextFetchRef.current = false;
   }
 
   const query = useQuery({
     queryKey: ["dashboard", departmentId, range],
+    retry: false,
     queryFn: async () => {
       const scopeAtStart = { departmentId, range };
       const stampAtStart = scopeStamp;
       const refresh = refreshOnNextFetchRef.current;
-      refreshOnNextFetchRef.current = false;
       const data = await fetchApi<DashboardPayload>(
         `/dashboard?range=${range}${refresh ? "&refresh=true" : ""}`,
       );
+      refreshOnNextFetchRef.current = false;
       const live = liveScopeRef.current;
       if (
         scopeAtStart.departmentId === live.departmentId &&
@@ -626,6 +629,7 @@ export function DashboardScreen({
         value={range}
         onValueChange={(value) => {
           if (value != null) {
+            refreshOnNextFetchRef.current = false;
             setRange(value as RangeKey);
             setScopeStamp((stamp) => stamp + 1);
           }
