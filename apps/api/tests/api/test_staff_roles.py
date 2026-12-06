@@ -106,6 +106,17 @@ def test_list_rejects_invalid_paging(auth_client, db):
         assert response.json()["detail"]["message"] == "Those list settings are not valid."
 
 
+def test_list_rejects_negative_offset(auth_client, db):
+    _super_admin(db, auth_client)
+    response = auth_client.get(
+        "/api/v1/staff/users",
+        params={"limit": 25, "offset": -1},
+    )
+    assert response.status_code == 422
+    assert response.json()["detail"]["code"] == "invalid_query"
+    assert response.json()["detail"]["message"] == "Those list settings are not valid."
+
+
 def test_list_default_order_by_display_name(auth_client, db):
     add_user(
         db,
@@ -208,6 +219,34 @@ def test_assign_rejects_invalid_department_pairing(auth_client, db):
     )
     assert without_department.status_code == 422
     assert db.query(UserRoleAssignment).filter_by(user_id=ada.id).count() == 1
+
+
+def test_assign_rejects_inactive_department(auth_client, db):
+    _super_admin(db, auth_client)
+    ada = add_user(
+        db,
+        username="ada",
+        email="ada@usant.edu.ph",
+        display_name="Ada Cruz",
+        password="unused",
+        role_name="Student",
+        department_code=None,
+    )
+    before = db.query(UserRoleAssignment).filter_by(user_id=ada.id).all()
+    college = db.query(LibraryDepartment).filter_by(code="COLLEGE").one()
+    college.is_active = False
+    db.commit()
+    librarian = db.query(Role).filter_by(name="Librarian").one()
+    response = auth_client.put(
+        f"/api/v1/staff/users/{ada.id}/role",
+        json={"role_id": str(librarian.id), "department_id": str(college.id)},
+        headers=csrf_headers(auth_client),
+    )
+    assert response.status_code == 422
+    after = db.query(UserRoleAssignment).filter_by(user_id=ada.id).all()
+    assert len(after) == len(before)
+    assert after[0].role_id == before[0].role_id
+    assert after[0].department_id == before[0].department_id
 
 
 def test_super_administrator_cannot_change_own_role(auth_client, db):
