@@ -1,24 +1,23 @@
 from __future__ import annotations
 
 import uuid
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 
-from sqlalchemy import func, text
+from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 from app.models.attendance import AttendanceDevice, AttendanceKioskSession
-from app.models.identity import AppUser, AuditLog, UserCredential, UserSession
+from app.integrations.koha.authentication import PatronAuthError, authenticate_patron
+from app.models.identity import AppUser, AuditLog, AuthIdentity, UserSession
 from app.services.auth import (
+    SESSION_MAX_AGE_SECONDS,
     _departments_for_user,
     _initial_active_department_id,
     _permission_codes,
     _user_assignments,
 )
-from app.services.passwords import hash_password, verify_password
 from app.services.tokens import hash_secret, new_secret
-
-_INVALID_PASSWORD_HASH = hash_password("invalid")
 
 _INACTIVE = "This station is not active. Please contact library staff."
 _DEPARTMENT_FORBIDDEN = "That department is outside your assignment."
@@ -198,44 +197,60 @@ def unlock_kiosk(
     username: str,
     password: str,
     ip_address: str | None,
+    koha_client,
+    today: date,
 ) -> tuple[str, str]:
     identifier = username.strip().lower()
     if _unlock_failure_count(db, identifier) >= 5:
         raise KioskError(429, "rate_limited", _RATE_LIMITED)
 
-    user = (
-        db.query(AppUser)
-        .filter(func.lower(AppUser.username) == identifier)
+    try:
+        patron = authenticate_patron(koha_client, username, password, today)
+    except PatronAuthError as exc:
+        reason = exc.reason
+        if reason == "unavailable":
+            raise KioskError(
+                503,
+                "koha_unavailable",
+                "The sign-in service is unavailable.",
+            ) from exc
+        if reason in ("invalid_password", "unknown_patron", "ambiguous_patron"):
+            _record_unlock_failure(
+                db,
+                username=identifier,
+                reason=reason,
+                user_id=None,
+                ip_address=ip_address,
+            )
+            raise KioskError(401, "invalid_credentials", _INVALID_CREDENTIALS) from exc
+        if reason in ("expired", "restricted"):
+            _record_unlock_failure(
+                db,
+                username=identifier,
+                reason=reason,
+                user_id=None,
+                ip_address=ip_address,
+            )
+            raise KioskError(401, "invalid_credentials", _INVALID_CREDENTIALS) from exc
+        raise
+
+    provider_subject = str(patron["patron_id"])
+    identity = (
+        db.query(AuthIdentity)
+        .filter_by(provider="koha", provider_subject=provider_subject)
         .one_or_none()
     )
-    if user is None:
-        user = (
-            db.query(AppUser)
-            .filter(func.lower(AppUser.email) == identifier)
-            .one_or_none()
-        )
-
-    if user is None:
-        verify_password(password, _INVALID_PASSWORD_HASH)
+    if identity is None:
         _record_unlock_failure(
             db,
             username=identifier,
-            reason="unknown_user",
+            reason="unknown_patron",
             user_id=None,
             ip_address=ip_address,
         )
         raise KioskError(401, "invalid_credentials", _INVALID_CREDENTIALS)
 
-    credential = db.query(UserCredential).filter_by(user_id=user.id).one_or_none()
-    if credential is None or not verify_password(password, credential.password_hash):
-        _record_unlock_failure(
-            db,
-            username=identifier,
-            reason="invalid_password",
-            user_id=user.id,
-            ip_address=ip_address,
-        )
-        raise KioskError(401, "invalid_credentials", _INVALID_CREDENTIALS)
+    user = db.query(AppUser).filter_by(id=identity.user_id).one()
 
     if user.status != "active":
         _record_unlock_failure(
@@ -280,9 +295,10 @@ def unlock_kiosk(
         token_hash=hash_secret(raw_token),
         csrf_token_hash=hash_secret(raw_csrf),
         active_department_id=_initial_active_department_id(db, assignments),
-        expires_at=now + timedelta(hours=12),
-        idle_expires_at=now + timedelta(minutes=30),
+        expires_at=now + timedelta(seconds=SESSION_MAX_AGE_SECONDS),
+        idle_expires_at=now + timedelta(seconds=SESSION_MAX_AGE_SECONDS),
         last_seen_at=now,
+        patron_checked_at=now,
     )
     session.status = "unlocked"
     session.unlocked_by = user.id

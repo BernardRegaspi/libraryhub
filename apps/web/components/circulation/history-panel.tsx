@@ -1,5 +1,7 @@
 "use client";
 
+/* eslint-disable react-hooks/set-state-in-effect -- history loads when capabilities are known */
+
 import { useCallback, useEffect, useState } from "react";
 
 import { Button } from "@/components/ui/button";
@@ -28,7 +30,8 @@ type HistoryResponse = {
   has_next: boolean;
 };
 
-export function HistoryPanel({ permissions: _permissions }: HistoryPanelProps) {
+export function HistoryPanel({ permissions }: HistoryPanelProps) {
+  void permissions;
   const [capabilities, setCapabilities] = useState<CirculationCapabilities | null>(
     null,
   );

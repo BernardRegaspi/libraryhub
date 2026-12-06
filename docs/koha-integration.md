@@ -58,6 +58,10 @@ Patron delete, fine payments, extended attributes, password changes, and the pub
 
 On 2026-11-19 the configured staff host’s OpenAPI document identified Koha `25.06.00`. That text records what the host reported on that date; ULMS does not hardcode a Koha version at runtime.
 
+## Patron sign-in
+
+Library Hub sign-in sends the userid or card number and the password to Koha from the API server. The staff client calls `POST /api/v1/auth/password/validation` with JSON `identifier` and `password`. On this host, HTTP 201 means the password matched. HTTP 204 is also accepted. HTTP 400 or 401 is a rejected password. HTTP 404 or 403 means this client cannot use that route, and the API then calls `POST /oauth/token` with `grant_type=password`. That token is discarded. The password, the grant token, and Koha password hashes are not stored. After a match, Library Hub loads one patron with an exact `userid` or `cardnumber` query and keeps the session in PostgreSQL. The configured host's OpenAPI document names `identifier`, not `username`, and documents HTTP 201 as success.
+
 ## Circulation
 
 Circulation transactions stay in Koha. ULMS stores `circulation_requests` and audit rows only. It does not copy open loans into PostgreSQL.

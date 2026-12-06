@@ -1,16 +1,10 @@
 export const instant = false;
 
-import { AccessDenied, ModuleFrame } from "@/components/layout/module-frame";
-import {
-  Card,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
-import { gatePage } from "@/lib/auth/session";
+import { Suspense } from "react";
 
-const INVENTORY_DESCRIPTION =
-  "Plan a stocktake session by department, scan barcodes, and review exceptions.";
+import { InventoryDesk } from "@/components/inventory/inventory-desk";
+import { AccessDenied } from "@/components/layout/module-frame";
+import { gatePage } from "@/lib/auth/session";
 
 export default async function InventoryPage() {
   const gate = await gatePage("inventory.view");
@@ -19,31 +13,14 @@ export default async function InventoryPage() {
   }
 
   const { me } = gate;
-  const needsDepartment = me.active_department_id === null;
 
   return (
-    <>
-      <ModuleFrame
-        eyebrow="Library"
-        title="Inventory & stocktaking"
-        description={INVENTORY_DESCRIPTION}
-        hideModuleSentence={needsDepartment}
+    <Suspense fallback={null}>
+      <InventoryDesk
+        permissions={me.permissions}
+        departmentId={me.active_department_id}
+        userId={me.user.id}
       />
-      {needsDepartment ? (
-        <div className="flex justify-center px-6 pb-8 lg:px-8">
-          <Card className="w-full max-w-md text-center">
-            <CardHeader className="items-center">
-              <CardTitle className="text-base font-semibold">
-                Choose a department
-              </CardTitle>
-              <CardDescription className="text-balance">
-                Inventory sessions run against one department at a time. Use
-                the department selector in the top bar.
-              </CardDescription>
-            </CardHeader>
-          </Card>
-        </div>
-      ) : null}
-    </>
+    </Suspense>
   );
 }

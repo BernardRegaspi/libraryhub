@@ -38,7 +38,8 @@ type LoansResponse = {
   has_next: boolean;
 };
 
-export function LoansPanel({ permissions: _permissions }: LoansPanelProps) {
+export function LoansPanel({ permissions }: LoansPanelProps) {
+  void permissions;
   const cardRef = useRef<HTMLInputElement>(null);
   const [patron, setPatron] = useState<DeskPatron | null>(null);
   const [loans, setLoans] = useState<LoanItem[]>([]);

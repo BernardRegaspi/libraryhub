@@ -10,10 +10,13 @@ from app.api.routes import (
     catalog_router,
     circulation_router,
     health_router,
+    inventory_router,
     patrons_router,
+    staff_router,
 )
 from app.core.config import get_settings
 from app.core.logging import configure_logging
+from app.services.auth import SESSION_MAX_AGE_SECONDS
 
 configure_logging()
 logger = logging.getLogger(__name__)
@@ -39,12 +42,41 @@ def create_app() -> FastAPI:
         response.headers["X-Request-ID"] = request_id
         return response
 
+    def _response_already_sets_cookie(response, name: str) -> bool:
+        prefix = f"{name}="
+        return any(
+            value.startswith(prefix)
+            for value in response.headers.getlist("set-cookie")
+        )
+
+    @app.middleware("http")
+    async def renew_libraryhub_session(request: Request, call_next):
+        response = await call_next(request)
+        if not getattr(request.state, "renew_libraryhub_session", False):
+            return response
+        secure = get_settings().environment != "development"
+        base = {
+            "max_age": SESSION_MAX_AGE_SECONDS,
+            "path": "/",
+            "samesite": "lax",
+            "secure": secure,
+        }
+        token = request.cookies.get("libraryhub_session")
+        csrf = request.cookies.get("libraryhub_csrf")
+        if token and not _response_already_sets_cookie(response, "libraryhub_session"):
+            response.set_cookie("libraryhub_session", token, httponly=True, **base)
+        if csrf and not _response_already_sets_cookie(response, "libraryhub_csrf"):
+            response.set_cookie("libraryhub_csrf", csrf, httponly=False, **base)
+        return response
+
     app.include_router(health_router, prefix=settings.api_v1_prefix)
     app.include_router(auth_router, prefix=settings.api_v1_prefix)
     app.include_router(catalog_router, prefix=settings.api_v1_prefix)
     app.include_router(patrons_router, prefix=settings.api_v1_prefix)
     app.include_router(circulation_router, prefix=settings.api_v1_prefix)
     app.include_router(attendance_router, prefix=settings.api_v1_prefix)
+    app.include_router(inventory_router, prefix=settings.api_v1_prefix)
+    app.include_router(staff_router, prefix=settings.api_v1_prefix)
     return app
 
 

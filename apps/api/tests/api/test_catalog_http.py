@@ -1,6 +1,6 @@
 import httpx
 import pytest
-from test_auth import add_user, csrf_headers
+from tests.api.test_auth import add_user, csrf_headers, establish_session
 
 from app.core.config import get_settings
 from app.integrations.koha.client import KohaClient
@@ -8,12 +8,8 @@ from app.integrations.koha.client import KohaClient
 PASSWORD = "local-secret"
 
 
-def _login(client, username: str) -> None:
-    response = client.post(
-        "/api/v1/auth/login",
-        json={"username": username, "password": PASSWORD},
-    )
-    assert response.status_code == 200
+def _login(client, db, username: str) -> None:
+    establish_session(client, db, username)
 
 
 def _patch_koha(monkeypatch: pytest.MonkeyPatch, handler) -> None:
@@ -110,7 +106,7 @@ def test_catalog_config_for_student(auth_client, db):
         role_name="Student",
         department_code="COLLEGE",
     )
-    _login(auth_client, "stud-cfg")
+    _login(auth_client, db, "stud-cfg")
     response = auth_client.get("/api/v1/catalog/config")
     assert response.status_code == 200
     body = response.json()
@@ -130,7 +126,7 @@ def test_catalog_libraries_are_sorted_by_name(auth_client, db, monkeypatch):
         role_name="Student",
         department_code="COLLEGE",
     )
-    _login(auth_client, "lib-list")
+    _login(auth_client, db, "lib-list")
 
     def handler(request: httpx.Request) -> httpx.Response:
         if request.url.path.endswith("/oauth/token"):
@@ -162,7 +158,7 @@ def test_catalog_search_hides_barcode(auth_client, db, monkeypatch):
         role_name="Student",
         department_code="COLLEGE",
     )
-    _login(auth_client, "stud-search")
+    _login(auth_client, db, "stud-search")
     response = auth_client.get("/api/v1/catalog/search", params={"q": "Ada", "field": "title"})
     assert response.status_code == 200
     body = response.json()
@@ -190,13 +186,13 @@ def test_catalog_items_barcode_by_role(auth_client, db, monkeypatch):
         role_name="Librarian",
         department_code="COLLEGE",
     )
-    _login(auth_client, "stud-items")
+    _login(auth_client, db, "stud-items")
     student = auth_client.get("/api/v1/catalog/biblios/9/items")
     assert student.status_code == 200
     assert "barcode" not in student.json()["copies"][0]
 
     auth_client.post("/api/v1/auth/logout", headers=csrf_headers(auth_client))
-    _login(auth_client, "lib-items")
+    _login(auth_client, db, "lib-items")
     librarian = auth_client.get("/api/v1/catalog/biblios/9/items")
     assert librarian.status_code == 200
     assert librarian.json()["copies"][0]["barcode"] == "67786"
@@ -212,7 +208,7 @@ def test_catalog_search_rejects_null_byte(auth_client, db):
         role_name="Student",
         department_code="COLLEGE",
     )
-    _login(auth_client, "stud-valid")
+    _login(auth_client, db, "stud-valid")
     response = auth_client.get("/api/v1/catalog/search", params={"q": "\x00"})
     assert response.status_code == 422
     detail = response.json()["detail"]
@@ -238,7 +234,7 @@ def test_catalog_search_connect_error(auth_client, db, monkeypatch):
         role_name="Student",
         department_code="COLLEGE",
     )
-    _login(auth_client, "stud-down")
+    _login(auth_client, db, "stud-down")
     response = auth_client.get("/api/v1/catalog/search", params={"q": "Ada", "field": "title"})
     assert response.status_code == 503
     detail = response.json()["detail"]
@@ -275,7 +271,7 @@ def test_catalog_search_item_timeout_keeps_the_hit(auth_client, db, monkeypatch)
         role_name="Student",
         department_code="COLLEGE",
     )
-    _login(auth_client, "stud-items-down")
+    _login(auth_client, db, "stud-items-down")
     response = auth_client.get("/api/v1/catalog/search", params={"q": "Ada", "field": "title"})
     assert response.status_code == 200
     availability = response.json()["results"][0]["availability"]
@@ -306,7 +302,7 @@ def test_catalog_search_read_timeout(auth_client, db, monkeypatch):
         role_name="Student",
         department_code="COLLEGE",
     )
-    _login(auth_client, "stud-slow")
+    _login(auth_client, db, "stud-slow")
     response = auth_client.get("/api/v1/catalog/search", params={"q": "Ada", "field": "title"})
     assert response.status_code == 504
     assert response.json()["detail"]["code"] == "catalog_timeout"
@@ -331,7 +327,7 @@ def test_catalog_saved_search_csrf_and_foreign_delete(auth_client, db):
         role_name="Student",
         department_code="COLLEGE",
     )
-    _login(auth_client, "stud-save-a")
+    _login(auth_client, db, "stud-save-a")
     rejected = auth_client.post(
         "/api/v1/catalog/saved-searches",
         json={"label": "My Ada", "q": "Ada", "field": "title"},
@@ -347,7 +343,7 @@ def test_catalog_saved_search_csrf_and_foreign_delete(auth_client, db):
     saved_id = created.json()["id"]
 
     auth_client.post("/api/v1/auth/logout", headers=csrf_headers(auth_client))
-    _login(auth_client, "stud-save-b")
+    _login(auth_client, db, "stud-save-b")
     foreign = auth_client.delete(
         f"/api/v1/catalog/saved-searches/{saved_id}",
         headers=csrf_headers(auth_client),
@@ -368,7 +364,7 @@ def test_catalog_cover_missing_and_present(auth_client, db, monkeypatch):
         role_name="Student",
         department_code="COLLEGE",
     )
-    _login(auth_client, "stud-cover")
+    _login(auth_client, db, "stud-cover")
 
     def no_cover_handler(request: httpx.Request) -> httpx.Response:
         if request.url.path.endswith("/oauth/token"):

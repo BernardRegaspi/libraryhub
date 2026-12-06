@@ -173,6 +173,52 @@ class KohaClient:
             raise KohaResponseError
         return [row for row in body if isinstance(row, dict)], headers
 
+    def validate_patron_password(self, identifier: str, password: str) -> str:
+        with self._http() as client:
+            token = self._bearer(client)
+            response = self._send(
+                client,
+                "POST",
+                f"{api_root(self._settings.koha_base_url)}/auth/password/validation",
+                "/auth/password/validation",
+                content=json.dumps({"identifier": identifier, "password": password}),
+                headers={
+                    "Authorization": f"Bearer {token}",
+                    "Accept": "application/json",
+                    "Content-Type": "application/json",
+                },
+            )
+        if response.status_code in (201, 204):
+            return "valid"
+        if response.status_code in (400, 401):
+            return "invalid"
+        if response.status_code in (403, 404):
+            return "route_unavailable"
+        if response.status_code >= 500:
+            raise KohaConnectionError
+        return "invalid"
+
+    def password_grant(self, identifier: str, password: str) -> str:
+        with self._http() as client:
+            response = self._send(
+                client,
+                "POST",
+                f"{api_root(self._settings.koha_base_url)}/oauth/token",
+                "/oauth/token",
+                data={
+                    "grant_type": "password",
+                    "username": identifier,
+                    "password": password,
+                    "client_id": self._settings.koha_client_id,
+                    "client_secret": self._settings.koha_client_secret,
+                },
+            )
+        if response.status_code == 200:
+            return "valid"
+        if response.status_code >= 500:
+            raise KohaConnectionError
+        return "invalid"
+
     def search_patrons(self, params: dict, *, embed: str | None = None) -> list[dict]:
         extra_headers = {"x-koha-embed": embed} if embed else None
         body, _headers = self.get_json("/patrons", params, extra_headers=extra_headers)

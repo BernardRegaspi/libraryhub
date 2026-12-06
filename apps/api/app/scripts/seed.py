@@ -1,4 +1,5 @@
 import os
+import sys
 
 from sqlalchemy.orm import Session
 
@@ -7,21 +8,19 @@ from app.models.identity import (
     AppUser,
     AuthIdentity,
     Role,
-    UserCredential,
     UserRoleAssignment,
 )
-from app.services.passwords import hash_password
 
 _BOOTSTRAP_USERNAME = "m.reyes"
+_BOOTSTRAP_EMAIL = "m.reyes@usant.edu.ph"
+_BOOTSTRAP_DISPLAY_NAME = "Maria Reyes"
 
 
 def seed_bootstrap(db: Session | None) -> None:
-    password = os.environ.get("LIBRARYHUB_BOOTSTRAP_PASSWORD", "")
-    if not password.strip():
-        import sys
-
+    patron_id = os.environ.get("LIBRARYHUB_BOOTSTRAP_KOHA_PATRON_ID", "")
+    if not patron_id.strip():
         print(
-            "LIBRARYHUB_BOOTSTRAP_PASSWORD is missing or blank. "
+            "LIBRARYHUB_BOOTSTRAP_KOHA_PATRON_ID is missing or blank. "
             "Set it in the repository root .env or pass -e when running docker compose exec.",
             file=sys.stderr,
         )
@@ -30,34 +29,45 @@ def seed_bootstrap(db: Session | None) -> None:
     if db is None:
         return
 
-    if db.query(AppUser).filter_by(username=_BOOTSTRAP_USERNAME).one_or_none() is not None:
+    patron_subject = patron_id.strip()
+    existing_patron_identity = (
+        db.query(AuthIdentity)
+        .filter_by(provider="koha", provider_subject=patron_subject)
+        .one_or_none()
+    )
+    if existing_patron_identity is not None:
+        owner = db.query(AppUser).filter_by(id=existing_patron_identity.user_id).one()
+        if owner.username != _BOOTSTRAP_USERNAME:
+            raise SystemExit(1)
         return
 
-    user = AppUser(
-        username=_BOOTSTRAP_USERNAME,
-        email="m.reyes@usant.edu.ph",
-        display_name="Maria Reyes",
-        status="active",
-    )
-    db.add(user)
-    db.flush()
+    user = db.query(AppUser).filter_by(username=_BOOTSTRAP_USERNAME).one_or_none()
+    if user is None:
+        user = AppUser(
+            username=_BOOTSTRAP_USERNAME,
+            email=_BOOTSTRAP_EMAIL,
+            display_name=_BOOTSTRAP_DISPLAY_NAME,
+            status="active",
+        )
+        db.add(user)
+        db.flush()
 
-    db.add(UserCredential(user_id=user.id, password_hash=hash_password(password)))
+        role = db.query(Role).filter_by(name="Super Administrator").one()
+        db.add(
+            UserRoleAssignment(
+                user_id=user.id,
+                role_id=role.id,
+                department_id=None,
+                assigned_by=None,
+            )
+        )
+
     db.add(
         AuthIdentity(
             user_id=user.id,
-            provider="local",
-            provider_subject=str(user.id),
-            koha_borrowernumber=None,
-        )
-    )
-    role = db.query(Role).filter_by(name="Super Administrator").one()
-    db.add(
-        UserRoleAssignment(
-            user_id=user.id,
-            role_id=role.id,
-            department_id=None,
-            assigned_by=None,
+            provider="koha",
+            provider_subject=patron_subject,
+            koha_borrowernumber=patron_subject,
         )
     )
 

@@ -53,7 +53,13 @@ from app.services.attendance_scans import (
     ScanRateLimited,
     submit_scan,
 )
-from app.services.auth import SESSION_MAX_AGE_SECONDS, AuthError, assert_csrf, load_session
+from app.services.auth import (
+    SESSION_MAX_AGE_SECONDS,
+    AuthError,
+    assert_csrf,
+    load_session,
+    manila_today,
+)
 
 router = APIRouter(prefix="/attendance", tags=["attendance"])
 
@@ -132,7 +138,7 @@ def require_attendance_permission(
     ) -> tuple[CurrentUserOut, UserSession]:
         raw_token = request.cookies.get("libraryhub_session")
         try:
-            payload, session_row = load_session(db, raw_token)
+            payload, session_row = load_session(db, raw_token, request=request)
         except AuthError as exc:
             raise _auth_error(exc) from exc
         if code not in payload.permissions:
@@ -407,12 +413,14 @@ def unlock_kiosk_route(
             username=body.username,
             password=body.password,
             ip_address=ip_address,
+            koha_client=get_koha_client(),
+            today=manila_today(),
         )
     except KioskError as exc:
         _raise_kiosk(exc)
     _clear_cookie_pair(response, "libraryhub_kiosk", "libraryhub_kiosk_csrf")
     _set_staff_cookies(response, raw_token, raw_csrf)
-    payload, _session_row = load_session(db, raw_token)
+    payload, _session_row = load_session(db, raw_token, request=request)
     return payload
 
 
