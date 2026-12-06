@@ -1,3 +1,4 @@
+import re
 from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import func
@@ -131,6 +132,31 @@ def csrf_headers(client):
     return {"X-CSRF-Token": client.cookies["libraryhub_csrf"]}
 
 
+def _max_age_for_cookie(set_cookie_headers: list[str], name: str) -> int | None:
+    prefix = f"{name}="
+    for header in set_cookie_headers:
+        if not header.startswith(prefix):
+            continue
+        match = re.search(r"Max-Age=(\d+)", header, re.IGNORECASE)
+        if match is None:
+            return None
+        return int(match.group(1))
+    return None
+
+
+def _cookie_value_from_set_cookie(set_cookie_headers: list[str], name: str) -> str | None:
+    prefix = f"{name}="
+    for header in set_cookie_headers:
+        if not header.startswith(prefix):
+            continue
+        rest = header[len(prefix) :]
+        semicolon = rest.find(";")
+        if semicolon >= 0:
+            return rest[:semicolon]
+        return rest
+    return None
+
+
 def test_logout_and_department_change_require_csrf(auth_client, db):
     add_user(
         db,
@@ -157,6 +183,58 @@ def test_logout_and_department_change_require_csrf(auth_client, db):
     signed_out = auth_client.post("/api/v1/auth/logout", headers=csrf_headers(auth_client))
     assert signed_out.status_code == 204
     assert auth_client.get("/api/v1/auth/me").status_code == 401
+
+
+def test_department_change_renews_session_cookie(auth_client, db):
+    add_user(
+        db,
+        username="maria",
+        email="maria@usant.edu.ph",
+        display_name="Maria Reyes",
+        password="local-secret",
+        role_name="Super Administrator",
+        department_code=None,
+    )
+    establish_session(auth_client, db, "maria")
+    college = db.query(LibraryDepartment).filter_by(code="COLLEGE").one()
+    response = auth_client.patch(
+        "/api/v1/auth/session",
+        json={"active_department_id": str(college.id)},
+        headers=csrf_headers(auth_client),
+    )
+    assert response.status_code == 200
+    max_age = _max_age_for_cookie(
+        response.headers.get_list("set-cookie"),
+        "libraryhub_session",
+    )
+    assert max_age is not None
+    assert max_age > 0
+
+
+def test_me_rotates_mismatched_csrf_without_restoring_stale_value(auth_client, db):
+    add_user(
+        db,
+        username="ada",
+        email="ada@usant.edu.ph",
+        display_name="Ada Cruz",
+        password="local-secret",
+        role_name="Librarian",
+        department_code="COLLEGE",
+    )
+    establish_session(auth_client, db, "ada")
+    stale_csrf = new_secret()
+    cookie_domain = "testserver.local"
+    auth_client.cookies.set(
+        "libraryhub_csrf", stale_csrf, path="/", domain=cookie_domain
+    )
+    me = auth_client.get("/api/v1/auth/me")
+    assert me.status_code == 200
+    rotated = _cookie_value_from_set_cookie(
+        me.headers.get_list("set-cookie"),
+        "libraryhub_csrf",
+    )
+    assert rotated is not None
+    assert rotated != stale_csrf
 
 
 def test_super_administrator_can_select_all_departments(auth_client, db):

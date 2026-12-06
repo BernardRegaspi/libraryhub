@@ -41,6 +41,13 @@ def create_app() -> FastAPI:
         response.headers["X-Request-ID"] = request_id
         return response
 
+    def _response_already_sets_cookie(response, name: str) -> bool:
+        prefix = f"{name}="
+        return any(
+            value.startswith(prefix)
+            for value in response.headers.getlist("set-cookie")
+        )
+
     @app.middleware("http")
     async def renew_libraryhub_session(request: Request, call_next):
         response = await call_next(request)
@@ -55,9 +62,9 @@ def create_app() -> FastAPI:
         }
         token = request.cookies.get("libraryhub_session")
         csrf = request.cookies.get("libraryhub_csrf")
-        if token:
+        if token and not _response_already_sets_cookie(response, "libraryhub_session"):
             response.set_cookie("libraryhub_session", token, httponly=True, **base)
-        if csrf:
+        if csrf and not _response_already_sets_cookie(response, "libraryhub_csrf"):
             response.set_cookie("libraryhub_csrf", csrf, httponly=False, **base)
         return response
 

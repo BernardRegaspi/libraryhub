@@ -153,6 +153,7 @@ def session_patch_route(
             request.cookies.get("libraryhub_csrf"),
             body.active_department_id,
             ip_address,
+            request,
         )
     except AuthError as exc:
         raise HTTPException(

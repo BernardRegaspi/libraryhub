@@ -568,8 +568,9 @@ def set_active_department(
     csrf_cookie: str | None,
     department_id: uuid.UUID | None,
     ip_address: str | None,
+    request: Request | None = None,
 ) -> CurrentUserOut:
-    payload, session_row = load_session(db, raw_token)
+    payload, session_row = load_session(db, raw_token, request=request)
     _verify_csrf(session_row, csrf_header, csrf_cookie)
 
     user = db.query(AppUser).filter_by(id=payload.user.id).one()
