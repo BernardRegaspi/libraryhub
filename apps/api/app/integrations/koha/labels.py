@@ -16,6 +16,7 @@ RECORDED_KOHA_KEYS = (
     "acquisition_source",
     "age_restriction",
     "author",
+    "barcode",
     "biblio",
     "biblio_id",
     "bookable",
