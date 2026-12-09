@@ -1,13 +1,96 @@
 import { defineConfig } from "@playwright/test";
 
+const testArgv = process.argv.slice(2);
+
+function argvIncludesLoginSpec(argv: string[]): boolean {
+  return argv.some((arg) => /login\.spec/.test(arg));
+}
+
+function argvIncludesStaffRolesSpec(argv: string[]): boolean {
+  return argv.some((arg) => /staff-roles\.spec/.test(arg));
+}
+
+function argvIncludesOtherSpecs(argv: string[]): boolean {
+  return argv.some(
+    (arg) =>
+      /\.spec\.ts/.test(arg) &&
+      !/login\.spec/.test(arg) &&
+      !/staff-roles\.spec/.test(arg),
+  );
+}
+
+function argvNamesAnySpec(argv: string[]): boolean {
+  return argv.some((arg) => /\.spec\.ts/.test(arg));
+}
+
+const namesAnySpec = argvNamesAnySpec(testArgv);
+const loginSpecsRequested =
+  !namesAnySpec || argvIncludesLoginSpec(testArgv);
+const staffRolesSpecsRequested =
+  !namesAnySpec || argvIncludesStaffRolesSpec(testArgv);
+const otherSpecsRequested =
+  !namesAnySpec || argvIncludesOtherSpecs(testArgv);
+
+const defaultWebServer = {
+  command: "npm run dev",
+  url: "http://127.0.0.1:3000",
+  reuseExistingServer: true,
+};
+
+const loginWebServer = {
+  command: "npm run dev -- -p 3001",
+  url: "http://127.0.0.1:3001",
+  reuseExistingServer: true,
+  env: {
+    API_PROXY_TARGET: "http://127.0.0.1:8799",
+  },
+};
+
+const staffRolesWebServer = {
+  command: "npm run dev -- -p 3002",
+  url: "http://127.0.0.1:3002",
+  reuseExistingServer: true,
+  env: {
+    API_PROXY_TARGET: "http://127.0.0.1:8800",
+  },
+};
+
+const webServers = [];
+if (otherSpecsRequested) {
+  webServers.push(defaultWebServer);
+}
+if (loginSpecsRequested) {
+  webServers.push(loginWebServer);
+}
+if (staffRolesSpecsRequested) {
+  webServers.push(staffRolesWebServer);
+}
+
 export default defineConfig({
   testDir: "tests",
-  use: {
-    baseURL: "http://127.0.0.1:3000",
-  },
-  webServer: {
-    command: "npm run dev",
-    url: "http://127.0.0.1:3000",
-    reuseExistingServer: true,
-  },
+  webServer:
+    webServers.length === 1 ? webServers[0] : webServers,
+  projects: [
+    {
+      name: "default",
+      testIgnore: [/login\.spec\.ts/, /staff-roles\.spec\.ts/],
+      use: {
+        baseURL: "http://127.0.0.1:3000",
+      },
+    },
+    {
+      name: "login",
+      testMatch: /login\.spec\.ts/,
+      use: {
+        baseURL: "http://127.0.0.1:3001",
+      },
+    },
+    {
+      name: "staff-roles",
+      testMatch: /staff-roles\.spec\.ts/,
+      use: {
+        baseURL: "http://127.0.0.1:3002",
+      },
+    },
+  ],
 });

@@ -1,18 +1,14 @@
 import httpx
 import pytest
-from test_auth import add_user, csrf_headers
 
 from app.integrations.koha.client import KohaClient
+from tests.api.test_auth import add_user, csrf_headers, establish_session
 
 PASSWORD = "local-secret"
 
 
-def _login(client, username: str) -> None:
-    response = client.post(
-        "/api/v1/auth/login",
-        json={"username": username, "password": PASSWORD},
-    )
-    assert response.status_code == 200
+def _login(client, db, username: str) -> None:
+    establish_session(client, db, username)
 
 
 def _patch_koha(monkeypatch: pytest.MonkeyPatch, handler) -> None:
@@ -59,7 +55,7 @@ def test_librarian_search_hides_email(auth_client, db, monkeypatch):
         department_code="COLLEGE",
     )
     _patch_koha(monkeypatch, _handler)
-    _login(auth_client, "patron-librarian")
+    _login(auth_client, db, "patron-librarian")
     response = auth_client.get("/api/v1/patrons?q=Ada")
     assert response.status_code == 200
     assert response.json()["items"][0]["cardnumber"] == "1004"
@@ -106,7 +102,7 @@ def test_librarian_detail_hides_staff_notes(auth_client, db, monkeypatch):
         return httpx.Response(404)
 
     _patch_koha(monkeypatch, handler)
-    _login(auth_client, "patron-lib-detail")
+    _login(auth_client, db, "patron-lib-detail")
     response = auth_client.get("/api/v1/patrons/4")
     assert response.status_code == 200
     body = response.json()
@@ -125,7 +121,7 @@ def test_librarian_cannot_write(auth_client, db, monkeypatch):
         department_code="COLLEGE",
     )
     _patch_koha(monkeypatch, _handler)
-    _login(auth_client, "patron-lib-write")
+    _login(auth_client, db, "patron-lib-write")
     post = auth_client.post(
         "/api/v1/patrons",
         json={"surname": "Cruz", "library_id": "CPL", "category_id": "ST"},
@@ -162,11 +158,11 @@ def test_student_and_auditor_cannot_list(auth_client, db, monkeypatch):
         department_code="COLLEGE",
     )
     _patch_koha(monkeypatch, _handler)
-    _login(auth_client, "patron-student")
+    _login(auth_client, db, "patron-student")
     student = auth_client.get("/api/v1/patrons")
     assert student.status_code == 403
     auth_client.post("/api/v1/auth/logout", headers=csrf_headers(auth_client))
-    _login(auth_client, "patron-auditor")
+    _login(auth_client, db, "patron-auditor")
     auditor = auth_client.get("/api/v1/patrons")
     assert auditor.status_code == 403
 
@@ -182,7 +178,7 @@ def test_admin_post_requires_csrf(auth_client, db, monkeypatch):
         department_code="COLLEGE",
     )
     _patch_koha(monkeypatch, _handler)
-    _login(auth_client, "patron-admin")
+    _login(auth_client, db, "patron-admin")
     response = auth_client.post(
         "/api/v1/patrons",
         json={"surname": "Cruz", "library_id": "CPL", "category_id": "ST"},
@@ -222,7 +218,7 @@ def test_admin_can_create(auth_client, db, monkeypatch):
         return httpx.Response(404)
 
     _patch_koha(monkeypatch, handler)
-    _login(auth_client, "patron-admin-create")
+    _login(auth_client, db, "patron-admin-create")
     response = auth_client.post(
         "/api/v1/patrons",
         json={"surname": "Cruz", "library_id": "CPL", "category_id": "ST"},
@@ -243,7 +239,7 @@ def test_bad_patron_id_is_not_found(auth_client, db, monkeypatch):
         department_code="COLLEGE",
     )
     _patch_koha(monkeypatch, _handler)
-    _login(auth_client, "patron-bad-id")
+    _login(auth_client, db, "patron-bad-id")
     response = auth_client.get("/api/v1/patrons/nope")
     assert response.status_code == 404
     assert response.json()["detail"]["code"] == "not_found"
@@ -266,7 +262,7 @@ def test_koha_timeout_is_504(auth_client, db, monkeypatch):
         raise httpx.TimeoutException("timed out")
 
     _patch_koha(monkeypatch, handler)
-    _login(auth_client, "patron-timeout")
+    _login(auth_client, db, "patron-timeout")
     response = auth_client.get("/api/v1/patrons?q=Ada")
     assert response.status_code == 504
     assert response.json()["detail"]["code"] == "patrons_timeout"

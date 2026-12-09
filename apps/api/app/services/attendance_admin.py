@@ -159,14 +159,16 @@ def revoke_device(
 def _visits_query(
     db: Session,
     *,
-    department_id: uuid.UUID,
+    department_id: uuid.UUID | None,
     status: str | None,
     device_id: uuid.UUID | None,
     patron_id: str | None,
     check_in_from: datetime | None,
     check_in_to: datetime | None,
 ):
-    query = db.query(AttendanceVisit).filter(AttendanceVisit.department_id == department_id)
+    query = db.query(AttendanceVisit)
+    if department_id is not None:
+        query = query.filter(AttendanceVisit.department_id == department_id)
     if status is not None:
         query = query.filter(AttendanceVisit.visit_status == status)
     if device_id is not None:
@@ -183,7 +185,7 @@ def _visits_query(
 def list_visits(
     db: Session,
     *,
-    department_id: uuid.UUID,
+    department_id: uuid.UUID | None,
     status: str | None,
     device_id: uuid.UUID | None,
     patron_id: str | None,
@@ -208,16 +210,13 @@ def list_visits(
     return rows, total
 
 
-def list_active(db: Session, *, department_id: uuid.UUID) -> list[AttendanceVisit]:
-    return (
-        db.query(AttendanceVisit)
-        .filter(
-            AttendanceVisit.department_id == department_id,
-            AttendanceVisit.visit_status.in_(("active", "needs_review")),
-        )
-        .order_by(AttendanceVisit.check_in_at.desc())
-        .all()
+def list_active(db: Session, *, department_id: uuid.UUID | None) -> list[AttendanceVisit]:
+    query = db.query(AttendanceVisit).filter(
+        AttendanceVisit.visit_status.in_(("active", "needs_review")),
     )
+    if department_id is not None:
+        query = query.filter(AttendanceVisit.department_id == department_id)
+    return query.order_by(AttendanceVisit.check_in_at.desc()).all()
 
 
 def _serialize_exception(row: AttendanceException) -> dict[str, Any]:
@@ -232,20 +231,17 @@ def _serialize_exception(row: AttendanceException) -> dict[str, Any]:
     }
 
 
-def exception_view(db: Session, *, department_id: uuid.UUID) -> dict[str, Any]:
+def exception_view(db: Session, *, department_id: uuid.UUID | None) -> dict[str, Any]:
     now = _clock(db)
     stale_hours = get_settings().attendance_stale_after_hours
     stale_cutoff = now - timedelta(hours=stale_hours)
 
-    open_rows = (
-        db.query(AttendanceVisit)
-        .filter(
-            AttendanceVisit.department_id == department_id,
-            AttendanceVisit.visit_status.in_(("active", "needs_review")),
-        )
-        .order_by(AttendanceVisit.check_in_at.asc())
-        .all()
+    open_query = db.query(AttendanceVisit).filter(
+        AttendanceVisit.visit_status.in_(("active", "needs_review")),
     )
+    if department_id is not None:
+        open_query = open_query.filter(AttendanceVisit.department_id == department_id)
+    open_rows = open_query.order_by(AttendanceVisit.check_in_at.asc()).all()
 
     visits: list[dict[str, Any]] = []
     for visit in open_rows:
@@ -267,17 +263,15 @@ def exception_view(db: Session, *, department_id: uuid.UUID) -> dict[str, Any]:
             }
         )
 
-    exception_rows = (
-        db.query(AttendanceException)
-        .filter(
+    exception_query = db.query(AttendanceException)
+    if department_id is not None:
+        exception_query = exception_query.filter(
             or_(
                 AttendanceException.department_id == department_id,
                 AttendanceException.open_department_id == department_id,
             )
         )
-        .order_by(AttendanceException.created_at.desc())
-        .all()
-    )
+    exception_rows = exception_query.order_by(AttendanceException.created_at.desc()).all()
 
     return {
         "visits": visits,
@@ -371,7 +365,7 @@ def export_csv(
     db: Session,
     *,
     user_id: uuid.UUID,
-    department_id: uuid.UUID,
+    department_id: uuid.UUID | None,
     filters: dict,
 ) -> str:
     status = filters.get("status")

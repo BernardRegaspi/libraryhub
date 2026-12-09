@@ -53,7 +53,13 @@ from app.services.attendance_scans import (
     ScanRateLimited,
     submit_scan,
 )
-from app.services.auth import SESSION_MAX_AGE_SECONDS, AuthError, assert_csrf, load_session
+from app.services.auth import (
+    SESSION_MAX_AGE_SECONDS,
+    AuthError,
+    assert_csrf,
+    load_session,
+    manila_today,
+)
 
 router = APIRouter(prefix="/attendance", tags=["attendance"])
 
@@ -132,7 +138,7 @@ def require_attendance_permission(
     ) -> tuple[CurrentUserOut, UserSession]:
         raw_token = request.cookies.get("libraryhub_session")
         try:
-            payload, session_row = load_session(db, raw_token)
+            payload, session_row = load_session(db, raw_token, request=request)
         except AuthError as exc:
             raise _auth_error(exc) from exc
         if code not in payload.permissions:
@@ -152,8 +158,6 @@ def require_attendance_permission(
             )
             db.commit()
             raise _permission_denied()
-        if payload.active_department_id is None:
-            raise _department_forbidden()
         return payload, session_row
 
     return _dependency
@@ -164,6 +168,10 @@ def _department_id(payload: CurrentUserOut) -> uuid.UUID:
     if department_id is None:
         raise _department_forbidden()
     return department_id
+
+
+def _department_scope(payload: CurrentUserOut) -> uuid.UUID | None:
+    return payload.active_department_id
 
 
 def _assert_staff_csrf(request: Request, session_row: UserSession) -> None:
@@ -334,9 +342,15 @@ def _page_body(items: list[dict], *, page: int, per_page: int, total: int) -> di
     }
 
 
-def _load_visit(db: Session, visit_id: uuid.UUID, department_id: uuid.UUID) -> AttendanceVisit:
+def _load_visit(
+    db: Session,
+    visit_id: uuid.UUID,
+    department_id: uuid.UUID | None,
+) -> AttendanceVisit:
     visit = db.query(AttendanceVisit).filter_by(id=visit_id).one_or_none()
-    if visit is None or visit.department_id != department_id:
+    if visit is None or (
+        department_id is not None and visit.department_id != department_id
+    ):
         raise _not_found()
     return visit
 
@@ -407,12 +421,14 @@ def unlock_kiosk_route(
             username=body.username,
             password=body.password,
             ip_address=ip_address,
+            koha_client=get_koha_client(),
+            today=manila_today(),
         )
     except KioskError as exc:
         _raise_kiosk(exc)
     _clear_cookie_pair(response, "libraryhub_kiosk", "libraryhub_kiosk_csrf")
     _set_staff_cookies(response, raw_token, raw_csrf)
-    payload, _session_row = load_session(db, raw_token)
+    payload, _session_row = load_session(db, raw_token, request=request)
     return payload
 
 
@@ -466,13 +482,11 @@ def devices_route(
     db: DbSession,
 ) -> dict:
     payload, _session_row = user
-    department_id = _department_id(payload)
-    devices = (
-        db.query(AttendanceDevice)
-        .filter_by(department_id=department_id)
-        .order_by(AttendanceDevice.name)
-        .all()
-    )
+    department_id = _department_scope(payload)
+    devices_query = db.query(AttendanceDevice)
+    if department_id is not None:
+        devices_query = devices_query.filter_by(department_id=department_id)
+    devices = devices_query.order_by(AttendanceDevice.name).all()
     active_ids = _active_device_ids(db, {device.id for device in devices})
     items = [_device_out(device, active_ids=active_ids) for device in devices]
     return {"items": items}
@@ -547,7 +561,7 @@ def visits_route(
     try:
         rows, total = list_visits(
             db,
-            department_id=_department_id(payload),
+            department_id=_department_scope(payload),
             status=status,
             device_id=device_id,
             patron_id=patron_id,
@@ -573,7 +587,7 @@ def active_visits_route(
     db: DbSession,
 ) -> dict:
     payload, _session_row = user
-    rows = list_active(db, department_id=_department_id(payload))
+    rows = list_active(db, department_id=_department_scope(payload))
     now = _clock(db)
     names = _device_names(db, rows)
     return {"items": [_visit_out(visit, names=names, now=now) for visit in rows]}
@@ -589,7 +603,7 @@ def visit_detail_route(
     db: DbSession,
 ) -> dict:
     payload, _session_row = user
-    visit = _load_visit(db, visit_id, _department_id(payload))
+    visit = _load_visit(db, visit_id, _department_scope(payload))
     now = _clock(db)
     names = _device_names(db, [visit])
     events = (
@@ -671,7 +685,7 @@ def exceptions_route(
     db: DbSession,
 ) -> dict:
     payload, _session_row = user
-    return exception_view(db, department_id=_department_id(payload))
+    return exception_view(db, department_id=_department_scope(payload))
 
 
 @router.post("/visits/export")
@@ -691,7 +705,7 @@ def export_visits_route(
     csv_text = export_csv(
         db,
         user_id=payload.user.id,
-        department_id=_department_id(payload),
+        department_id=_department_scope(payload),
         filters=filters,
     )
     return Response(

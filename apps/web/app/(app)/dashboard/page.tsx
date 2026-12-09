@@ -1,10 +1,7 @@
 export const instant = false;
 
-import Link from "next/link";
-import type { ReactNode } from "react";
-
-import { AccessDenied, ModuleFrame } from "@/components/layout/module-frame";
-import { Button } from "@/components/ui/button";
+import { AccessDenied } from "@/components/layout/module-frame";
+import { DashboardScreen } from "@/components/dashboard/dashboard-screen";
 import { gatePage } from "@/lib/auth/session";
 import type { CurrentUser } from "@/lib/auth/types";
 
@@ -54,42 +51,6 @@ function dashboardDescription(me: CurrentUser, now: Date): string {
   return `Operational overview for ${name} · ${dateLabel}`;
 }
 
-function dashboardActions(me: CurrentUser): ReactNode {
-  const actions: ReactNode[] = [];
-
-  if (me.permissions.includes("catalog.view")) {
-    actions.push(
-      <Button
-        key="catalog"
-        variant="outline"
-        nativeButton={false}
-        render={<Link href="/catalog" />}
-      >
-        Search catalog
-      </Button>,
-    );
-  }
-
-  if (me.permissions.includes("circulation.view")) {
-    actions.push(
-      <Button
-        key="circulation"
-        variant="outline"
-        nativeButton={false}
-        render={<Link href="/circulation" />}
-      >
-        Circulation desk
-      </Button>,
-    );
-  }
-
-  if (actions.length === 0) {
-    return undefined;
-  }
-
-  return <>{actions}</>;
-}
-
 export default async function DashboardPage() {
   const gate = await gatePage("dashboard.view");
   if (gate.denied) {
@@ -100,11 +61,11 @@ export default async function DashboardPage() {
   const now = new Date();
 
   return (
-    <ModuleFrame
-      eyebrow="Overview"
+    <DashboardScreen
       title={dashboardTitle(me.user.display_name, now)}
       description={dashboardDescription(me, now)}
-      actions={dashboardActions(me)}
+      permissions={me.permissions}
+      departmentId={me.active_department_id}
     />
   );
 }

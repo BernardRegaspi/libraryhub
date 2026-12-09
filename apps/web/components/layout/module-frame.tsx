@@ -8,6 +8,7 @@ type ModuleFrameProps = {
   description: string;
   actions?: ReactNode;
   hideModuleSentence?: boolean;
+  children?: ReactNode;
 };
 
 export function ModuleFrame({
@@ -16,6 +17,7 @@ export function ModuleFrame({
   description,
   actions,
   hideModuleSentence = false,
+  children,
 }: ModuleFrameProps) {
   return (
     <div className="flex min-w-0 flex-col gap-4 px-4 py-8 sm:px-6 lg:px-8">
@@ -42,6 +44,7 @@ export function ModuleFrame({
           This module&apos;s tools will be added in a later spec.
         </p>
       ) : null}
+      {children}
     </div>
   );
 }

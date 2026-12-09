@@ -123,7 +123,7 @@ export function CheckinPanel({ permissions }: CheckinPanelProps) {
         setSubmitting(false);
       }
     },
-    [capabilities?.checkin_confirmation],
+    [capabilities],
   );
 
   const resolveAndCheckin = useCallback(

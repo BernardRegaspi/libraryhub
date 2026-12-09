@@ -1,5 +1,7 @@
 "use client";
 
+/* eslint-disable react-hooks/set-state-in-effect -- attendance panels load data when opened or filters change */
+
 import {
   Fragment,
   useCallback,
@@ -1093,6 +1095,7 @@ function DevicesPanel({ canManage }: { canManage: boolean }) {
 }
 
 function KioskPanel() {
+  const router = useRouter();
   const [items, setItems] = useState<AttendanceDevice[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -1125,7 +1128,7 @@ function KioskPanel() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ device_id: deviceId }),
       });
-      window.location.href = "/attendance/station";
+      router.push("/attendance/station");
     } catch (err) {
       setError(apiErrorMessage(err));
       setActivating(null);

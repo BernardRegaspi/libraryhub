@@ -18,20 +18,13 @@ from app.models.inventory import (
 )
 from app.services.inventory_adjustments import draft_adjustment
 from app.services.inventory_sessions import create_session
-from tests.api.test_auth import add_user, csrf_headers
+from tests.api.test_auth import add_user, csrf_headers, establish_session
 
-try:
-    from tests.api.test_auth import PASSWORD
-except ImportError:
-    PASSWORD = "local-secret"
+PASSWORD = "local-secret"
 
 
-def _login(client, username: str) -> None:
-    response = client.post(
-        "/api/v1/auth/login",
-        json={"username": username, "password": PASSWORD},
-    )
-    assert response.status_code == 200
+def _login(client, db, username: str) -> None:
+    establish_session(client, db, username)
 
 
 def _patch_koha(monkeypatch: pytest.MonkeyPatch, handler) -> None:
@@ -73,7 +66,7 @@ def test_post_sessions_requires_manage(auth_client, db, monkeypatch):
     db.flush()
 
     _patch_koha(monkeypatch, _handler)
-    _login(auth_client, "inv-view-only")
+    _login(auth_client, db, "inv-view-only")
     response = auth_client.post(
         "/api/v1/inventory/sessions",
         json={
@@ -102,7 +95,7 @@ def test_post_sessions_requires_active_department(auth_client, db, monkeypatch):
         department_code=None,
     )
     _patch_koha(monkeypatch, _handler)
-    _login(auth_client, "inv-super")
+    _login(auth_client, db, "inv-super")
     response = auth_client.post(
         "/api/v1/inventory/sessions",
         json={
@@ -141,7 +134,7 @@ def test_post_sessions_branch_unmapped(auth_client, db, monkeypatch):
         department_code=None,
     )
     _patch_koha(monkeypatch, _handler)
-    _login(auth_client, "inv-unmapped")
+    _login(auth_client, db, "inv-unmapped")
     switch = auth_client.patch(
         "/api/v1/auth/session",
         json={"active_department_id": str(dept.id)},
@@ -195,7 +188,7 @@ def test_start_without_item_list_is_unsupported(auth_client, db, monkeypatch):
         "app.api.routes.inventory.get_inventory_capabilities",
         lambda: InventoryCapabilities(),
     )
-    _login(auth_client, "inv-start")
+    _login(auth_client, db, "inv-start")
     response = auth_client.post(
         f"/api/v1/inventory/sessions/{session.id}/start",
         headers=csrf_headers(auth_client),
@@ -230,7 +223,7 @@ def test_scan_control_character_invalid_and_no_row(auth_client, db, monkeypatch)
     db.add(session_row)
     db.flush()
     _patch_koha(monkeypatch, _handler)
-    _login(auth_client, "inv-scan")
+    _login(auth_client, db, "inv-scan")
     before = db.scalar(select(func.count()).select_from(InventoryScan)) or 0
     response = auth_client.post(
         f"/api/v1/inventory/sessions/{session_row.id}/scans",
@@ -281,7 +274,7 @@ def test_approve_by_drafter_is_not_approver(auth_client, db, monkeypatch):
         reason="Move item",
     )
     _patch_koha(monkeypatch, _handler)
-    _login(auth_client, "inv-drafter")
+    _login(auth_client, db, "inv-drafter")
     response = auth_client.post(
         f"/api/v1/inventory/adjustments/{proposal.id}/approve",
         headers=csrf_headers(auth_client),
@@ -325,7 +318,7 @@ def test_get_session_other_department_not_found(auth_client, db, monkeypatch):
     db.add(session_row)
     db.flush()
     _patch_koha(monkeypatch, _handler)
-    _login(auth_client, "inv-dept-a")
+    _login(auth_client, db, "inv-dept-a")
     response = auth_client.get(f"/api/v1/inventory/sessions/{session_row.id}")
     assert response.status_code == 404
     assert response.json()["detail"]["code"] == "not_found"
@@ -345,7 +338,7 @@ def test_scope_options_home_library_id_from_department(auth_client, db, monkeypa
     department.koha_branchcode = "COLLEGE"
     db.flush()
     _patch_koha(monkeypatch, _handler)
-    _login(auth_client, "inv-scope")
+    _login(auth_client, db, "inv-scope")
     response = auth_client.get("/api/v1/inventory/scope-options")
     assert response.status_code == 200
     assert response.json()["home_library_id"] == "COLLEGE"
@@ -369,7 +362,7 @@ def test_scope_options_home_library_null_when_branch_blank(auth_client, db, monk
         department_code=None,
     )
     _patch_koha(monkeypatch, _handler)
-    _login(auth_client, "inv-scope-blank")
+    _login(auth_client, db, "inv-scope-blank")
     switch = auth_client.patch(
         "/api/v1/auth/session",
         json={"active_department_id": str(dept.id)},
@@ -416,7 +409,7 @@ def test_session_items_include_expected_item_id(auth_client, db, monkeypatch):
     db.add(expected)
     db.commit()
     _patch_koha(monkeypatch, _handler)
-    _login(auth_client, "inv-items")
+    _login(auth_client, db, "inv-items")
     response = auth_client.get(f"/api/v1/inventory/sessions/{session_row.id}/items")
     assert response.status_code == 200
     items = response.json()["items"]
@@ -461,7 +454,7 @@ def test_export_csv_omits_internal_item_ids(auth_client, db, monkeypatch):
     )
     db.commit()
     _patch_koha(monkeypatch, _handler)
-    _login(auth_client, "inv-export")
+    _login(auth_client, db, "inv-export")
     response = auth_client.get(
         f"/api/v1/inventory/sessions/{session_row.id}/exports",
         params={"kind": "unverified", "format": "csv"},
@@ -484,7 +477,7 @@ def test_write_without_csrf_rejected(auth_client, db, monkeypatch):
         department_code="COLLEGE",
     )
     _patch_koha(monkeypatch, _handler)
-    _login(auth_client, "inv-csrf")
+    _login(auth_client, db, "inv-csrf")
     response = auth_client.post(
         "/api/v1/inventory/sessions",
         json={

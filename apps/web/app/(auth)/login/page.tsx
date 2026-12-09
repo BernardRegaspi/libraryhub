@@ -3,6 +3,7 @@ import { redirect } from "next/navigation";
 
 import { LoginBrand } from "@/components/auth/login-brand";
 import { LoginForm } from "@/components/auth/login-form";
+import { landingPath } from "@/lib/auth/landing";
 import { getCurrentUser } from "@/lib/auth/session";
 
 export const instant = false;
@@ -13,10 +14,28 @@ const heroTiles = [
   { value: "Koha", label: "Source of truth" },
 ] as const;
 
-export default async function LoginPage() {
+type LoginPageProps = {
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+};
+
+function nextFromSearchParams(
+  raw: Record<string, string | string[] | undefined>,
+): string | null {
+  const param = raw.next;
+  if (typeof param === "string") {
+    return param;
+  }
+  if (Array.isArray(param)) {
+    return param[0] ?? null;
+  }
+  return null;
+}
+
+export default async function LoginPage({ searchParams }: LoginPageProps) {
   const user = await getCurrentUser();
   if (user) {
-    redirect("/dashboard");
+    const raw = await searchParams;
+    redirect(landingPath(user.permissions, nextFromSearchParams(raw)));
   }
 
   return (
@@ -70,12 +89,16 @@ export default async function LoginPage() {
         </p>
       </aside>
 
-      <div className="flex flex-1 items-center justify-center bg-background p-6 lg:p-12">
-        <div className="w-full max-w-md rounded-3xl bg-card p-6 text-card-foreground shadow-sm ring-1 ring-border">
-          <Suspense fallback={null}>
-            <LoginForm />
-          </Suspense>
-        </div>
+      <div className="flex min-h-svh flex-1 items-center justify-center bg-cream px-4 py-10">
+        <Suspense
+          fallback={
+            <p className="text-sm text-stone-600" role="status">
+              Loading sign-in.
+            </p>
+          }
+        >
+          <LoginForm />
+        </Suspense>
       </div>
     </div>
   );
