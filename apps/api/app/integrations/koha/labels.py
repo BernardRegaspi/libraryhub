@@ -262,9 +262,13 @@ def normalize_label_item(
     biblio = raw.get("biblio") if isinstance(raw.get("biblio"), dict) else {}
     home_library_id = normalized.get("home_library_id")
     branch_key = str(home_library_id) if home_library_id not in (None, "") else None
-    collection_code = raw.get("ccode")
-    if collection_code in ("",):
+    collection_code = raw.get("collection_code")
+    if collection_code in (None, ""):
+        collection_code = raw.get("ccode")
+    if collection_code in (None, ""):
         collection_code = None
+    else:
+        collection_code = str(collection_code)
 
     return {
         "item_id": normalized.get("item_id"),

@@ -227,14 +227,14 @@ test("renders the A4 sheet with mapped and hatched strips", async ({ page }) => 
 test("disables Print Labels without labels.print", async ({ page }) => {
   await openLabels(page, ["labels.view"]);
 
+  await expect(page.getByRole("button", { name: "Print Labels" })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Select All" })).toBeDisabled();
   for (const item of LABEL_ITEMS) {
-    await page
-      .getByRole("checkbox", {
+    await expect(
+      page.getByRole("checkbox", {
         name: `Select item ${item.barcode}`,
         exact: true,
-      })
-      .check();
+      }),
+    ).toBeDisabled();
   }
-
-  await expect(page.getByRole("button", { name: "Print Labels" })).toBeDisabled();
 });

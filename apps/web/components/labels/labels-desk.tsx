@@ -10,7 +10,6 @@ import {
   useMemo,
   useRef,
   useState,
-  useSyncExternalStore,
 } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
@@ -68,33 +67,6 @@ function clampQuantity(value: number): number {
   return Math.min(99, Math.max(1, Math.floor(value)));
 }
 
-function useLatestLabelItemsQueryParams(): LabelItemsQueryParams | null {
-  const client = useQueryClient();
-  return useSyncExternalStore(
-    (onStoreChange) => client.getQueryCache().subscribe(onStoreChange),
-    () => {
-      const matches = client
-        .getQueryCache()
-        .findAll({ queryKey: ["labels", "items"] });
-      let latest: LabelItemsQueryParams | null = null;
-      let latestTime = 0;
-      for (const query of matches) {
-        const params = query.queryKey[2];
-        if (
-          query.state.dataUpdatedAt >= latestTime &&
-          params &&
-          typeof params === "object"
-        ) {
-          latestTime = query.state.dataUpdatedAt;
-          latest = params as LabelItemsQueryParams;
-        }
-      }
-      return latest;
-    },
-    () => null,
-  );
-}
-
 function copyTemplate(template: LabelTemplate): LabelTemplate {
   return { ...template };
 }
@@ -123,6 +95,8 @@ export function LabelsDesk({
   const [printRoot, setPrintRoot] = useState<React.ReactNode>(null);
   const printRootReadyRef = useRef<null | (() => void)>(null);
   const [saveTemplateBusy, setSaveTemplateBusy] = useState(false);
+  const [itemsQueryParams, setItemsQueryParams] =
+    useState<LabelItemsQueryParams | null>(null);
 
   useLayoutEffect(() => {
     if (printRootReadyRef.current === null) {
@@ -134,11 +108,11 @@ export function LabelsDesk({
   }, [printRoot]);
 
   const canPrint = permissions.includes("labels.print");
+  const canBuildQueue = canPrint;
   const canManageColors = permissions.includes("labels.manage_colors");
   const canManageTemplates = permissions.includes("labels.manage_templates");
 
   const queryClient = useQueryClient();
-  const itemsQueryParams = useLatestLabelItemsQueryParams();
 
   const configQuery = useQuery({
     queryKey: ["labels", "config"],
@@ -183,13 +157,23 @@ export function LabelsDesk({
   const onToggle = useCallback((item: LabelItem, checked: boolean) => {
     if (checked) {
       setSelected((previous) => {
+        if (previous.has(item.itemId)) {
+          return previous;
+        }
+        if (previous.size >= SELECT_ALL_CAP) {
+          toast.message("200 items selected.");
+          return previous;
+        }
         const next = new Map(previous);
         next.set(item.itemId, { item, quantity: 1, override: null });
         return next;
       });
-      setOrder((previous) =>
-        previous.includes(item.itemId) ? previous : [...previous, item.itemId],
-      );
+      setOrder((previous) => {
+        if (previous.includes(item.itemId) || previous.length >= SELECT_ALL_CAP) {
+          return previous;
+        }
+        return [...previous, item.itemId];
+      });
     } else {
       setSelected((previous) => {
         const next = new Map(previous);
@@ -202,16 +186,30 @@ export function LabelsDesk({
 
   const onSelectPage = useCallback((items: LabelItem[], checked: boolean) => {
     if (checked) {
+      let capped = false;
       setSelected((previous) => {
         const next = new Map(previous);
         for (const item of items) {
+          if (next.has(item.itemId)) {
+            continue;
+          }
+          if (next.size >= SELECT_ALL_CAP) {
+            capped = true;
+            break;
+          }
           next.set(item.itemId, { item, quantity: 1, override: null });
+        }
+        if (capped) {
+          toast.message("200 items selected.");
         }
         return next;
       });
       setOrder((previous) => {
         const merged = [...previous];
         for (const item of items) {
+          if (merged.length >= SELECT_ALL_CAP) {
+            break;
+          }
           if (!merged.includes(item.itemId)) {
             merged.push(item.itemId);
           }
@@ -316,7 +314,9 @@ export function LabelsDesk({
   }, [itemsQueryParams, selectAllBusy, selected]);
 
   const handleRefresh = useCallback(async () => {
-    const ids = order.filter((id) => selected.has(id));
+    const ids = order
+      .filter((id) => selected.has(id))
+      .slice(0, SELECT_ALL_CAP);
     if (ids.length === 0 || refreshBusy) {
       return;
     }
@@ -545,7 +545,12 @@ export function LabelsDesk({
           <Button
             type="button"
             variant="outline"
-            disabled={!configReady || !itemsQueryParams || selectAllBusy}
+            disabled={
+              !canBuildQueue ||
+              !configReady ||
+              !itemsQueryParams ||
+              selectAllBusy
+            }
             onClick={() => {
               void handleSelectAll();
             }}
@@ -572,7 +577,7 @@ export function LabelsDesk({
           <Button
             type="button"
             variant="outline"
-            disabled={!hasQueue || refreshBusy}
+            disabled={!canBuildQueue || !hasQueue || refreshBusy}
             onClick={() => {
               void handleRefresh();
             }}
@@ -772,6 +777,7 @@ export function LabelsDesk({
               rules={legend}
               orderedIds={order}
               entries={selected}
+              readOnly={!canBuildQueue}
               onMoveUp={handleMoveUp}
               onMoveDown={handleMoveDown}
               onQuantityChange={handleQuantityChange}
@@ -795,6 +801,8 @@ export function LabelsDesk({
           <ItemTable
             departmentId={departmentId}
             selected={selected}
+            selectionDisabled={!canBuildQueue}
+            onQueryParamsChange={setItemsQueryParams}
             onToggle={onToggle}
             onSelectPage={onSelectPage}
           />

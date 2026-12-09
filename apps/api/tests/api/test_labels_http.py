@@ -6,7 +6,13 @@ import pytest
 
 from app.integrations.koha.client import KohaClient
 from app.integrations.koha.labels import ITEM_FILTER_FIELDS
-from app.models.identity import AuditLog
+from app.models.identity import (
+    AppUser,
+    AuditLog,
+    LibraryDepartment,
+    UserRoleAssignment,
+    UserSession,
+)
 from app.services.label_config import legend_payload, template_payload
 from tests.api.test_auth import add_user, csrf_headers, establish_session
 
@@ -123,7 +129,58 @@ def test_labels_items_rejects_unknown_filter_param(auth_client, db, monkeypatch)
     assert koha_called == []
 
 
-def test_labels_empty_branches_skips_koha(auth_client, db, monkeypatch):
+def test_labels_unmapped_active_department_skips_koha(auth_client, db, monkeypatch):
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/oauth/token"):
+            return _oauth_token_response()
+        if request.url.path.endswith("/items") and request.method == "GET":
+            raise AssertionError("Koha should not be called")
+        return httpx.Response(404)
+
+    suffix = uuid.uuid4().hex[:6]
+    department = LibraryDepartment(
+        code=f"lbl-unmap-{suffix}",
+        name="Unmapped Label Dept",
+        koha_branchcode=None,
+    )
+    db.add(department)
+    db.flush()
+    add_user(
+        db,
+        username="label-empty-branch",
+        email="label-empty-branch@usant.edu.ph",
+        display_name="Label Empty Branch",
+        password=PASSWORD,
+        role_name="Librarian",
+        department_code=None,
+    )
+    librarian = db.query(AppUser).filter_by(username="label-empty-branch").one()
+    assignment = (
+        db.query(UserRoleAssignment).filter_by(user_id=librarian.id).one()
+    )
+    assignment.department_id = department.id
+    db.commit()
+    _patch_koha(monkeypatch, handler)
+    _login(auth_client, db, "label-empty-branch")
+
+    items_response = auth_client.get(
+        "/api/v1/labels/items",
+        params={"field": "barcode", "q": "COL"},
+    )
+    assert items_response.status_code == 422
+    detail = items_response.json()["detail"]
+    assert detail["code"] == "branch_unmapped"
+    assert detail["message"] == "This department has no Koha library."
+
+    resolve_response = auth_client.post(
+        "/api/v1/labels/items/resolve",
+        json={"item_ids": [1, 2, 3]},
+    )
+    assert resolve_response.status_code == 422
+    assert resolve_response.json()["detail"]["code"] == "branch_unmapped"
+
+
+def test_labels_all_departments_empty_branches_skips_koha(auth_client, db, monkeypatch):
     def handler(request: httpx.Request) -> httpx.Response:
         if request.url.path.endswith("/oauth/token"):
             return _oauth_token_response()
@@ -133,36 +190,26 @@ def test_labels_empty_branches_skips_koha(auth_client, db, monkeypatch):
 
     add_user(
         db,
-        username="label-empty-branch",
-        email="label-empty-branch@usant.edu.ph",
-        display_name="Label Empty Branch",
+        username="label-all-empty",
+        email="label-all-empty@usant.edu.ph",
+        display_name="Label All Empty",
         password=PASSWORD,
-        role_name="Librarian",
-        department_code="COLLEGE",
+        role_name="Super Administrator",
+        department_code=None,
     )
-    monkeypatch.setattr("app.api.routes.labels.branch_ids", lambda _db, _user: [])
+    monkeypatch.setattr(
+        "app.services.label_items.branch_ids",
+        lambda _db, _user: [],
+    )
     _patch_koha(monkeypatch, handler)
-    _login(auth_client, db, "label-empty-branch")
+    _login(auth_client, db, "label-all-empty")
 
     items_response = auth_client.get(
         "/api/v1/labels/items",
         params={"field": "barcode", "q": "COL"},
     )
     assert items_response.status_code == 200
-    assert items_response.json() == {
-        "items": [],
-        "page": 1,
-        "per_page": 20,
-        "total": 0,
-        "sorted_on_page": False,
-    }
-
-    resolve_response = auth_client.post(
-        "/api/v1/labels/items/resolve",
-        json={"item_ids": [1, 2, 3]},
-    )
-    assert resolve_response.status_code == 200
-    assert resolve_response.json() == {"items": [], "missing_ids": [1, 2, 3]}
+    assert items_response.json()["items"] == []
 
 
 def test_labels_items_search_calls_koha_and_normalizes(auth_client, db, monkeypatch):
@@ -393,3 +440,67 @@ def test_librarian_print_audits_without_item_fields(auth_client, db):
     assert "barcode" not in details
     assert "title" not in details
     assert "item_id" not in details
+
+
+def test_super_admin_print_all_departments_without_active_department(
+    auth_client, db
+):
+    admin = add_user(
+        db,
+        username="label-admin-all-print",
+        email="label-admin-all-print@usant.edu.ph",
+        display_name="Label Admin All Print",
+        password=PASSWORD,
+        role_name="Super Administrator",
+        department_code=None,
+    )
+    _login(auth_client, db, "label-admin-all-print")
+    response = auth_client.post(
+        "/api/v1/labels/prints",
+        json={
+            "sticker_count": 1,
+            "page_count": 1,
+            "paper": "A4",
+            "orientation": "portrait",
+        },
+        headers=csrf_headers(auth_client),
+    )
+    assert response.status_code == 204
+    audit = (
+        db.query(AuditLog)
+        .filter_by(action="labels.print", module="labels", user_id=admin.id)
+        .one()
+    )
+    assert audit.details["department_id"] is None
+
+
+def test_librarian_print_without_department_is_required(auth_client, db):
+    librarian = add_user(
+        db,
+        username="label-lib-no-dept",
+        email="label-lib-no-dept@usant.edu.ph",
+        display_name="Label Lib No Dept",
+        password=PASSWORD,
+        role_name="Librarian",
+        department_code="COLLEGE",
+    )
+    _login(auth_client, db, "label-lib-no-dept")
+    session_row = (
+        db.query(UserSession).filter(UserSession.user_id == librarian.id).one()
+    )
+    session_row.active_department_id = None
+    db.commit()
+    response = auth_client.post(
+        "/api/v1/labels/prints",
+        json={
+            "sticker_count": 1,
+            "page_count": 1,
+            "paper": "A4",
+            "orientation": "portrait",
+        },
+        headers=csrf_headers(auth_client),
+    )
+    assert response.status_code == 403
+    detail = response.json()["detail"]
+    assert detail["code"] == "department_required"
+    assert detail["message"] == "Select a department to print labels."

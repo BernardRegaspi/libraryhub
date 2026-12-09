@@ -6,6 +6,12 @@ from app.models.identity import LibraryDepartment
 from app.schemas.auth import CurrentUserOut
 from app.services.label_config import LabelConfigError
 
+_BRANCH_UNMAPPED = LabelConfigError(
+    422,
+    "branch_unmapped",
+    "This department has no Koha library.",
+)
+
 
 def branch_ids(db: Session, user: CurrentUserOut) -> list[str]:
     if user.active_department_id is None:
@@ -40,3 +46,10 @@ def branch_ids(db: Session, user: CurrentUserOut) -> list[str]:
     if not branch:
         return []
     return [branch]
+
+
+def label_branches(db: Session, user: CurrentUserOut) -> list[str]:
+    branches = branch_ids(db, user)
+    if user.active_department_id is not None and not branches:
+        raise _BRANCH_UNMAPPED
+    return branches

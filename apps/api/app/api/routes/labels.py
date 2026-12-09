@@ -38,7 +38,7 @@ from app.services.label_config import (
     replace_template,
     template_payload,
 )
-from app.services.label_items import branch_ids
+from app.services.label_items import label_branches
 
 router = APIRouter(prefix="/labels", tags=["labels"])
 
@@ -213,7 +213,7 @@ def labels_items(
     except LabelConfigError as exc:
         _raise_label_config(exc)
     try:
-        branches = branch_ids(db, payload)
+        branches = label_branches(db, payload)
     except LabelConfigError as exc:
         _raise_label_config(exc)
     if not branches:
@@ -273,7 +273,7 @@ def labels_resolve_items(
 ) -> dict:
     payload, _session = user
     try:
-        branches = branch_ids(db, payload)
+        branches = label_branches(db, payload)
     except LabelConfigError as exc:
         _raise_label_config(exc)
     if not branches:
@@ -365,8 +365,14 @@ def labels_print(
     ):
         _validation_error()
     department_id = payload.active_department_id
-    if department_id is None:
-        _validation_error()
+    if department_id is None and not payload.can_select_all_departments:
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "code": "department_required",
+                "message": "Select a department to print labels.",
+            },
+        )
     db.add(
         AuditLog(
             user_id=payload.user.id,
@@ -379,7 +385,9 @@ def labels_print(
                 "page_count": body.page_count,
                 "paper": body.paper,
                 "orientation": body.orientation,
-                "department_id": str(department_id),
+                "department_id": (
+                    str(department_id) if department_id is not None else None
+                ),
             },
         ),
     )

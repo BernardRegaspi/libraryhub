@@ -35,6 +35,7 @@ export type PrintQueueProps = {
   rules: LabelRule[];
   orderedIds: number[];
   entries: Map<number, DeskQueueEntry>;
+  readOnly?: boolean;
   onMoveUp: (itemId: number) => void;
   onMoveDown: (itemId: number) => void;
   onQuantityChange: (itemId: number, quantity: number) => void;
@@ -185,6 +186,7 @@ export function PrintQueue({
   rules,
   orderedIds,
   entries,
+  readOnly = false,
   onMoveUp,
   onMoveDown,
   onQuantityChange,
@@ -251,6 +253,7 @@ export function PrintQueue({
                   min={1}
                   max={99}
                   className="h-8 w-14"
+                  disabled={readOnly}
                   value={entry.quantity}
                   onChange={(event) => {
                     const raw = Number.parseInt(event.target.value, 10);
@@ -264,7 +267,7 @@ export function PrintQueue({
                   type="button"
                   variant="outline"
                   size="icon-sm"
-                  disabled={index === 0}
+                  disabled={readOnly || index === 0}
                   aria-label="Move up"
                   onClick={() => {
                     onMoveUp(itemId);
@@ -276,7 +279,7 @@ export function PrintQueue({
                   type="button"
                   variant="outline"
                   size="icon-sm"
-                  disabled={index === visibleIds.length - 1}
+                  disabled={readOnly || index === visibleIds.length - 1}
                   aria-label="Move down"
                   onClick={() => {
                     onMoveDown(itemId);
@@ -288,6 +291,7 @@ export function PrintQueue({
                   type="button"
                   variant="outline"
                   size="icon-sm"
+                  disabled={readOnly}
                   aria-label="Edit label text"
                   onClick={() => {
                     setEditingId(itemId);
@@ -299,6 +303,7 @@ export function PrintQueue({
                   type="button"
                   variant="outline"
                   size="icon-sm"
+                  disabled={readOnly}
                   aria-label="Remove from queue"
                   onClick={() => {
                     onRemove(itemId);

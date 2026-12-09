@@ -59,6 +59,8 @@ export type LabelQueueEntry = {
 export type ItemTableProps = {
   departmentId: string | null;
   selected: Map<number, LabelQueueEntry>;
+  selectionDisabled?: boolean;
+  onQueryParamsChange?: (params: LabelItemsQueryParams) => void;
   onToggle: (item: LabelItem, checked: boolean) => void;
   onSelectPage: (items: LabelItem[], checked: boolean) => void;
 };
@@ -196,6 +198,8 @@ function SortableHeader({
 export function ItemTable({
   departmentId,
   selected,
+  selectionDisabled = false,
+  onQueryParamsChange,
   onToggle,
   onSelectPage,
 }: ItemTableProps) {
@@ -251,6 +255,12 @@ export function ItemTable({
     enabled: configQuery.isSuccess,
     placeholderData: (previous) => previous,
   });
+
+  useEffect(() => {
+    if (configQuery.isSuccess) {
+      onQueryParamsChange?.(queryParams);
+    }
+  }, [configQuery.isSuccess, onQueryParamsChange, queryParams]);
 
   const template = configQuery.data?.template;
   const legend = configQuery.data?.legend ?? [];
@@ -322,10 +332,15 @@ export function ItemTable({
     onSelectPage(pageItems, event.target.checked);
   }
 
+  const itemsLoadError =
+    itemsQuery.isError && itemsQuery.error instanceof ApiError
+      ? itemsQuery.error
+      : null;
   const connectionError =
-    itemsQuery.isError &&
-    itemsQuery.error instanceof ApiError &&
-    (itemsQuery.error.status === 503 || itemsQuery.error.status === 504);
+    itemsLoadError !== null &&
+    (itemsLoadError.status === 503 || itemsLoadError.status === 504);
+  const itemsErrorMessage =
+    itemsLoadError?.message ?? "Could not load items.";
 
   const perPage = itemsQuery.data?.perPage ?? 20;
   const total = itemsQuery.data?.total ?? null;
@@ -425,18 +440,20 @@ export function ItemTable({
             Retry
           </Button>
         </div>
-      ) : connectionError ? (
+      ) : itemsLoadError ? (
         <div className="flex flex-col gap-3 rounded-lg border border-border bg-card px-4 py-4">
-          <p className="text-sm text-foreground">{itemsQuery.error.message}</p>
-          <Button
-            type="button"
-            variant="outline"
-            onClick={() => {
-              void itemsQuery.refetch();
-            }}
-          >
-            Retry
-          </Button>
+          <p className="text-sm text-foreground">{itemsErrorMessage}</p>
+          {connectionError ? (
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => {
+                void itemsQuery.refetch();
+              }}
+            >
+              Retry
+            </Button>
+          ) : null}
         </div>
       ) : (
         <div className="overflow-x-auto rounded-lg border border-border">
@@ -449,7 +466,9 @@ export function ItemTable({
                     type="checkbox"
                     className="size-4 rounded border-border"
                     checked={allPageSelected}
-                    disabled={pending || pageItems.length === 0}
+                    disabled={
+                      selectionDisabled || pending || pageItems.length === 0
+                    }
                     onChange={handleHeaderCheck}
                     aria-label="Select all items on this page"
                   />
@@ -550,6 +569,7 @@ export function ItemTable({
                           type="checkbox"
                           className="size-4 rounded border-border"
                           checked={isChecked}
+                          disabled={selectionDisabled}
                           onChange={(event) => {
                             onToggle(item, event.target.checked);
                           }}

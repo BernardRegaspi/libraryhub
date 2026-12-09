@@ -8,7 +8,7 @@ from app.integrations.koha.labels import build_item_query, normalize_label_item
 from app.models.identity import LibraryDepartment
 from app.schemas.auth import CurrentUserOut, DepartmentBrief, UserOut
 from app.services.label_config import LabelConfigError
-from app.services.label_items import branch_ids
+from app.services.label_items import branch_ids, label_branches
 
 
 class Settings:
@@ -98,6 +98,25 @@ def test_branch_ids_missing_active_department_returns_empty(db):
     assert branch_ids(db, user) == []
 
 
+def test_label_branches_active_department_unmapped_raises(db):
+    department = LibraryDepartment(
+        code=f"unmap-{uuid.uuid4().hex[:6]}",
+        name="Unmapped",
+        koha_branchcode=None,
+    )
+    db.add(department)
+    db.flush()
+    user = _current_user(
+        active_department_id=department.id,
+        departments=[_department_brief(department)],
+    )
+    with pytest.raises(LabelConfigError) as exc_info:
+        label_branches(db, user)
+    assert exc_info.value.status_code == 422
+    assert exc_info.value.code == "branch_unmapped"
+    assert exc_info.value.message == "This department has no Koha library."
+
+
 def test_branch_ids_all_departments_returns_accessible_branches(db):
     suffix = uuid.uuid4().hex[:6]
     with_branch = LibraryDepartment(
@@ -158,6 +177,17 @@ def test_unknown_filter_is_rejected():
     with pytest.raises(LabelConfigError) as exc_info:
         build_item_query(["UCL"], "title", "Ada", {"ccode": "CIR"})
     assert exc_info.value.code == "invalid_query"
+
+
+def test_normalize_collection_code_without_ccode():
+    raw = {
+        "item_id": 10,
+        "collection_code": "CIR",
+        "itemcallnumber": "CIR 100",
+        "home_library_id": "UCL",
+    }
+    row = normalize_label_item(raw, {})
+    assert row["collection_code"] == "CIR"
 
 
 def test_normalize_uses_itemcallnumber_and_biblio():
