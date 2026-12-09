@@ -83,3 +83,16 @@ test("font size steps down until the lines fit", () => {
   assert.ok(fitted < 15);
   assert.ok(fitted >= 5);
 });
+
+test("a preserved call number that fits stays at the maximum font", () => {
+  const fitted = fitFontSize(
+    ["CIR 570.72 R165 c.2 v.3 2025 Reprint Ed."],
+    {
+      stickerWidthMm: 38,
+      upperHeightMm: 39,
+      maxFontPt: 15,
+      lineHeight: 1.15,
+    },
+  );
+  assert.equal(fitted, 15);
+});
