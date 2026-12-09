@@ -1,14 +1,45 @@
 "use client";
 
-import { useCallback, useState } from "react";
-
 import {
-  ItemTable,
-  type LabelQueueEntry,
-} from "@/components/labels/item-table";
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { toast } from "sonner";
+
+import { ItemTable } from "@/components/labels/item-table";
+import {
+  PrintQueue,
+  type DeskQueueEntry,
+} from "@/components/labels/print-queue";
+import {
+  expandStickerEntries,
+  StickerSheet,
+} from "@/components/labels/sticker-sheet";
 import { ModuleFrame } from "@/components/layout/module-frame";
 import { Button } from "@/components/ui/button";
+import {
+  fetchLabelConfig,
+  fetchLabelItems,
+  resolveLabelItems,
+  type LabelItemsQueryParams,
+} from "@/lib/labels/api";
+import {
+  gridSize,
+  pageCount,
+  paperSize,
+  sheetOrigin,
+} from "@/lib/labels/layout";
 import type { LabelItem } from "@/lib/labels/types";
+
+const MM_TO_PX = 3.7795;
+const ZOOM_MIN = 0.3;
+const ZOOM_MAX = 2.5;
+const SELECT_ALL_CAP = 200;
 
 type LabelsDeskProps = {
   permissions: string[];
@@ -16,44 +47,362 @@ type LabelsDeskProps = {
   canSelectAll: boolean;
 };
 
+function clampZoom(value: number): number {
+  return Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, value));
+}
+
+function clampQuantity(value: number): number {
+  return Math.min(99, Math.max(1, Math.floor(value)));
+}
+
+function useLatestLabelItemsQueryParams(): LabelItemsQueryParams | null {
+  const client = useQueryClient();
+  return useSyncExternalStore(
+    (onStoreChange) => client.getQueryCache().subscribe(onStoreChange),
+    () => {
+      const matches = client
+        .getQueryCache()
+        .findAll({ queryKey: ["labels", "items"] });
+      let latest: LabelItemsQueryParams | null = null;
+      let latestTime = 0;
+      for (const query of matches) {
+        const params = query.queryKey[2];
+        if (
+          query.state.dataUpdatedAt >= latestTime &&
+          params &&
+          typeof params === "object"
+        ) {
+          latestTime = query.state.dataUpdatedAt;
+          latest = params as LabelItemsQueryParams;
+        }
+      }
+      return latest;
+    },
+    () => null,
+  );
+}
+
 export function LabelsDesk({
   permissions: _permissions,
   departmentId,
   canSelectAll: _canSelectAll,
 }: LabelsDeskProps) {
-  const [selected, setSelected] = useState<Map<number, LabelQueueEntry>>(
+  const [selected, setSelected] = useState<Map<number, DeskQueueEntry>>(
     () => new Map(),
   );
+  const [order, setOrder] = useState<number[]>([]);
+  const [previewPage, setPreviewPage] = useState(0);
+  const [zoom, setZoom] = useState(1);
+  const [selectAllBusy, setSelectAllBusy] = useState(false);
+  const [refreshBusy, setRefreshBusy] = useState(false);
+  const previewPaneRef = useRef<HTMLDivElement>(null);
+
+  const itemsQueryParams = useLatestLabelItemsQueryParams();
+
+  const configQuery = useQuery({
+    queryKey: ["labels", "config"],
+    queryFn: fetchLabelConfig,
+  });
+
+  const template = configQuery.data?.template;
+  const legend = configQuery.data?.legend ?? [];
+
+  const queueEntries = useMemo(() => {
+    return order
+      .filter((id) => selected.has(id))
+      .map((id) => selected.get(id)!);
+  }, [order, selected]);
+
+  const stickerCount = useMemo(
+    () => expandStickerEntries(queueEntries).length,
+    [queueEntries],
+  );
+
+  const pages = template ? pageCount(stickerCount, template) : 1;
+
+  useEffect(() => {
+    setPreviewPage((current) => Math.min(current, Math.max(0, pages - 1)));
+  }, [pages]);
 
   const scrollToItems = useCallback(() => {
-    document.getElementById("label-items")?.scrollIntoView({ behavior: "smooth" });
+    document
+      .getElementById("label-items")
+      ?.scrollIntoView({ behavior: "smooth" });
   }, []);
 
   const onToggle = useCallback((item: LabelItem, checked: boolean) => {
-    setSelected((previous) => {
-      const next = new Map(previous);
-      if (checked) {
+    if (checked) {
+      setSelected((previous) => {
+        const next = new Map(previous);
         next.set(item.itemId, { item, quantity: 1, override: null });
-      } else {
+        return next;
+      });
+      setOrder((previous) =>
+        previous.includes(item.itemId) ? previous : [...previous, item.itemId],
+      );
+    } else {
+      setSelected((previous) => {
+        const next = new Map(previous);
         next.delete(item.itemId);
+        return next;
+      });
+      setOrder((previous) => previous.filter((id) => id !== item.itemId));
+    }
+  }, []);
+
+  const onSelectPage = useCallback((items: LabelItem[], checked: boolean) => {
+    if (checked) {
+      setSelected((previous) => {
+        const next = new Map(previous);
+        for (const item of items) {
+          next.set(item.itemId, { item, quantity: 1, override: null });
+        }
+        return next;
+      });
+      setOrder((previous) => {
+        const merged = [...previous];
+        for (const item of items) {
+          if (!merged.includes(item.itemId)) {
+            merged.push(item.itemId);
+          }
+        }
+        return merged;
+      });
+    } else {
+      const ids = new Set(items.map((item) => item.itemId));
+      setSelected((previous) => {
+        const next = new Map(previous);
+        for (const item of items) {
+          next.delete(item.itemId);
+        }
+        return next;
+      });
+      setOrder((previous) => previous.filter((id) => !ids.has(id)));
+    }
+  }, []);
+
+  const handleClearSelection = useCallback(() => {
+    setSelected(new Map());
+    setOrder([]);
+    setPreviewPage(0);
+  }, []);
+
+  const handleSelectAll = useCallback(async () => {
+    if (!itemsQueryParams || selectAllBusy) {
+      return;
+    }
+    setSelectAllBusy(true);
+    try {
+      let page = 1;
+      let added = 0;
+      let total = 0;
+      const toAdd: DeskQueueEntry[] = [];
+      const idsToAppend: number[] = [];
+      const seen = new Set(selected.keys());
+
+      while (added < SELECT_ALL_CAP) {
+        const result = await fetchLabelItems({
+          ...itemsQueryParams,
+          page,
+        });
+        total = result.total;
+        if (result.items.length === 0) {
+          break;
+        }
+        for (const item of result.items) {
+          if (added >= SELECT_ALL_CAP) {
+            break;
+          }
+          if (!seen.has(item.itemId)) {
+            toAdd.push({ item, quantity: 1, override: null });
+            idsToAppend.push(item.itemId);
+            seen.add(item.itemId);
+            added += 1;
+          }
+        }
+        if (page * result.perPage >= total) {
+          break;
+        }
+        page += 1;
       }
+
+      if (toAdd.length > 0) {
+        setSelected((previous) => {
+          const next = new Map(previous);
+          for (const entry of toAdd) {
+            next.set(entry.item.itemId, entry);
+          }
+          return next;
+        });
+        setOrder((previous) => {
+          const merged = [...previous];
+          for (const id of idsToAppend) {
+            if (!merged.includes(id)) {
+              merged.push(id);
+            }
+          }
+          return merged;
+        });
+      }
+
+      if (added >= SELECT_ALL_CAP && total > SELECT_ALL_CAP) {
+        toast.message(
+          `200 items selected. ${total - SELECT_ALL_CAP} more match this search.`,
+        );
+      }
+    } catch {
+      toast.error("Could not select items. Try again.");
+    } finally {
+      setSelectAllBusy(false);
+    }
+  }, [itemsQueryParams, selectAllBusy, selected]);
+
+  const handleRefresh = useCallback(async () => {
+    const ids = order.filter((id) => selected.has(id));
+    if (ids.length === 0 || refreshBusy) {
+      return;
+    }
+    setRefreshBusy(true);
+    try {
+      const { items, missingIds } = await resolveLabelItems(ids);
+      const updated = new Map(items.map((item) => [item.itemId, item]));
+      const missing = new Set(missingIds);
+      setSelected((previous) => {
+        const next = new Map(previous);
+        for (const id of ids) {
+          const entry = next.get(id);
+          if (!entry) {
+            continue;
+          }
+          const fresh = updated.get(id);
+          if (fresh) {
+            next.set(id, {
+              ...entry,
+              item: fresh,
+              missing: false,
+            });
+          } else if (missing.has(id)) {
+            next.set(id, { ...entry, missing: true });
+          }
+        }
+        return next;
+      });
+    } catch {
+      toast.error("Could not refresh items from Koha. Try again.");
+    } finally {
+      setRefreshBusy(false);
+    }
+  }, [order, selected, refreshBusy]);
+
+  const handleFitZoom = useCallback(() => {
+    const pane = previewPaneRef.current;
+    if (!template || !pane) {
+      return;
+    }
+    const paper = paperSize(template);
+    const next = pane.clientWidth / (paper.widthMm * MM_TO_PX);
+    setZoom(clampZoom(next));
+  }, [template]);
+
+  const handleMoveUp = useCallback((itemId: number) => {
+    setOrder((previous) => {
+      const index = previous.indexOf(itemId);
+      if (index <= 0) {
+        return previous;
+      }
+      const next = [...previous];
+      const swap = next[index - 1]!;
+      next[index - 1] = itemId;
+      next[index] = swap;
       return next;
     });
   }, []);
 
-  const onSelectPage = useCallback((items: LabelItem[], checked: boolean) => {
-    setSelected((previous) => {
-      const next = new Map(previous);
-      for (const item of items) {
-        if (checked) {
-          next.set(item.itemId, { item, quantity: 1, override: null });
-        } else {
-          next.delete(item.itemId);
-        }
+  const handleMoveDown = useCallback((itemId: number) => {
+    setOrder((previous) => {
+      const index = previous.indexOf(itemId);
+      if (index < 0 || index >= previous.length - 1) {
+        return previous;
       }
+      const next = [...previous];
+      const swap = next[index + 1]!;
+      next[index + 1] = itemId;
+      next[index] = swap;
       return next;
     });
   }, []);
+
+  const handleQuantityChange = useCallback((itemId: number, quantity: number) => {
+    const clamped = clampQuantity(quantity);
+    setSelected((previous) => {
+      const entry = previous.get(itemId);
+      if (!entry) {
+        return previous;
+      }
+      const next = new Map(previous);
+      next.set(itemId, { ...entry, quantity: clamped });
+      return next;
+    });
+  }, []);
+
+  const handleApplyOverride = useCallback((itemId: number, override: string) => {
+    setSelected((previous) => {
+      const entry = previous.get(itemId);
+      if (!entry) {
+        return previous;
+      }
+      const next = new Map(previous);
+      next.set(itemId, { ...entry, override });
+      return next;
+    });
+  }, []);
+
+  const handleRevertOverride = useCallback((itemId: number) => {
+    setSelected((previous) => {
+      const entry = previous.get(itemId);
+      if (!entry) {
+        return previous;
+      }
+      const next = new Map(previous);
+      next.set(itemId, { ...entry, override: null });
+      return next;
+    });
+  }, []);
+
+  const handleRemove = useCallback((itemId: number) => {
+    setSelected((previous) => {
+      const next = new Map(previous);
+      next.delete(itemId);
+      return next;
+    });
+    setOrder((previous) => previous.filter((id) => id !== itemId));
+  }, []);
+
+  const layoutWarnings = useMemo(() => {
+    if (!template) {
+      return [];
+    }
+    const warnings: string[] = [];
+    const origin = sheetOrigin(template);
+    const grid = gridSize(template);
+    const paper = paperSize(template);
+    if (!origin.fits) {
+      warnings.push(
+        `Layout exceeds the paper. Grid is ${grid.widthMm.toFixed(1)}×${grid.heightMm.toFixed(1)} mm on a ${paper.widthMm}×${paper.heightMm} mm page.`,
+      );
+    }
+    if (template.upperHeightMm >= template.stickerHeightMm - 1) {
+      warnings.push("Upper section leaves no room for the color strip.");
+    }
+    return warnings;
+  }, [template]);
+
+  const hasQueue = queueEntries.length > 0;
+  const paperDims = template ? paperSize(template) : null;
+  const scaledWidthPx = paperDims ? paperDims.widthMm * MM_TO_PX * zoom : 0;
+  const scaledHeightPx = paperDims ? paperDims.heightMm * MM_TO_PX * zoom : 0;
+
+  const configReady = configQuery.isSuccess && template != null;
 
   return (
     <>
@@ -73,17 +422,36 @@ export function LabelsDesk({
           <Button type="button" variant="outline" onClick={scrollToItems}>
             Add Items
           </Button>
-          <Button type="button" variant="outline" disabled>
+          <Button
+            type="button"
+            variant="outline"
+            disabled={!configReady || !itemsQueryParams || selectAllBusy}
+            onClick={() => {
+              void handleSelectAll();
+            }}
+          >
             Select All
           </Button>
-          <Button type="button" variant="outline" disabled>
+          <Button
+            type="button"
+            variant="outline"
+            disabled={!hasQueue}
+            onClick={handleClearSelection}
+          >
             Clear Selection
           </Button>
           <span className="mx-1 hidden h-6 w-px bg-border sm:block" aria-hidden />
           <Button type="button" variant="outline" disabled>
             Reset Layout
           </Button>
-          <Button type="button" variant="outline" disabled>
+          <Button
+            type="button"
+            variant="outline"
+            disabled={!hasQueue || refreshBusy}
+            onClick={() => {
+              void handleRefresh();
+            }}
+          >
             Refresh Preview
           </Button>
           <div className="ml-auto flex flex-wrap gap-2">
@@ -100,13 +468,141 @@ export function LabelsDesk({
           className="overflow-hidden rounded-lg border border-border bg-card"
           aria-label="Sticker preview"
         >
-          <div className="border-b border-border px-3 py-2">
-            <h2 className="text-sm font-semibold text-foreground">Sticker preview</h2>
+          <div className="flex flex-wrap items-center gap-2 border-b border-border px-3 py-2">
+            <h2 className="text-sm font-semibold text-foreground">
+              Sticker preview
+            </h2>
+            {hasQueue && template ? (
+              <div className="ml-auto flex flex-wrap items-center gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={previewPage <= 0}
+                  onClick={() => {
+                    setPreviewPage((page) => Math.max(0, page - 1));
+                  }}
+                >
+                  Previous
+                </Button>
+                <span className="text-xs text-muted-foreground">
+                  Page {previewPage + 1} of {pages}
+                </span>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={previewPage >= pages - 1}
+                  onClick={() => {
+                    setPreviewPage((page) => Math.min(pages - 1, page + 1));
+                  }}
+                >
+                  Next
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    setZoom((value) => clampZoom(value - 0.1));
+                  }}
+                >
+                  Zoom out
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={handleFitZoom}
+                >
+                  Fit
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    setZoom((value) => clampZoom(value + 0.1));
+                  }}
+                >
+                  Zoom in
+                </Button>
+              </div>
+            ) : null}
           </div>
-          <div className="flex min-h-[320px] items-center justify-center bg-muted/40 p-8">
-            <p className="text-sm text-muted-foreground">No stickers yet</p>
+
+          {layoutWarnings.length > 0 ? (
+            <div className="space-y-1 border-b border-border bg-amber-50/80 px-3 py-2 text-xs text-amber-950">
+              {layoutWarnings.map((warning) => (
+                <p key={warning}>{warning}</p>
+              ))}
+            </div>
+          ) : null}
+
+          <div
+            ref={previewPaneRef}
+            className="min-h-[320px] overflow-auto bg-muted/40 p-4"
+          >
+            {!hasQueue || !template ? (
+              <div className="flex min-h-[288px] items-center justify-center">
+                <p className="text-sm text-muted-foreground">No stickers yet</p>
+              </div>
+            ) : (
+              <div
+                style={{
+                  width: `${scaledWidthPx}px`,
+                  height: `${scaledHeightPx}px`,
+                }}
+              >
+                <div
+                  style={{
+                    transform: `scale(${zoom})`,
+                    transformOrigin: "top left",
+                    width: `${paperDims!.widthMm}mm`,
+                    height: `${paperDims!.heightMm}mm`,
+                  }}
+                >
+                  <StickerSheet
+                    template={template}
+                    rules={legend}
+                    entries={queueEntries}
+                    pageIndex={previewPage}
+                    mode="preview"
+                  />
+                </div>
+              </div>
+            )}
           </div>
         </section>
+
+        {hasQueue && template ? (
+          <section
+            className="overflow-hidden rounded-lg border border-border bg-card"
+            aria-label="Print queue"
+          >
+            <div className="border-b border-border px-4 py-3">
+              <h2 className="text-sm font-semibold text-foreground">
+                Print queue
+              </h2>
+              <p className="text-xs text-muted-foreground">
+                {stickerCount} sticker{stickerCount === 1 ? "" : "s"} in queue
+                order
+              </p>
+            </div>
+            <PrintQueue
+              template={template}
+              rules={legend}
+              orderedIds={order}
+              entries={selected}
+              onMoveUp={handleMoveUp}
+              onMoveDown={handleMoveDown}
+              onQuantityChange={handleQuantityChange}
+              onApplyOverride={handleApplyOverride}
+              onRevertOverride={handleRevertOverride}
+              onRemove={handleRemove}
+            />
+          </section>
+        ) : null}
 
         <section
           id="label-items"
@@ -114,7 +610,9 @@ export function LabelsDesk({
           aria-label="Item selection"
         >
           <div className="border-b border-border px-4 py-3">
-            <h2 className="text-sm font-semibold text-foreground">Item selection</h2>
+            <h2 className="text-sm font-semibold text-foreground">
+              Item selection
+            </h2>
           </div>
           <ItemTable
             departmentId={departmentId}
