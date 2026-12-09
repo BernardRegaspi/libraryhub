@@ -41,6 +41,13 @@ export const STAFF_NAV: StaffNavItem[] = [
   },
   {
     group: "Library",
+    label: "Call Number Labels",
+    href: "/labels",
+    permission: "labels.view",
+    icon: Bookmark01Icon,
+  },
+  {
+    group: "Library",
     label: "Patrons",
     href: "/patrons",
     permission: "patrons.view",
