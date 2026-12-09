@@ -74,7 +74,7 @@ test("a blank override falls through to the Koha call number", () => {
 });
 
 test("font size steps down until the lines fit", () => {
-  const fitted = fitFontSize(["CIR 570.72 R165 c.2 v.3 2025 Reprint Ed."], {
+  const fitted = fitFontSize(["W".repeat(80)], {
     stickerWidthMm: 38,
     upperHeightMm: 39,
     maxFontPt: 15,
