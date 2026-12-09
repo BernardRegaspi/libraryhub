@@ -255,9 +255,15 @@ export function ItemTable({
   const template = configQuery.data?.template;
   const legend = configQuery.data?.legend ?? [];
   const pending =
-    itemsQuery.isPending ||
-    itemsQuery.isPlaceholderData ||
-    configQuery.isPending;
+    configQuery.isPending ||
+    (configQuery.isSuccess &&
+      (itemsQuery.isPending || itemsQuery.isPlaceholderData));
+
+  const configError = configQuery.isError;
+  const configErrorMessage =
+    configQuery.error instanceof Error
+      ? configQuery.error.message
+      : "Label settings could not be loaded.";
 
   const pageItems = useMemo(() => {
     const raw = itemsQuery.data?.items ?? [];
@@ -406,7 +412,20 @@ export function ItemTable({
         ) : null}
       </div>
 
-      {connectionError ? (
+      {configError ? (
+        <div className="flex flex-col gap-3 rounded-lg border border-border bg-card px-4 py-4">
+          <p className="text-sm text-foreground">{configErrorMessage}</p>
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() => {
+              void configQuery.refetch();
+            }}
+          >
+            Retry
+          </Button>
+        </div>
+      ) : connectionError ? (
         <div className="flex flex-col gap-3 rounded-lg border border-border bg-card px-4 py-4">
           <p className="text-sm text-foreground">{itemsQuery.error.message}</p>
           <Button
@@ -485,7 +504,9 @@ export function ItemTable({
             <tbody>
               {pending ? (
                 <ItemTableSkeleton />
-              ) : pageItems.length === 0 ? (
+              ) : configQuery.isSuccess &&
+                !itemsQuery.isError &&
+                pageItems.length === 0 ? (
                 <tr>
                   <td className="px-3 py-8" colSpan={8}>
                     <div className="flex flex-col items-center gap-3 text-center">
@@ -600,7 +621,7 @@ export function ItemTable({
         </div>
       )}
 
-      {!connectionError && !pending && total !== 0 ? (
+      {!configError && !connectionError && !pending && total !== 0 ? (
         <CatalogPagination
           page={currentPage}
           total={total}
