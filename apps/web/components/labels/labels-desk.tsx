@@ -6,6 +6,7 @@ import "@/app/(app)/labels/labels.css";
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -120,7 +121,17 @@ export function LabelsDesk({
   const [legendRules, setLegendRules] = useState<LabelRule[]>([]);
   const [legendPage, setLegendPage] = useState(false);
   const [printRoot, setPrintRoot] = useState<React.ReactNode>(null);
+  const printRootReadyRef = useRef<null | (() => void)>(null);
   const [saveTemplateBusy, setSaveTemplateBusy] = useState(false);
+
+  useLayoutEffect(() => {
+    if (printRootReadyRef.current === null) {
+      return;
+    }
+    const ready = printRootReadyRef.current;
+    printRootReadyRef.current = null;
+    ready();
+  }, [printRoot]);
 
   const canPrint = permissions.includes("labels.print");
   const canManageColors = permissions.includes("labels.manage_colors");
@@ -505,7 +516,10 @@ export function LabelsDesk({
           throw error;
         }
       }
-      setPrintRoot(content);
+      await new Promise<void>((resolve) => {
+        printRootReadyRef.current = resolve;
+        setPrintRoot(content);
+      });
     },
     [pages, stickerCount, template],
   );

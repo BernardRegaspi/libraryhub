@@ -160,12 +160,7 @@ export const PrintActions = forwardRef<PrintActionsHandle, PrintActionsProps>(
           } catch {
             return;
           }
-          await new Promise<void>((resolve) => {
-            window.setTimeout(() => {
-              window.print();
-              resolve();
-            }, 80);
-          });
+          window.print();
         } finally {
           setPrintBusy(false);
         }
