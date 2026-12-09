@@ -1,0 +1,40 @@
+#label-print-root {
+  display: none;
+}
+
+@media print {
+  @page {
+    margin: 0;
+  }
+
+  body * {
+    visibility: hidden;
+  }
+
+  #label-print-root,
+  #label-print-root * {
+    visibility: visible;
+  }
+
+  #label-print-root {
+    display: block;
+    position: absolute;
+    left: 0;
+    top: 0;
+  }
+
+  .label-sheet {
+    break-after: page;
+    page-break-after: always;
+  }
+
+  .label-sheet:last-child {
+    break-after: auto;
+    page-break-after: auto;
+  }
+
+  * {
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+}

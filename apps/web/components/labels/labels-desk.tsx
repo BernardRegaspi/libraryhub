@@ -1,5 +1,8 @@
 "use client";
 
+import "@fontsource/playfair-display/700.css";
+import "@/app/(app)/labels/labels.css";
+
 import {
   useCallback,
   useEffect,
@@ -12,6 +15,12 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 
 import { ItemTable } from "@/components/labels/item-table";
+import { LegendPanel } from "@/components/labels/legend-panel";
+import { PrintConfig } from "@/components/labels/print-config";
+import {
+  PrintActions,
+  type PrintActionsHandle,
+} from "@/components/labels/print-actions";
 import {
   PrintQueue,
   type DeskQueueEntry,
@@ -22,10 +31,13 @@ import {
 } from "@/components/labels/sticker-sheet";
 import { ModuleFrame } from "@/components/layout/module-frame";
 import { Button } from "@/components/ui/button";
+import { ApiError } from "@/lib/api";
 import {
   fetchLabelConfig,
   fetchLabelItems,
+  recordLabelPrint,
   resolveLabelItems,
+  saveLabelTemplate,
   type LabelItemsQueryParams,
 } from "@/lib/labels/api";
 import {
@@ -34,7 +46,7 @@ import {
   paperSize,
   sheetOrigin,
 } from "@/lib/labels/layout";
-import type { LabelItem } from "@/lib/labels/types";
+import type { LabelItem, LabelRule, LabelTemplate } from "@/lib/labels/types";
 
 const MM_TO_PX = 3.7795;
 const ZOOM_MIN = 0.3;
@@ -82,8 +94,12 @@ function useLatestLabelItemsQueryParams(): LabelItemsQueryParams | null {
   );
 }
 
+function copyTemplate(template: LabelTemplate): LabelTemplate {
+  return { ...template };
+}
+
 export function LabelsDesk({
-  permissions: _permissions,
+  permissions,
   departmentId,
   canSelectAll: _canSelectAll,
 }: LabelsDeskProps) {
@@ -96,7 +112,21 @@ export function LabelsDesk({
   const [selectAllBusy, setSelectAllBusy] = useState(false);
   const [refreshBusy, setRefreshBusy] = useState(false);
   const previewPaneRef = useRef<HTMLDivElement>(null);
+  const printActionsRef = useRef<PrintActionsHandle>(null);
+  const [sessionTemplate, setSessionTemplate] = useState<LabelTemplate | null>(
+    null,
+  );
+  const [orgTemplate, setOrgTemplate] = useState<LabelTemplate | null>(null);
+  const [legendRules, setLegendRules] = useState<LabelRule[]>([]);
+  const [legendPage, setLegendPage] = useState(false);
+  const [printRoot, setPrintRoot] = useState<React.ReactNode>(null);
+  const [saveTemplateBusy, setSaveTemplateBusy] = useState(false);
 
+  const canPrint = permissions.includes("labels.print");
+  const canManageColors = permissions.includes("labels.manage_colors");
+  const canManageTemplates = permissions.includes("labels.manage_templates");
+
+  const queryClient = useQueryClient();
   const itemsQueryParams = useLatestLabelItemsQueryParams();
 
   const configQuery = useQuery({
@@ -104,8 +134,17 @@ export function LabelsDesk({
     queryFn: fetchLabelConfig,
   });
 
-  const template = configQuery.data?.template;
-  const legend = configQuery.data?.legend ?? [];
+  useEffect(() => {
+    if (configQuery.data?.template) {
+      const fetched = copyTemplate(configQuery.data.template);
+      setOrgTemplate(fetched);
+      setSessionTemplate((current) => current ?? fetched);
+      setLegendRules(configQuery.data.legend);
+    }
+  }, [configQuery.data]);
+
+  const template = sessionTemplate;
+  const legend = legendRules;
 
   const queueEntries = useMemo(() => {
     return order
@@ -411,6 +450,65 @@ export function LabelsDesk({
   const scaledHeightPx = paperDims ? paperDims.heightMm * MM_TO_PX * zoom : 0;
 
   const configReady = configQuery.isSuccess && template != null;
+  const layoutFits = template ? sheetOrigin(template).fits : true;
+
+  const handleResetLayout = useCallback(() => {
+    if (!orgTemplate || !canPrint) {
+      return;
+    }
+    setSessionTemplate(copyTemplate(orgTemplate));
+    toast.message("Layout reset to the saved organization template.");
+  }, [canPrint, orgTemplate]);
+
+  const handleSaveTemplate = useCallback(async () => {
+    if (!template || !canManageTemplates) {
+      return;
+    }
+    setSaveTemplateBusy(true);
+    try {
+      const saved = await saveLabelTemplate(template);
+      const next = copyTemplate(saved);
+      setOrgTemplate(next);
+      setSessionTemplate({ ...next, startPosition: template.startPosition });
+      void queryClient.invalidateQueries({ queryKey: ["labels", "config"] });
+      toast.success("Organization template saved.");
+    } catch (error) {
+      if (error instanceof ApiError) {
+        toast.error(error.detail?.message ?? error.message);
+      } else {
+        toast.error("Could not save the template.");
+      }
+    } finally {
+      setSaveTemplateBusy(false);
+    }
+  }, [canManageTemplates, queryClient, template]);
+
+  const handlePrintJob = useCallback(
+    async (content: React.ReactNode, options: { audit: boolean }) => {
+      if (!template) {
+        return;
+      }
+      if (options.audit) {
+        try {
+          await recordLabelPrint({
+            stickerCount,
+            pageCount: pages,
+            paper: template.paper,
+            orientation: template.orientation,
+          });
+        } catch (error) {
+          if (error instanceof ApiError) {
+            toast.error(error.detail?.message ?? error.message);
+          } else {
+            toast.error("Could not record the print.");
+          }
+          throw error;
+        }
+      }
+      setPrintRoot(content);
+    },
+    [pages, stickerCount, template],
+  );
 
   return (
     <>
@@ -449,7 +547,12 @@ export function LabelsDesk({
             Clear Selection
           </Button>
           <span className="mx-1 hidden h-6 w-px bg-border sm:block" aria-hidden />
-          <Button type="button" variant="outline" disabled>
+          <Button
+            type="button"
+            variant="outline"
+            disabled={!configReady || !canPrint}
+            onClick={handleResetLayout}
+          >
             Reset Layout
           </Button>
           <Button
@@ -463,14 +566,67 @@ export function LabelsDesk({
             Refresh Preview
           </Button>
           <div className="ml-auto flex flex-wrap gap-2">
-            <Button type="button" variant="outline" disabled>
+            <Button
+              type="button"
+              variant="outline"
+              disabled={!hasQueue}
+              onClick={() => {
+                printActionsRef.current?.openPreviewAll();
+              }}
+            >
               Print Preview
             </Button>
-            <Button type="button" disabled>
+            <Button
+              type="button"
+              disabled={!canPrint || !hasQueue}
+              onClick={() => {
+                printActionsRef.current?.startPrint();
+              }}
+            >
               Print Labels
             </Button>
           </div>
         </div>
+
+        {configReady && template ? (
+          <div className="grid gap-4 lg:grid-cols-3">
+            <PrintConfig
+              template={template}
+              disabled={!canPrint}
+              canSaveTemplate={canManageTemplates}
+              saveBusy={saveTemplateBusy}
+              onChange={setSessionTemplate}
+              onReset={handleResetLayout}
+              onSaveTemplate={() => {
+                void handleSaveTemplate();
+              }}
+            />
+            <LegendPanel
+              rules={legend}
+              canManage={canManageColors}
+              onRulesSaved={(rules) => {
+                setLegendRules(rules);
+                void queryClient.invalidateQueries({
+                  queryKey: ["labels", "config"],
+                });
+              }}
+            />
+            <PrintActions
+              ref={printActionsRef}
+              template={template}
+              rules={legend}
+              entries={queueEntries}
+              stickerCount={stickerCount}
+              pageCount={pages}
+              layoutFits={layoutFits}
+              canPrint={canPrint}
+              hasQueue={hasQueue}
+              legendPage={legendPage}
+              onLegendPageChange={setLegendPage}
+              onPrintJob={handlePrintJob}
+            />
+          </div>
+        ) : null}
 
         <section
           className="overflow-hidden rounded-lg border border-border bg-card"
@@ -629,6 +785,9 @@ export function LabelsDesk({
             onSelectPage={onSelectPage}
           />
         </section>
+      </div>
+      <div id="label-print-root" aria-hidden>
+        {printRoot}
       </div>
     </>
   );

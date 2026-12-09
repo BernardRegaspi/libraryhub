@@ -221,3 +221,89 @@ export async function resolveLabelItems(
     missingIds: payload.missing_ids,
   };
 }
+
+export function templateToPayload(
+  template: LabelTemplate,
+): LabelTemplatePayload {
+  return {
+    paper: template.paper,
+    orientation: template.orientation,
+    columns: template.columns,
+    rows: template.rows,
+    sticker_width_mm: template.stickerWidthMm,
+    sticker_height_mm: template.stickerHeightMm,
+    upper_height_mm: template.upperHeightMm,
+    horizontal_align: template.horizontalAlign,
+    vertical_align: template.verticalAlign,
+    margin_left_mm: template.marginLeftMm,
+    margin_top_mm: template.marginTopMm,
+    offset_x_mm: template.offsetXMm,
+    offset_y_mm: template.offsetYMm,
+    font_family: template.fontFamily,
+    max_font_pt: template.maxFontPt,
+    line_height: template.lineHeight,
+    border_mm: template.borderMm,
+    show_collection: template.showCollection,
+    show_year: template.showYear,
+  };
+}
+
+function rulesToPayload(rules: LabelRule[]): LabelRulePayload[] {
+  return rules.map((rule) => ({
+    id: rule.id,
+    group: rule.group,
+    group_name: rule.groupName,
+    code: rule.code,
+    display_name: rule.displayName,
+    color: rule.color,
+    enabled: rule.enabled,
+  }));
+}
+
+export async function saveLabelTemplate(
+  template: LabelTemplate,
+): Promise<LabelTemplate> {
+  const response = await fetchApi<{ template: LabelTemplatePayload }>(
+    "/labels/template",
+    {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(templateToPayload(template)),
+    },
+  );
+  return mapTemplate(response.template);
+}
+
+export async function saveLabelColors(
+  rules: LabelRule[],
+): Promise<LabelRule[]> {
+  const response = await fetchApi<{ legend: LabelRulePayload[] }>(
+    "/labels/colors",
+    {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(rulesToPayload(rules)),
+    },
+  );
+  return response.legend.map(mapRule);
+}
+
+export type LabelPrintRequest = {
+  stickerCount: number;
+  pageCount: number;
+  paper: LabelTemplate["paper"];
+  orientation: LabelTemplate["orientation"];
+};
+
+export async function recordLabelPrint(body: LabelPrintRequest): Promise<void> {
+  await fetchApi("/labels/prints", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      sticker_count: body.stickerCount,
+      page_count: body.pageCount,
+      paper: body.paper,
+      orientation: body.orientation,
+    }),
+  });
+}
