@@ -3,6 +3,7 @@
 import {
   forwardRef,
   useCallback,
+  useEffect,
   useImperativeHandle,
   useMemo,
   useState,
@@ -26,11 +27,24 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { formatCallNumber } from "@/lib/labels/format";
+import { collectionCodeForLabel, formatCallNumber } from "@/lib/labels/format";
 import { paperSize } from "@/lib/labels/layout";
 import type { LabelRule, LabelTemplate } from "@/lib/labels/types";
 
 const MM_TO_PX = 3.7795;
+const PREVIEW_CHROME_PX = 200;
+
+function fitPreviewScale(
+  paper: { widthMm: number; heightMm: number },
+  viewportWidth: number,
+  viewportHeight: number,
+): number {
+  const maxWidth = Math.max(240, viewportWidth - 48);
+  const maxHeight = Math.max(240, viewportHeight - PREVIEW_CHROME_PX);
+  const pageWidth = paper.widthMm * MM_TO_PX;
+  const pageHeight = paper.heightMm * MM_TO_PX;
+  return Math.min(1, maxWidth / pageWidth, maxHeight / pageHeight);
+}
 
 export type PrintActionsHandle = {
   openPreviewAll: () => void;
@@ -77,14 +91,19 @@ function stickerWarningCount(
   const stickers = expandStickerEntries(entries);
   let count = 0;
   for (const sticker of stickers) {
+    const collectionCode = collectionCodeForLabel(
+      sticker.item.callNumber,
+      sticker.item.collectionCode,
+      rules,
+    );
     const formatted = formatCallNumber({
       callNumber: sticker.item.callNumber,
-      collectionCode: sticker.item.collectionCode,
+      collectionCode,
       override: sticker.override,
       showCollection: template.showCollection,
       showYear: template.showYear,
     });
-    const rule = matchColorRule(rules, sticker.item.collectionCode);
+    const rule = matchColorRule(rules, collectionCode);
     if (formatted.state === "missing" || rule === null) {
       count += 1;
     }
@@ -224,13 +243,31 @@ export const PrintActions = forwardRef<PrintActionsHandle, PrintActionsProps>(
     ]);
 
     const previewPaper = useMemo(() => paperSize(template), [template]);
-    const previewScale = useMemo(() => {
-      const maxWidth = Math.min(
-        typeof window !== "undefined" ? window.innerWidth - 80 : 900,
-        900,
-      );
-      return Math.min(0.9, maxWidth / (previewPaper.widthMm * MM_TO_PX));
-    }, [previewPaper.widthMm]);
+    const [previewScale, setPreviewScale] = useState(() =>
+      fitPreviewScale(
+        previewPaper,
+        typeof window === "undefined" ? 1280 : window.innerWidth,
+        typeof window === "undefined" ? 800 : window.innerHeight,
+      ),
+    );
+
+    useEffect(() => {
+      if (!previewOpen) {
+        return;
+      }
+      const update = () => {
+        setPreviewScale(
+          fitPreviewScale(
+            previewPaper,
+            window.innerWidth,
+            window.innerHeight,
+          ),
+        );
+      };
+      update();
+      window.addEventListener("resize", update);
+      return () => window.removeEventListener("resize", update);
+    }, [previewOpen, previewPaper]);
 
     return (
       <>
@@ -406,7 +443,7 @@ export const PrintActions = forwardRef<PrintActionsHandle, PrintActionsProps>(
         </Dialog>
 
         <Dialog open={previewOpen} onOpenChange={setPreviewOpen}>
-          <DialogContent className="max-h-[90vh] max-w-5xl overflow-y-auto">
+          <DialogContent className="flex w-max max-h-[calc(100dvh-1.5rem)] max-w-[calc(100vw-1.5rem)] flex-col gap-3 overflow-y-auto sm:max-w-[calc(100vw-1.5rem)]">
             <DialogHeader>
               <DialogTitle>Print preview</DialogTitle>
             </DialogHeader>

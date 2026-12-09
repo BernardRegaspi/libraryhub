@@ -1,0 +1,551 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Call Number Labels — libraryhub (Prototype)</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/inter@5/400.css" />
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/inter@5/500.css" />
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/inter@5/600.css" />
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/inter@5/700.css" />
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/playfair-display@5/700.css" />
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css" />
+<script src="https://cdn.tailwindcss.com"></script>
+<script>
+tailwind.config={theme:{extend:{colors:{
+ maroon:{50:"#FBF4F4",100:"#F6E6E6",200:"#ECCFCF",300:"#DCA9AA",400:"#C67678",500:"#AC4A4D",600:"#932F33",700:"#7D1519",800:"#661114",900:"#4C0D10",950:"#2E080A"},
+ gold:{50:"#FFFAEB",100:"#FFF3C8",200:"#FFE59A",300:"#FFD25E",400:"#FAA61A",500:"#E08600",600:"#B96A00",700:"#945300",800:"#7A4300",900:"#683800"},
+ cream:"#FAF7F1",parchment:"#F3ECE1",ink:"#221A18"},
+ fontFamily:{sans:["Inter","ui-sans-serif","system-ui","sans-serif"],display:['"Playfair Display"',"Georgia","serif"]}}}};
+</script>
+<style>
+ body{background:#FAF7F1;color:#221A18}
+ ::selection{background:#FAA61A;color:#2E080A}
+ :focus-visible{outline:3px solid #FAA61A;outline-offset:2px;border-radius:6px}
+ .nav-item{display:flex;align-items:center;gap:.75rem;padding:.5rem .75rem;border-radius:.6rem;color:rgba(250,247,241,.75);font-size:.85rem;font-weight:500;width:100%;text-align:left}
+ .nav-item:hover{background:rgba(255,255,255,.07);color:#fff}
+ .nav-item.active{background:#FAA61A;color:#2E080A;font-weight:700}
+ .nav-sub{padding-left:2.4rem;font-size:.8rem}
+ .card{background:#fff;border:1px solid rgba(125,21,25,.09);border-radius:.9rem;box-shadow:0 1px 2px rgba(34,26,24,.04),0 8px 24px -14px rgba(34,26,24,.14)}
+ .btn{display:inline-flex;align-items:center;gap:.45rem;border-radius:.6rem;padding:.45rem .8rem;font-size:.8rem;font-weight:600;transition:all .15s;white-space:nowrap}
+ .btn-p{background:#7D1519;color:#FAF7F1}.btn-p:hover:not(:disabled){background:#661114}
+ .btn-g{background:#FAA61A;color:#2E080A}.btn-g:hover:not(:disabled){background:#FFD25E}
+ .btn-o{border:1px solid rgba(125,21,25,.25);color:#7D1519;background:#fff}.btn-o:hover:not(:disabled){background:#FBF4F4}
+ .btn-s{padding:.3rem .55rem;font-size:.72rem}
+ .btn:disabled{opacity:.4;cursor:not-allowed}
+ .inp{width:100%;border:1px solid rgba(125,21,25,.2);border-radius:.55rem;padding:.4rem .6rem;font-size:.8rem;background:#fff}
+ .inp:focus{outline:none;border-color:#FAA61A;box-shadow:0 0 0 3px rgba(250,166,26,.25)}
+ .lbl{display:block;font-size:.68rem;font-weight:600;color:rgba(34,26,24,.65);margin-bottom:.2rem}
+ .badge{display:inline-flex;align-items:center;gap:.3rem;border-radius:9999px;padding:.1rem .5rem;font-size:.68rem;font-weight:700}
+ .b-green{background:#dcfce7;color:#166534}.b-red{background:#fee2e2;color:#991b1b}.b-amber{background:#fff3c8;color:#945300}.b-gray{background:#f1ece6;color:#5b4d48}.b-blue{background:#e0ecff;color:#1e40af}.b-maroon{background:#F6E6E6;color:#7D1519}
+ .eyebrow{font-size:.68rem;font-weight:700;letter-spacing:.2em;text-transform:uppercase;color:#B96A00}
+ table.t{width:100%;font-size:.8rem}
+ table.t th{text-align:left;font-size:.66rem;text-transform:uppercase;letter-spacing:.06em;color:rgba(34,26,24,.55);padding:.55rem .7rem;border-bottom:1px solid rgba(125,21,25,.1);background:#fdfaf6;font-weight:700;white-space:nowrap}
+ table.t td{padding:.5rem .7rem;border-bottom:1px solid rgba(125,21,25,.06);vertical-align:middle}
+ table.t tr:hover td{background:#fffaf2}
+ details>summary{list-style:none;cursor:pointer}details>summary::-webkit-details-marker{display:none}
+ details[open]>summary .chev{transform:rotate(90deg)}
+ .chev{transition:transform .15s}
+ .sk{background:linear-gradient(90deg,#f1ece6 25%,#faf6f0 50%,#f1ece6 75%);background-size:200% 100%;animation:sk 1.2s infinite;border-radius:.4rem}
+ @keyframes sk{to{background-position:-200% 0}}
+ .spin{animation:sp .8s linear infinite}@keyframes sp{to{transform:rotate(360deg)}}
+ .sheet-shadow{box-shadow:0 10px 40px -10px rgba(34,26,24,.35),0 0 0 1px rgba(0,0,0,.08)}
+ .lg-h{background:#7D1519;color:#FAF7F1;font-size:.68rem;font-weight:700;letter-spacing:.06em;text-transform:uppercase;padding:.3rem .6rem}
+ .lg-row{display:grid;grid-template-columns:1fr 3.2rem;border-top:1px solid #000;font-size:.78rem}
+ .lg-row>span{padding:.18rem .6rem;font-weight:700;font-family:Georgia,serif}
+ .lg-row>i{border-left:1px solid #000;display:block}
+ .lg-row.off{opacity:.4}
+ #printRoot{display:none}
+ @media print{
+   html,body{background:#fff!important;margin:0!important;padding:0!important}
+   #app,#modal,#toasts,.noprint{display:none!important}
+   #printRoot{display:block!important}
+   .pp{break-after:page;page-break-after:always;overflow:hidden;position:relative}
+   .pp:last-child{break-after:auto;page-break-after:auto}
+   *{-webkit-print-color-adjust:exact!important;print-color-adjust:exact!important}
+ }
+</style>
+<style id="pageStyle"></style>
+</head>
+<body class="font-sans antialiased">
+<div id="app" class="min-h-screen lg:flex">
+  <div id="scrim" class="fixed inset-0 bg-black/50 z-30 hidden lg:hidden" onclick="toggleSidebar(false)"></div>
+  <aside id="sidebar" class="fixed lg:sticky top-0 z-40 h-screen w-60 shrink-0 bg-maroon-950 text-cream flex flex-col -translate-x-full lg:translate-x-0 transition-transform">
+    <div class="px-5 h-16 flex items-center gap-3 border-b border-white/10">
+      <img src="https://www.usant.edu.ph/images/usant_logo_new.png" alt="" class="h-9 w-9 object-contain" onerror="this.style.display='none'"/>
+      <div class="leading-tight"><p class="font-display text-lg font-bold">libraryhub</p><p class="text-[10px] tracking-[.16em] uppercase text-gold-300">USANT · ULMS</p></div>
+    </div>
+    <nav class="flex-1 overflow-y-auto px-3 py-4 space-y-0.5" aria-label="Main">
+      <button class="nav-item" onclick="nav()"><i class="fa-solid fa-gauge-high w-4 text-center"></i>Dashboard</button>
+      <p class="px-3 pt-4 pb-1 text-[10px] font-bold tracking-[.2em] uppercase text-cream/35">Library</p>
+      <button class="nav-item" onclick="nav()"><i class="fa-solid fa-book-open w-4 text-center"></i>Catalog <i class="fa-solid fa-chevron-down text-[9px] ml-auto"></i></button>
+      <button class="nav-item nav-sub" onclick="nav()">Search catalog</button>
+      <button class="nav-item nav-sub active" aria-current="page"><i class="fa-solid fa-tags w-4 text-center"></i>Call Number Labels</button>
+      <button class="nav-item" onclick="nav()"><i class="fa-solid fa-id-card w-4 text-center"></i>Patrons</button>
+      <button class="nav-item" onclick="nav()"><i class="fa-solid fa-arrows-rotate w-4 text-center"></i>Circulation</button>
+      <button class="nav-item" onclick="nav()"><i class="fa-solid fa-barcode w-4 text-center"></i>Inventory</button>
+      <p class="px-3 pt-4 pb-1 text-[10px] font-bold tracking-[.2em] uppercase text-cream/35">Insights</p>
+      <button class="nav-item" onclick="nav()"><i class="fa-solid fa-chart-column w-4 text-center"></i>Reports</button>
+    </nav>
+    <div class="p-3 border-t border-white/10"><div class="rounded-xl bg-maroon-900/70 p-3 text-xs"><p class="flex items-center gap-2 font-semibold"><span id="sideDot" class="h-2 w-2 rounded-full bg-green-400"></span><span id="sideKoha">Koha connected</span></p><p class="text-cream/50 mt-1">Item data is read from Koha. Printing never writes to Koha.</p></div></div>
+  </aside>
+
+  <div class="flex-1 min-w-0 flex flex-col">
+    <header class="sticky top-0 z-20 bg-cream/90 backdrop-blur border-b border-maroon-900/10">
+      <div class="h-14 px-4 lg:px-6 flex items-center gap-3">
+        <button class="lg:hidden h-9 w-9 rounded-lg border border-maroon-900/15 text-maroon-800" onclick="toggleSidebar(true)" aria-label="Open menu"><i class="fa-solid fa-bars"></i></button>
+        <nav class="text-xs text-ink/55 hidden sm:flex items-center gap-2" aria-label="Breadcrumb"><span>Catalog</span><i class="fa-solid fa-chevron-right text-[8px]"></i><span class="font-semibold text-ink">Call Number Labels</span></nav>
+        <div class="ml-auto flex items-center gap-2">
+          <label class="sr-only" for="deptSel">Department</label>
+          <div class="relative"><i class="fa-solid fa-building-columns absolute left-2.5 top-1/2 -translate-y-1/2 text-maroon-700 text-xs pointer-events-none"></i><select id="deptSel" class="inp !pl-8 !w-auto font-semibold" onchange="ST.dept=this.value;ST.page=0;ST.tpage=1;refreshTable(true)"></select></div>
+          <span id="kohaPill" class="hidden sm:inline-flex badge b-green"><i class="fa-solid fa-circle text-[6px]"></i> Koha OK</span>
+          <span id="avatar" class="h-8 w-8 rounded-lg bg-maroon-700 text-gold-300 flex items-center justify-center text-xs font-bold">MR</span>
+        </div>
+      </div>
+    </header>
+
+    <main class="flex-1 p-4 lg:p-6 max-w-[1700px] w-full mx-auto">
+      <div class="flex flex-col lg:flex-row lg:items-end lg:justify-between gap-3 mb-3">
+        <div><p class="eyebrow">Catalog</p><h1 class="font-display text-2xl font-bold mt-0.5">Call Number Labels &amp; Sticker Printing</h1>
+        <p class="text-xs text-ink/60 mt-0.5">Select Koha items, verify stickers, print. Original Koha records are never modified.</p></div>
+        <div class="flex flex-wrap items-center gap-2 text-xs card px-3 py-2">
+          <span class="font-semibold text-ink/50 uppercase tracking-wider text-[10px]">Prototype controls</span>
+          <label class="flex items-center gap-1.5">Role <select id="roleSel" class="inp !w-auto !py-0.5" onchange="setRole(this.value)"><option value="admin">Library Administrator</option><option value="lib">Librarian (College)</option><option value="aud">Auditor (read-only)</option></select></label>
+          <label class="flex items-center gap-1.5 cursor-pointer"><input id="outChk" type="checkbox" class="accent-[#7D1519]" onchange="ST.outage=this.checked;refreshTable(true);paint()"/> Simulate Koha outage</label>
+        </div>
+      </div>
+
+      <!-- Toolbar -->
+      <div class="card p-2 flex flex-wrap items-center gap-1.5 mb-4" role="toolbar" aria-label="Label actions">
+        <button class="btn btn-o" onclick="focusAdd()"><i class="fa-solid fa-plus"></i>Add Items</button>
+        <button class="btn btn-o" onclick="selectAll()"><i class="fa-regular fa-square-check"></i>Select All</button>
+        <button class="btn btn-o" onclick="clearSel()"><i class="fa-regular fa-square-minus"></i>Clear Selection</button>
+        <span class="h-6 w-px bg-maroon-900/15 mx-1"></span>
+        <button class="btn btn-o" onclick="resetLayout()"><i class="fa-solid fa-rotate-left"></i>Reset Layout</button>
+        <button class="btn btn-o" onclick="refreshPreview()"><i class="fa-solid fa-arrows-rotate"></i>Refresh Preview</button>
+        <span class="ml-auto flex gap-1.5">
+          <button class="btn btn-o" id="tbPrev" onclick="openPreviewAll()"><i class="fa-solid fa-eye"></i>Print Preview</button>
+          <button class="btn btn-p" id="tbPrint" onclick="startPrint()"><i class="fa-solid fa-print"></i>Print Labels</button>
+        </span>
+      </div>
+
+      <div class="grid xl:grid-cols-[minmax(0,1fr)_400px] gap-4 items-start">
+        <!-- LEFT: Preview -->
+        <section class="card overflow-hidden" aria-label="Sticker preview">
+          <div class="flex flex-wrap items-center gap-2 px-3 py-2 border-b border-maroon-900/10 bg-white">
+            <h2 class="text-sm font-semibold mr-1">Sticker preview</h2>
+            <span id="pvMeta" class="text-[11px] text-ink/50"></span>
+            <div class="ml-auto flex items-center gap-1.5">
+              <button class="btn btn-o btn-s" onclick="pg(-1)" aria-label="Previous page"><i class="fa-solid fa-chevron-left"></i></button>
+              <span id="pgLbl" class="text-xs font-semibold w-24 text-center">Page 1 of 1</span>
+              <button class="btn btn-o btn-s" onclick="pg(1)" aria-label="Next page"><i class="fa-solid fa-chevron-right"></i></button>
+              <span class="h-5 w-px bg-maroon-900/15 mx-1"></span>
+              <button class="btn btn-o btn-s" onclick="zoom(-.1)" aria-label="Zoom out"><i class="fa-solid fa-magnifying-glass-minus"></i></button>
+              <span id="zLbl" class="text-xs font-semibold w-10 text-center">100%</span>
+              <button class="btn btn-o btn-s" onclick="zoom(.1)" aria-label="Zoom in"><i class="fa-solid fa-magnifying-glass-plus"></i></button>
+              <button class="btn btn-o btn-s" onclick="zoomFit()">Fit</button>
+            </div>
+          </div>
+          <div id="pvWarn"></div>
+          <div id="pvArea" class="bg-[#d9d2c8] p-5 overflow-auto" style="min-height:520px;max-height:calc(100vh - 230px)"><div id="pvHost" class="mx-auto"></div></div>
+          <div class="px-3 py-2 text-[11px] text-ink/50 border-t border-maroon-900/10 flex flex-wrap gap-x-4 gap-y-1">
+            <span><i class="fa-solid fa-ruler text-maroon-700"></i> Rendered in physical millimetres — zoom only scales the screen preview.</span>
+            <span><i class="fa-solid fa-triangle-exclamation text-gold-600"></i> Hatched strip = unmapped collection code.</span>
+          </div>
+        </section>
+
+        <!-- RIGHT: Controls -->
+        <aside class="space-y-3" aria-label="Controls">
+          <details class="card" open id="dPrint"><summary class="px-4 py-3 flex items-center gap-2 font-semibold text-sm"><i class="fa-solid fa-chevron-right chev text-[10px] text-maroon-700"></i>Print configuration<span id="cfgLock" class="ml-auto"></span></summary><div id="cfgBody" class="px-4 pb-4"></div></details>
+          <details class="card" open id="dLegend"><summary class="px-4 py-3 flex items-center gap-2 font-semibold text-sm"><i class="fa-solid fa-chevron-right chev text-[10px] text-maroon-700"></i>Label color legend<button class="btn btn-o btn-s ml-auto" id="btnManage" onclick="event.preventDefault();openManage()"><i class="fa-solid fa-sliders"></i>Manage</button></summary><div id="legendBody" class="px-4 pb-4"></div></details>
+          <details class="card" open id="dSel"><summary class="px-4 py-3 flex items-center gap-2 font-semibold text-sm"><i class="fa-solid fa-chevron-right chev text-[10px] text-maroon-700"></i>Selected items<span id="selCount" class="badge b-maroon ml-auto">0</span></summary><div id="selBody" class="px-4 pb-4"></div></details>
+          <details class="card" open id="dAct"><summary class="px-4 py-3 flex items-center gap-2 font-semibold text-sm"><i class="fa-solid fa-chevron-right chev text-[10px] text-maroon-700"></i>Print actions</summary><div id="actBody" class="px-4 pb-4"></div></details>
+        </aside>
+      </div>
+
+      <!-- Item selection -->
+      <section id="addSec" class="card mt-4 overflow-hidden" aria-label="Item selection">
+        <div class="px-4 py-3 border-b border-maroon-900/10 flex flex-wrap items-center gap-2"><h2 class="font-semibold text-sm">Item selection</h2><span id="tblSrc" class="text-[11px] text-ink/45"></span><span class="ml-auto text-xs text-ink/60"><b id="tblSel">0</b> selected</span></div>
+        <div class="p-3 grid md:grid-cols-[auto_1fr] xl:grid-cols-[auto_1fr_repeat(5,auto)] gap-2 border-b border-maroon-900/10 bg-parchment/40" id="filters"></div>
+        <div id="tblHost" class="overflow-x-auto"></div>
+        <div id="tblPager" class="px-4 py-2.5 flex items-center justify-between text-xs border-t border-maroon-900/10"></div>
+      </section>
+    </main>
+  </div>
+</div>
+
+<div id="modal" class="hidden fixed inset-0 z-[90] bg-black/55 items-start justify-center p-4 overflow-auto" onclick="if(event.target===this)closeModal()"><div id="modalBody" class="card w-full max-w-2xl my-8"></div></div>
+<div id="toasts" class="fixed bottom-5 right-5 z-[110] space-y-2"></div>
+<div id="printRoot"></div>
+
+<script>
+/* ================= DATA (synthetic — stands in for Koha API responses) ================= */
+const DEPTS=[{id:'col',n:'College Library'},{id:'grd',n:'Graduate School Library'},{id:'shs',n:'Senior High School Library'},{id:'jhs',n:'Junior High School Library'},{id:'gs',n:'Grade School Library'}];
+const dn=id=>(DEPTS.find(d=>d.id===id)||{}).n||id;
+const COLOR_NAMES={'#FFFF00':'Yellow','#FFFFFF':'White','#00B0F0':'Cyan','#ED7D31':'Orange','#7030A0':'Purple','#C00000':'Red','#70AD47':'Green','#806000':'Brown / Dark Gold','#FF4DB8':'Pink','#4472C4':'Blue','#FFC000':'Amber'};
+const GROUPS={general:'General Library Collections',master:'Masteral Thesis',under:'Undergrad Thesis'};
+const DEF_RULES=[
+ ['general','FIL','#FFFF00'],['general','CIR','#FFFFFF'],['general','GNR','#00B0F0'],['general','RES','#ED7D31'],['general','BKL','#7030A0'],['general','FIC','#C00000'],['general','NON FIC','#70AD47'],
+ ['master','PHD','#806000'],['master','MED','#FF4DB8'],['master','MBA','#FFFF00'],['master','MSC','#C00000'],['master','MAN','#70AD47'],
+ ['under','CEA','#FFFF00'],['under','CLA','#FFFFFF'],['under','CTE','#00B0F0'],['under','CME','#4472C4'],['under','COA','#7030A0'],['under','CCJE','#C00000'],['under','CHCE','#70AD47'],['under','CIBM','#ED7D31']
+].map((r,i)=>({id:i+1,group:r[0],code:r[1],name:r[1],color:r[2],on:true}));
+const RAW=[
+ ['CIR','col','570.72','R165',2025,'Research Methods in Biology','Ramos, Lourdes','BK','Book','Circulation Shelf'],
+ ['CIR','col','004.6','D45',2021,'Introduction to Information Systems','Dela Cruz, Ramon','BK','Book','Circulation Shelf'],
+ ['CIR','col','610.73','V55',2019,'Principles of Nursing Practice','Villanueva, Lourdes','BK','Book','Circulation Shelf'],
+ ['CIR','col','340.09','S36',2018,'The Philippine Legal System','Santos, Teresita','BK','Book','Circulation Shelf'],
+ ['FIL','col','959.9','S36',2018,'Philippine History and Government','Santos, Teresita','BK','Book','Filipiniana Section'],
+ ['FIL','jhs','899.21','R59',2016,'Noli Me Tangere (Student Edition)','Rizal, José','BK','Book','Filipiniana Section'],
+ ['FIL','gs','398.2','R49',2017,'Alamat: Philippine Legends for Children','Reyes, Amparo','BK','Book','Filipiniana Section'],
+ ['GNR','col','031','E53',2020,'Encyclopedia of World Science','Various','REF','Reference','Reference Section'],
+ ['GNR','shs','423','S78',2022,'Student Dictionary of English','Various','REF','Reference','Reference Section'],
+ ['RES','col','005.1','N38',2023,'Data Structures and Algorithms','Navarro, Paolo','BK','Book','Reserve Shelf'],
+ ['RES','shs','540','M46',2020,'General Chemistry for Senior High','Mendoza, Carlo','BK','Book','Reserve Shelf'],
+ ['BKL','gs','372.4','L56',2022,'Reading Readiness Booklet','Lim, Corazon','BK','Book','Booklet Rack'],
+ ['BKL','jhs','510','A33',2021,'Math Practice Booklet, Grade 8','Abad, Fernando','BK','Book','Booklet Rack'],
+ ['FIC','jhs','823','T64',2015,'The Island Summer','Torres, Marissa','FIC','Book','Fiction Corner'],
+ ['FIC','shs','813','G37',2019,'Letters from the Harbor','Garcia, Mylene','FIC','Book','Fiction Corner'],
+ ['FIC','gs','813','L56',2022,'Mango Tree Adventures','Lim, Corazon','FIC','Book','Fiction Corner'],
+ ['NON FIC','col','658','T36',2020,'Financial Accounting Fundamentals','Tan, Gloria','BK','Book','General Stacks'],
+ ['NON FIC','shs','306','G37',2019,'Understanding Culture, Society and Politics','Garcia, Mylene','BK','Book','General Stacks'],
+ ['NON FIC','gs','500','L56',2022,'My First Book of Science','Lim, Corazon','BK','Book','General Stacks'],
+ ['NON FIC','jhs','510','A33',2021,'Mathematics for Grade 8','Abad, Fernando','BK','Book','General Stacks'],
+ ['PHD','grd','378.242','O28',2024,'Learner Outcomes in Blended Classrooms','Ocampo, J.','TH','Thesis','Thesis Section'],
+ ['MED','grd','371.3','B38',2023,'Teacher Practices in Multigrade Classes','Bautista, Elena','TH','Thesis','Thesis Section'],
+ ['MBA','grd','658.4','C27',2022,'Employee Retention in Local SMEs','Castillo, Irene','TH','Thesis','Thesis Section'],
+ ['MSC','grd','570','P56',2024,'Soil Microbial Diversity in Bicol','Pineda, Harold','TH','Thesis','Thesis Section'],
+ ['MAN','grd','352.3','R45',2021,'Local Governance Performance Metrics','Reyes, Amparo','TH','Thesis','Thesis Section'],
+ ['MED','grd','371.1','D59',2025,'Instructional Leadership in Practice','Dizon, Carlo','TH','Thesis','Thesis Section'],
+ ['CEA','col','720','M37',2024,'Adaptive Reuse of Heritage Buildings','Mercado, Angelo','TH','Thesis','Thesis Section'],
+ ['CLA','col','340','L36',2023,'Legal Aid Access Among Barangays','Llanes, Beatrix','TH','Thesis','Thesis Section'],
+ ['CTE','col','372.6','S34',2022,'Literacy Strategies in Primary Grades','Salazar, Gina','TH','Thesis','Thesis Section'],
+ ['CME','col','610.7','A33',2025,'Nurse Retention in Provincial Hospitals','Abella, Francis','TH','Thesis','Thesis Section'],
+ ['COA','col','657','T65',2023,'Audit Quality in Cooperatives','Tolentino, Aileen','TH','Thesis','Thesis Section'],
+ ['CCJE','col','364','G66',2024,'Community Policing Perceptions','Gomez, Paolo','TH','Thesis','Thesis Section'],
+ ['CHCE','col','641.5','R36',2022,'Food Safety Practices in Local Eateries','Ramos, Denise','TH','Thesis','Thesis Section'],
+ ['CIBM','col','658.8','F47',2021,'Digital Marketing for Micro-Enterprises','Fernandez, Luisa','TH','Thesis','Thesis Section'],
+ ['AVR','shs','371.33','M44',2020,'Audio-Visual Learning Kit','Mendoza, Carlo','AV','Kit','AV Room'],
+ ['CIR','col','','','',2019,'Science Reader (uncatalogued donation)','Unknown','BK','Book','Processing'],
+ ['CIR','col','CIR 570.72 R165 c.2 v.3 2025 Reprint Ed.','','',2025,'Biology Reference Set, Vol. 3','Ramos, Lourdes','BK','Book','Circulation Shelf'],
+ ['ZZZ','grd','020','L55',2020,'Library Science Handbook','Lopez, Mario','BK','Book','Graduate Stacks'],
+];
+const ITEMS=RAW.map((r,i)=>{
+  let call; if(r[0]==='CIR'&&r[3]===''&&r[4]===''&&r[2]==='') call=''; else if(r[3]===''&&r[2].includes(' ')) call=r[2]; else call=[r[0],r[2],r[3],r[4]].join(' ');
+  const year=(typeof r[4]==='number'?r[4]:r[5]);
+  return {id:i+1,itemnumber:1000+i,barcode:(r[1].toUpperCase()+'-'+String(100200+i*37)),title:r[typeof r[4]==='number'?5:6],author:r[typeof r[4]==='number'?6:7],isbn:'978-971-'+String(1000+i*7)+'-'+(i%10),ccode:r[0],dept:r[1],itype:r[typeof r[4]==='number'?7:8],material:r[typeof r[4]==='number'?8:9],loc:r[typeof r[4]==='number'?9:10],year:year,call};
+});
+// patch the two special rows whose tuple shape differs
+ITEMS[35].call='';ITEMS[35].year=2019;ITEMS[35].title='Science Reader (uncatalogued donation)';ITEMS[35].author='Unknown';ITEMS[35].itype='BK';ITEMS[35].material='Book';ITEMS[35].loc='Processing';
+ITEMS[36].call='CIR 570.72 R165 c.2 v.3 2025 Reprint Ed.';ITEMS[36].year=2025;ITEMS[36].title='Biology Reference Set, Vol. 3';ITEMS[36].author='Ramos, Lourdes';ITEMS[36].itype='BK';ITEMS[36].material='Book';ITEMS[36].loc='Circulation Shelf';
+
+/* ================= STATE ================= */
+const PAPERS={A4:[210,297],Letter:[215.9,279.4],Legal:[215.9,355.6],A5:[148,210]};
+const DEF_CFG={paper:'A4',orient:'portrait',cols:5,rows:4,w:38,h:60,upper:39,hAlign:'center',vAlign:'center',ml:10,mt:20,ox:0,oy:0,font:'Georgia, "Times New Roman", serif',fs:15,bw:0.3,lh:1.15,start:1,showColl:true,showYear:true,legendPage:false};
+const ST={role:'admin',dept:'all',outage:false,page:0,tpage:1,zoom:1,fitZoom:true,cfg:{...DEF_CFG},rules:JSON.parse(JSON.stringify(DEF_RULES)),
+  queue:[{id:1,qty:1,over:null},{id:2,qty:1,over:null},{id:5,qty:1,over:null},{id:6,qty:1,over:null},{id:10,qty:1,over:null},{id:17,qty:2,over:null},{id:21,qty:1,over:null},{id:27,qty:1,over:null},{id:35,qty:1,over:null},{id:36,qty:1,over:null},{id:37,qty:1,over:null}],
+  q:'',field:'all',f:{ccode:'',itype:'',material:'',loc:'',year:''},sort:{k:'call',d:1},loading:false,skipConfirm:false};
+const ROLES={admin:{label:'Library Administrator',ini:'LA',depts:['col','grd','shs','jhs','gs'],print:true,manage:true,central:true},lib:{label:'Librarian',ini:'RM',depts:['col'],print:true,manage:false,central:false},aud:{label:'Auditor',ini:'VL',depts:['col','grd','shs','jhs','gs'],print:false,manage:false,central:true}};
+const R=()=>ROLES[ST.role];
+const C=()=>ST.cfg;
+const $=s=>document.querySelector(s);
+const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const MM=3.7795;
+
+/* ================= HELPERS ================= */
+function toast(m,t='ok'){const c={ok:'bg-maroon-900 text-cream',err:'bg-red-700 text-white',warn:'bg-gold-400 text-maroon-950'}[t];const ic={ok:'fa-circle-check',err:'fa-circle-exclamation',warn:'fa-triangle-exclamation'}[t];const e=document.createElement('div');e.className=`${c} rounded-xl shadow-lg px-4 py-3 text-sm max-w-sm flex gap-3 items-start`;e.innerHTML=`<i class="fa-solid ${ic} mt-0.5"></i><span>${m}</span>`;$('#toasts').appendChild(e);setTimeout(()=>e.remove(),4200)}
+function openModal(h,w='max-w-2xl'){$('#modalBody').className=`card w-full ${w} my-8`;$('#modalBody').innerHTML=h;$('#modal').classList.remove('hidden');$('#modal').classList.add('flex')}
+function closeModal(){$('#modal').classList.add('hidden');$('#modal').classList.remove('flex')}
+function toggleSidebar(o){$('#sidebar').classList.toggle('-translate-x-full',!o);$('#scrim').classList.toggle('hidden',!o)}
+function nav(){toast('Prototype: only the Call Number Labels module is built here.','warn')}
+document.addEventListener('keydown',e=>{if(e.key==='Escape')closeModal()});
+const badge=(t,c='gray',i='')=>`<span class="badge b-${c}">${i?`<i class="fa-solid ${i} text-[9px]"></i>`:''}${t}</span>`;
+const scopeDepts=()=>ST.dept==='all'?R().depts:[ST.dept];
+const inScope=it=>scopeDepts().includes(it.dept);
+const getItem=id=>ITEMS.find(i=>i.id===id);
+function ruleFor(code){return ST.rules.find(r=>r.on&&r.code.toUpperCase()===String(code).toUpperCase())}
+function paperDims(){const [a,b]=PAPERS[C().paper];return C().orient==='portrait'?[a,b]:[b,a]}
+const isLight=h=>{const n=parseInt(h.slice(1),16);return ((n>>16)*299+((n>>8)&255)*587+(n&255)*114)/1000>150};
+
+/* ================= CALL NUMBER FORMATTING ================= */
+function fmtItem(it,over){
+  if(over!=null&&over.trim()!=='') return {lines:over.split('\n').map(s=>s.trim()).filter(Boolean),state:'manual'};
+  if(!it.call) return {lines:['NO CALL','NUMBER'],state:'missing'};
+  const cc=(it.ccode||'').toUpperCase(),call=it.call.trim();
+  if(cc&&call.toUpperCase().startsWith(cc+' ')){
+    const rest=call.slice(cc.length).trim().split(/\s+/);
+    if(rest.length===3){const L=[it.ccode,...rest];const out=[];if(C().showColl)out.push(L[0]);out.push(L[1],L[2]);if(C().showYear)out.push(L[3]);return {lines:out,state:'split'}}
+  }
+  return {lines:[call],state:'preserved'};
+}
+function wrapCount(text,cpl){const words=text.split(' ');let n=1,len=0;for(const w of words){const add=(len?1:0)+w.length;if(len+add>cpl&&len>0){n++;len=w.length}else len+=add;if(w.length>cpl)n+=Math.floor(w.length/cpl)}return n}
+function fitSize(lines){
+  const c=C(),wPt=(c.w-3)*2.835,hPt=(c.upper-3)*2.835;
+  for(let s=c.fs;s>=5;s-=.5){const cpl=Math.floor(wPt/(s*0.62));const n=lines.reduce((a,l)=>a+wrapCount(l,Math.max(cpl,1)),0);if(n*s*c.lh<=hPt)return s}
+  return 5;
+}
+function buildStickers(){
+  const out=[];
+  ST.queue.forEach(q=>{const it=getItem(q.id);const f=fmtItem(it,q.over);const rule=ruleFor(it.ccode);
+    const status=f.state==='missing'?'missing':(!rule?'unmapped':'ok');
+    for(let i=0;i<q.qty;i++)out.push({it,lines:f.lines,fs:fitSize(f.lines),color:rule?rule.color:null,status,fstate:f.state});
+  });return out;
+}
+function totals(){const s=buildStickers(),per=C().cols*C().rows,slots=(C().start-1)+s.length;return {stickers:s,per,pages:Math.max(1,Math.ceil(slots/per)),n:s.length}}
+
+/* ================= SHEET RENDERING (physical mm) ================= */
+function layoutGeom(){
+  const c=C(),[pw,ph]=paperDims(),gw=c.cols*(c.w-c.bw)+c.bw,gh=c.rows*(c.h-c.bw)+c.bw;
+  const left=(c.hAlign==='center'?(pw-gw)/2:c.ml)+c.ox,top=(c.vAlign==='center'?(ph-gh)/2:c.mt)+c.oy;
+  return {pw,ph,gw,gh,left,top,fits:gw<=pw+0.01&&gh<=ph+0.01&&left>=-0.01&&top>=-0.01&&left+gw<=pw+0.01&&top+gh<=ph+0.01};
+}
+function stickerHTML(s,col,row,mode){
+  const c=C(),x=col*(c.w-c.bw),y=row*(c.h-c.bw);
+  const strip=s.color?`background:${s.color}`:`background:repeating-linear-gradient(45deg,#fff 0 1.2mm,#b8b8b8 1.2mm 2.4mm)`;
+  const warn=(mode==='preview'&&s.status!=='ok')?`<span class="noprint" title="${s.status==='missing'?'Missing call number':'Unmapped collection code'}" style="position:absolute;top:.8mm;right:.8mm;width:4.2mm;height:4.2mm;border-radius:50%;background:#FAA61A;color:#2E080A;font:700 3mm/4.2mm Inter,sans-serif;text-align:center">!</span>`:'';
+  return `<div style="position:absolute;left:${x}mm;top:${y}mm;width:${c.w}mm;height:${c.h}mm;border:${c.bw}mm solid #000;box-sizing:border-box;background:#fff;display:flex;flex-direction:column;overflow:hidden;font-family:${c.font}">
+   <div style="height:${c.upper}mm;flex:none;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;font-weight:700;font-size:${s.fs}pt;line-height:${c.lh};padding:0 1.2mm;overflow:hidden;color:#000;position:relative">${s.lines.map(l=>`<div style="max-width:100%;overflow-wrap:anywhere">${esc(l)}</div>`).join('')}${warn}</div>
+   <div style="flex:1;border-top:${c.bw}mm solid #000;${strip}"></div></div>`;
+}
+function sheetHTML(p,mode='real',kind='labels'){
+  const g=layoutGeom(),c=C(),per=c.cols*c.rows;
+  let inner='';
+  if(kind==='labels'){
+    const arr=Array(c.start-1).fill(null).concat(buildStickers()).slice(p*per,(p+1)*per);
+    arr.forEach((s,i)=>{if(s)inner+=stickerHTML(s,i%c.cols,Math.floor(i/c.cols),mode)});
+  } else if(kind==='test'){
+    for(let i=0;i<per;i++){const col=i%c.cols,row=Math.floor(i/c.cols);inner+=`<div style="position:absolute;left:${col*(c.w-c.bw)}mm;top:${row*(c.h-c.bw)}mm;width:${c.w}mm;height:${c.h}mm;border:${c.bw}mm dashed #000;box-sizing:border-box;display:flex;align-items:center;justify-content:center;font:700 9pt Inter,Arial,sans-serif;color:#000"><span style="position:absolute;left:1mm;top:1mm;font-size:6pt">+</span><span style="position:absolute;right:1mm;bottom:1mm;font-size:6pt">+</span>${i+1}</div>`}
+    inner+=`<div style="position:absolute;left:0;top:${g.gh+4}mm;width:${g.gw}mm;font:600 7pt Inter,Arial,sans-serif;text-align:center;color:#000">PRINT TEST PAGE — grid ${c.cols}×${c.rows}, sticker ${c.w}×${c.h} mm — measure grid width: ${g.gw.toFixed(1)} mm</div>`;
+  }
+  return `<div class="pp" style="width:${g.pw}mm;height:${g.ph}mm;background:#fff;position:relative;box-sizing:border-box"><div style="position:absolute;left:${g.left}mm;top:${g.top}mm;width:${g.gw}mm;height:${g.gh}mm">${inner}</div></div>`;
+}
+function legendSheetHTML(){
+  const g=layoutGeom();
+  const block=(k)=>`<div style="margin-bottom:8mm"><div style="font:700 11pt Georgia,serif;margin-bottom:2mm;border-bottom:.4mm solid #000;padding-bottom:1mm">${GROUPS[k]}</div><table style="border-collapse:collapse;width:100%;font:700 10pt Georgia,serif">${ST.rules.filter(r=>r.group===k&&r.on).map(r=>`<tr><td style="border:.3mm solid #000;padding:1.2mm 3mm">${esc(r.code)}</td><td style="border:.3mm solid #000;width:30mm;background:${r.color}"></td></tr>`).join('')}</table></div>`;
+  return `<div class="pp" style="width:${g.pw}mm;height:${g.ph}mm;background:#fff;box-sizing:border-box;padding:20mm"><div style="font:700 16pt Georgia,serif;margin-bottom:8mm">Call Number Label Color Legend</div>${block('general')}${block('master')}${block('under')}</div>`;
+}
+function allPagesHTML(opts={}){
+  const t=totals();let h='';
+  if(opts.test) return sheetHTML(0,'real','test');
+  for(let p=0;p<t.pages;p++)h+=sheetHTML(p,opts.preview?'preview':'real');
+  if(C().legendPage)h+=legendSheetHTML();
+  return h;
+}
+
+/* ================= PREVIEW ================= */
+function pvScaleFor(w){return Math.max(.3,Math.min(2,(w-40)/(layoutGeom().pw*MM)))}
+function paintPreview(){
+  const t=totals(),g=layoutGeom();
+  if(ST.page>=t.pages)ST.page=t.pages-1;if(ST.page<0)ST.page=0;
+  if(ST.fitZoom)ST.zoom=pvScaleFor($('#pvArea').clientWidth);
+  const z=ST.zoom;
+  $('#zLbl').textContent=Math.round(z*100)+'%';
+  $('#pgLbl').textContent=`Page ${ST.page+1} of ${t.pages}`;
+  $('#pvMeta').textContent=`${C().paper} ${C().orient} · ${C().cols}×${C().rows} · ${t.n} sticker${t.n===1?'':'s'}`;
+  const warns=[];
+  if(!g.fits)warns.push(`<b>Layout exceeds the paper.</b> Grid is ${g.gw.toFixed(1)}×${g.gh.toFixed(1)} mm on a ${g.pw}×${g.ph} mm page — adjust columns, rows, sticker size or margins.`);
+  if(C().upper>=C().h-1)warns.push('Upper section leaves no room for the color strip.');
+  $('#pvWarn').innerHTML=warns.map(w=>`<div class="px-4 py-2 text-xs bg-red-50 text-red-800 border-b border-red-200"><i class="fa-solid fa-triangle-exclamation mr-1.5"></i>${w}</div>`).join('');
+  if(ST.queue.length===0){
+    $('#pvHost').style.cssText='width:100%';
+    $('#pvHost').innerHTML=`<div class="bg-white/90 rounded-xl p-12 text-center text-ink/60 max-w-md mx-auto mt-10"><i class="fa-solid fa-tags text-4xl text-maroon-300"></i><h3 class="font-semibold mt-3 text-ink">No stickers yet</h3><p class="text-sm mt-1">Tick items in the selection table below to build your print queue.</p><button class="btn btn-p mt-4" onclick="focusAdd()"><i class="fa-solid fa-plus"></i>Add items</button></div>`;return;
+  }
+  $('#pvHost').style.cssText=`width:${g.pw*MM*z}px;height:${g.ph*MM*z}px;position:relative`;
+  $('#pvHost').innerHTML=`<div class="sheet-shadow" style="width:${g.pw}mm;height:${g.ph}mm;transform:scale(${z});transform-origin:top left;position:absolute;left:0;top:0">${sheetHTML(ST.page,'preview')}</div>`;
+}
+function pg(d){ST.page+=d;paintPreview()}
+function zoom(d){ST.fitZoom=false;ST.zoom=Math.max(.3,Math.min(2.5,ST.zoom+d));paintPreview()}
+function zoomFit(){ST.fitZoom=true;paintPreview()}
+function refreshPreview(){const h=$('#pvHost');h.innerHTML='<div class="sk mx-auto" style="width:60%;height:420px"></div>';setTimeout(()=>{paintPreview();toast('Preview refreshed')},350)}
+window.addEventListener('resize',()=>{if(ST.fitZoom)paintPreview()});
+
+/* ================= CONFIG PANEL ================= */
+function num(id,k,label,min,max,step=1,unit=''){return `<div><label class="lbl" for="${id}">${label}${unit?` <span class="font-normal text-ink/40">(${unit})</span>`:''}</label><input id="${id}" type="number" class="inp" min="${min}" max="${max}" step="${step}" value="${C()[k]}" ${canCfg()?'':'disabled'} oninput="setCfg('${k}',this.value,true)"/></div>`}
+const canCfg=()=>R().print;
+function paintCfg(){
+  const c=C(),d=canCfg()?'':'disabled';
+  $('#cfgLock').innerHTML=canCfg()?'':badge('Read-only','gray','fa-lock');
+  const fonts=[['Georgia, "Times New Roman", serif','Georgia'],['"Times New Roman", Times, serif','Times New Roman'],['"Playfair Display", Georgia, serif','Playfair Display'],['Arial, Helvetica, sans-serif','Arial (sans)']];
+  $('#cfgBody').innerHTML=`<div class="grid grid-cols-2 gap-2.5">
+   <div><label class="lbl" for="cPaper">Paper size</label><select id="cPaper" class="inp" ${d} onchange="setCfg('paper',this.value)">${Object.keys(PAPERS).map(p=>`<option ${c.paper===p?'selected':''}>${p}</option>`).join('')}</select></div>
+   <div><label class="lbl" for="cOri">Orientation</label><select id="cOri" class="inp" ${d} onchange="setCfg('orient',this.value)"><option value="portrait" ${c.orient==='portrait'?'selected':''}>Portrait</option><option value="landscape" ${c.orient==='landscape'?'selected':''}>Landscape</option></select></div>
+   ${num('cCols','cols','Columns',1,12)}${num('cRows','rows','Rows',1,12)}
+   ${num('cW','w','Sticker width',10,150,.5,'mm')}${num('cH','h','Sticker height',10,200,.5,'mm')}
+   ${num('cUp','upper','Upper text section',5,190,.5,'mm')}
+   <div><label class="lbl">Lower color strip <span class="font-normal text-ink/40">(auto)</span></label><input class="inp bg-parchment/50" disabled value="${Math.max(0,c.h-c.upper-c.bw).toFixed(1)} mm · ${Math.round((c.h-c.upper)/c.h*100)}%"/></div>
+   <div><label class="lbl" for="cHA">Horizontal align</label><select id="cHA" class="inp" ${d} onchange="setCfg('hAlign',this.value,false,true)"><option value="center" ${c.hAlign==='center'?'selected':''}>Center</option><option value="start" ${c.hAlign==='start'?'selected':''}>Use left margin</option></select></div>
+   <div><label class="lbl" for="cVA">Vertical align</label><select id="cVA" class="inp" ${d} onchange="setCfg('vAlign',this.value,false,true)"><option value="center" ${c.vAlign==='center'?'selected':''}>Center</option><option value="start" ${c.vAlign==='start'?'selected':''}>Use top margin</option></select></div>
+   ${num('cML','ml','Left margin',0,100,.5,'mm')}${num('cMT','mt','Top margin',0,100,.5,'mm')}
+   ${num('cOX','ox','Horizontal offset',-10,10,.1,'mm')}${num('cOY','oy','Vertical offset',-10,10,.1,'mm')}
+   <div class="col-span-2"><label class="lbl" for="cFont">Font family</label><select id="cFont" class="inp" ${d} onchange="setCfg('font',this.value)">${fonts.map(f=>`<option value='${f[0]}' ${c.font===f[0]?'selected':''}>${f[1]}</option>`).join('')}</select></div>
+   ${num('cFS','fs','Max font size',5,40,.5,'pt')}${num('cLH','lh','Line spacing',.8,2,.05,'×')}
+   ${num('cBW','bw','Border thickness',.1,1.5,.05,'mm')}
+   ${num('cSt','start','Starting label position',1,200,1,'#')}
+  </div>
+  <div class="mt-3 space-y-1.5 text-xs">
+   <label class="flex items-center gap-2"><input type="checkbox" class="accent-[#7D1519]" ${d} ${c.showColl?'checked':''} onchange="setCfg('showColl',this.checked)"/> Show collection code line</label>
+   <label class="flex items-center gap-2"><input type="checkbox" class="accent-[#7D1519]" ${d} ${c.showYear?'checked':''} onchange="setCfg('showYear',this.checked)"/> Show publication year line</label>
+  </div>
+  <p class="text-[11px] text-ink/45 mt-2">Font size auto-shrinks per sticker so text never overflows. Starting position lets you reuse a partly used sheet (row-by-row from top-left).</p>`;
+}
+function setCfg(k,v,isNum=false,repaint=false){if(!canCfg())return;if(isNum){v=parseFloat(v);if(isNaN(v))return}ST.cfg[k]=v;
+  if(k==='cols'||k==='rows'||k==='start'){ST.cfg[k]=Math.max(1,Math.round(v))}
+  paintPreview();paintSummary();if(k==='paper'||k==='orient'||k==='h'||k==='upper'||repaint)paintCfg();paintActions()}
+function resetLayout(){if(!canCfg()){toast('Your role cannot change print layout','warn');return}ST.cfg={...DEF_CFG,legendPage:ST.cfg.legendPage};paintCfg();paintPreview();paintSummary();toast('Layout reset to default (A4 · 5×4 · 20 per page)')}
+
+/* ================= LEGEND ================= */
+function paintLegend(){
+  $('#btnManage').disabled=!R().manage;$('#btnManage').title=R().manage?'':'Requires labels.manage_colors';
+  const unm=ST.queue.filter(q=>!ruleFor(getItem(q.id).ccode)&&getItem(q.id).call).length;
+  $('#legendBody').innerHTML=`<div class="border border-black">${Object.entries(GROUPS).map(([k,n],gi)=>`<div class="lg-h" ${gi?'style="border-top:1px solid #000"':''}>${n}</div>${ST.rules.filter(r=>r.group===k).map(r=>`<div class="lg-row ${r.on?'':'off'}" title="${esc(r.name)} · ${COLOR_NAMES[r.color.toUpperCase()]||r.color}${r.on?'':' (disabled)'}"><span>${esc(r.code)}</span><i style="background:${r.color}"></i></div>`).join('')}`).join('')}</div>
+  <p class="text-[11px] text-ink/50 mt-2">Legend is for reference — it is <b>not</b> printed on the sticker sheet unless “Include legend page” is on.</p>`;
+}
+function openManage(){
+  if(!R().manage)return;
+  ST.draft=JSON.parse(JSON.stringify(ST.rules));drawManage();
+}
+function drawManage(){
+  const rows=k=>ST.draft.filter(r=>r.group===k).map(r=>`<tr>
+   <td><input class="inp font-mono !w-24" value="${esc(r.code)}" oninput="dr(${r.id},'code',this.value)"/></td>
+   <td><input class="inp" value="${esc(r.name)}" oninput="dr(${r.id},'name',this.value)"/></td>
+   <td><select class="inp" onchange="dr(${r.id},'group',this.value);drawManage()">${Object.entries(GROUPS).map(([gk,gn])=>`<option value="${gk}" ${r.group===gk?'selected':''}>${gn}</option>`).join('')}</select></td>
+   <td><div class="flex items-center gap-2"><input type="color" value="${r.color.toLowerCase()}" class="h-8 w-9 rounded border border-maroon-900/20 cursor-pointer" aria-label="Color for ${esc(r.code)}" oninput="dr(${r.id},'color',this.value.toUpperCase());prevStrip(${r.id},this.value)"/><span id="ps${r.id}" class="inline-block w-14 h-6 border border-black" style="background:${r.color}"></span></div></td>
+   <td class="text-center"><input type="checkbox" class="accent-[#7D1519]" ${r.on?'checked':''} aria-label="Enable ${esc(r.code)}" onchange="dr(${r.id},'on',this.checked)"/></td>
+   <td><button class="btn btn-o btn-s" onclick="delRule(${r.id})" aria-label="Remove"><i class="fa-solid fa-trash"></i></button></td></tr>`).join('');
+  openModal(`<div class="p-5"><div class="flex justify-between items-start"><div><h2 class="font-display text-xl font-bold">Manage label colors</h2><p class="text-xs text-ink/55 mt-0.5">Stored in ULMS PostgreSQL (<span class="font-mono">label_color_groups</span> / <span class="font-mono">label_color_rules</span>). Changes are audited.</p></div><button onclick="closeModal()" class="h-8 w-8 rounded-lg hover:bg-maroon-50" aria-label="Close"><i class="fa-solid fa-xmark"></i></button></div>
+   <div class="mt-4 max-h-[60vh] overflow-auto border border-maroon-900/10 rounded-xl"><table class="t"><thead><tr><th>Code</th><th>Display name</th><th>Group</th><th>Color</th><th class="text-center">On</th><th></th></tr></thead><tbody>${['general','master','under'].map(k=>`<tr><td colspan="6" class="!bg-maroon-50 !py-1.5 text-[11px] font-bold uppercase tracking-wider text-maroon-800">${GROUPS[k]}</td></tr>${rows(k)}`).join('')}</tbody></table></div>
+   <div class="flex flex-wrap justify-between gap-2 mt-4"><button class="btn btn-o" onclick="addRule()"><i class="fa-solid fa-plus"></i>Add classification code</button><div class="flex gap-2"><button class="btn btn-o" onclick="closeModal()">Cancel</button><button class="btn btn-p" onclick="saveRules()">Save mappings</button></div></div></div>`,'max-w-4xl');
+}
+function dr(id,k,v){ST.draft.find(r=>r.id===id)[k]=v}
+function prevStrip(id,v){const e=$('#ps'+id);if(e)e.style.background=v}
+function addRule(){ST.draft.push({id:Date.now(),group:'general',code:'NEW',name:'New code',color:'#FFC000',on:true});drawManage()}
+function delRule(id){ST.draft=ST.draft.filter(r=>r.id!==id);drawManage()}
+function saveRules(){
+  const codes=ST.draft.filter(r=>r.on).map(r=>r.code.trim().toUpperCase());
+  if(ST.draft.some(r=>!r.code.trim())){toast('Every mapping needs a code','err');return}
+  const dup=codes.find((c,i)=>codes.indexOf(c)!==i);
+  if(dup){toast(`Duplicate active code “${dup}” — each code may map to one color`,'err');return}
+  ST.draft.forEach(r=>r.code=r.code.trim());ST.rules=ST.draft;closeModal();refreshAll();toast('Color mappings saved · audit event recorded')
+}
+
+/* ================= QUEUE / SUMMARY ================= */
+function paintSummary(){
+  const t=totals();
+  const unm=ST.queue.filter(q=>{const it=getItem(q.id);return it.call&&!ruleFor(it.ccode)}).length,miss=ST.queue.filter(q=>!getItem(q.id).call&&!q.over).length;
+  $('#selCount').textContent=ST.queue.length;$('#tblSel').textContent=ST.queue.length;
+  const st=(l,v,c='')=>`<div class="rounded-lg bg-parchment/70 p-2 text-center"><p class="font-bold text-base ${c}">${v}</p><p class="text-[10px] uppercase tracking-wider text-ink/50">${l}</p></div>`;
+  let h=`<div class="grid grid-cols-4 gap-2 mb-3">${st('Items',ST.queue.length)}${st('Stickers',t.n)}${st('Pages',t.pages)}${st('Warnings',unm+miss,unm+miss?'text-red-700':'text-green-700')}</div>`;
+  if(unm)h+=`<div class="text-[11px] bg-gold-50 text-gold-900 rounded-lg p-2 mb-1.5"><i class="fa-solid fa-triangle-exclamation text-gold-600 mr-1"></i><b>${unm}</b> item${unm>1?'s have':' has'} an unmapped collection code. Their strip prints hatched — fix in Manage or remove them.</div>`;
+  if(miss)h+=`<div class="text-[11px] bg-red-50 text-red-800 rounded-lg p-2 mb-1.5"><i class="fa-solid fa-circle-exclamation mr-1"></i><b>${miss}</b> item${miss>1?'s have':' has'} no call number. Edit the label text or remove.</div>`;
+  if(!ST.queue.length)h+=`<p class="text-xs text-ink/50 text-center py-4">Queue is empty.</p>`;
+  else h+=`<ul class="divide-y divide-maroon-900/8 border border-maroon-900/10 rounded-xl max-h-72 overflow-auto">${ST.queue.map((q,i)=>{const it=getItem(q.id),f=fmtItem(it,q.over),rule=ruleFor(it.ccode);
+   return `<li class="flex items-center gap-2 px-2 py-1.5 text-xs"><span class="inline-block w-3.5 h-8 border border-black shrink-0" style="background:${rule?rule.color:'repeating-linear-gradient(45deg,#fff 0 2px,#b8b8b8 2px 4px)'}" title="${rule?(COLOR_NAMES[rule.color.toUpperCase()]||rule.color):'Unmapped'}"></span>
+    <div class="min-w-0 flex-1"><p class="font-mono font-bold truncate">${esc(f.lines.join(' '))}${q.over?' <span class="text-gold-600" title="Manual label text">✎</span>':''}</p><p class="text-ink/50 truncate">${esc(it.title)}</p></div>
+    <input type="number" min="1" max="99" value="${q.qty}" class="inp !w-12 !px-1.5 !py-0.5 text-center" aria-label="Copies of ${esc(it.title)}" ${canCfg()?'':'disabled'} onchange="setQty(${i},this.value)"/>
+    <div class="flex"><button class="h-6 w-6 rounded hover:bg-maroon-50 disabled:opacity-30" ${i===0||!canCfg()?'disabled':''} onclick="mv(${i},-1)" aria-label="Move up"><i class="fa-solid fa-arrow-up text-[10px]"></i></button><button class="h-6 w-6 rounded hover:bg-maroon-50 disabled:opacity-30" ${i===ST.queue.length-1||!canCfg()?'disabled':''} onclick="mv(${i},1)" aria-label="Move down"><i class="fa-solid fa-arrow-down text-[10px]"></i></button><button class="h-6 w-6 rounded hover:bg-maroon-50 disabled:opacity-30" ${canCfg()?'':'disabled'} onclick="editLabel(${i})" aria-label="Edit label text"><i class="fa-solid fa-pen text-[10px]"></i></button><button class="h-6 w-6 rounded hover:bg-red-50 text-red-700 disabled:opacity-30" ${canCfg()?'':'disabled'} onclick="rmQ(${i})" aria-label="Remove"><i class="fa-solid fa-xmark text-[10px]"></i></button></div></li>`}).join('')}</ul>
+   <p class="text-[11px] text-ink/45 mt-2">Order here = print order. Number box = duplicate stickers per item.</p>`;
+  $('#selBody').innerHTML=h;
+  paintLegend();
+}
+function setQty(i,v){v=Math.max(1,Math.min(99,parseInt(v)||1));ST.queue[i].qty=v;refreshAll()}
+function mv(i,d){const j=i+d;[ST.queue[i],ST.queue[j]]=[ST.queue[j],ST.queue[i]];refreshAll()}
+function rmQ(i){ST.queue.splice(i,1);refreshAll()}
+function editLabel(i){
+  const q=ST.queue[i],it=getItem(q.id),auto=fmtItem(it,null).lines.join('\n');
+  openModal(`<div class="p-5"><div class="flex justify-between"><div><h2 class="font-display text-xl font-bold">Edit label text</h2><p class="text-xs text-ink/55 mt-0.5">${esc(it.title)} · ${esc(it.barcode)}</p></div><button onclick="closeModal()" class="h-8 w-8 rounded-lg hover:bg-maroon-50" aria-label="Close"><i class="fa-solid fa-xmark"></i></button></div>
+  <div class="grid sm:grid-cols-2 gap-4 mt-4"><div><label class="lbl" for="lt">Label text <span class="font-normal text-ink/40">(one component per line)</span></label><textarea id="lt" class="inp font-mono min-h-[130px]" oninput="document.getElementById('lp').innerHTML=lpv(this.value)">${esc(q.over??auto)}</textarea><p class="text-[11px] text-ink/50 mt-1.5">Koha call number: <span class="font-mono">${esc(it.call||'— none —')}</span></p></div>
+  <div><p class="lbl">Preview</p><div id="lp" class="flex justify-center">${lpv(q.over??auto,it)}</div></div></div>
+  <p class="text-[11px] bg-parchment rounded-lg p-2 mt-3"><i class="fa-solid fa-shield-halved text-maroon-700 mr-1"></i>This changes the sticker only. The Koha record is not modified.</p>
+  <div class="flex justify-between mt-4"><button class="btn btn-o" onclick="ST.queue[${i}].over=null;closeModal();refreshAll()"><i class="fa-solid fa-rotate-left"></i>Revert to Koha call number</button><div class="flex gap-2"><button class="btn btn-o" onclick="closeModal()">Cancel</button><button class="btn btn-p" onclick="ST.queue[${i}].over=$('#lt').value;closeModal();refreshAll();toast('Label text updated (sticker only)')">Apply</button></div></div></div>`);
+  window.__lpItem=it;
+}
+function lpv(txt,it){it=it||window.__lpItem;const lines=txt.split('\n').map(s=>s.trim()).filter(Boolean),c=C(),rule=ruleFor(it.ccode),fs=fitSize(lines.length?lines:['—']);
+  return `<div style="width:${c.w*2}mm;height:${c.h*2}mm;border:.6mm solid #000;box-sizing:border-box;display:flex;flex-direction:column;font-family:${c.font};background:#fff"><div style="height:${c.upper*2}mm;display:flex;flex-direction:column;align-items:center;justify-content:center;font-weight:700;font-size:${fs*2}pt;line-height:${c.lh};text-align:center;overflow:hidden">${lines.map(l=>`<div>${esc(l)}</div>`).join('')}</div><div style="flex:1;border-top:.6mm solid #000;background:${rule?rule.color:'repeating-linear-gradient(45deg,#fff 0 2.4mm,#b8b8b8 2.4mm 4.8mm)'}"></div></div>`}
+
+/* ================= PRINT ACTIONS ================= */
+function paintActions(){
+  const t=totals(),can=R().print;
+  $('#tbPrint').disabled=!can||!ST.queue.length;$('#tbPrint').title=can?'':'Requires labels.print';
+  $('#tbPrev').disabled=!ST.queue.length;
+  $('#actBody').innerHTML=`<label class="flex items-center gap-2 text-xs"><input type="checkbox" class="accent-[#7D1519]" ${C().legendPage?'checked':''} ${can?'':'disabled'} onchange="ST.cfg.legendPage=this.checked;paintActions()"/> Include a separate legend page when printing</label>
+   <div class="grid grid-cols-2 gap-2 mt-3"><button class="btn btn-o justify-center" ${can?'':'disabled'} onclick="printTest()"><i class="fa-solid fa-crosshairs"></i>Print test page</button><button class="btn btn-o justify-center" ${ST.queue.length?'':'disabled'} onclick="openPreviewAll()"><i class="fa-solid fa-eye"></i>Preview all pages</button></div>
+   <button class="btn btn-p w-full justify-center mt-2 !py-2.5" ${can&&ST.queue.length?'':'disabled'} onclick="startPrint()"><i class="fa-solid fa-print"></i>Print ${t.n||''} label${t.n===1?'':'s'} · ${t.pages} page${t.pages===1?'':'s'}${C().legendPage?' + legend':''}</button>
+   ${can?'':'<p class="text-[11px] text-red-700 mt-2"><i class="fa-solid fa-lock mr-1"></i>Your role does not include <span class="font-mono">labels.print</span>.</p>'}
+   <div class="mt-3 rounded-lg bg-gold-50 border border-gold-300/50 p-2.5 text-[11px] text-gold-900 leading-relaxed"><b>Printer settings:</b> enable <i>Background graphics</i>, scale <i>100% / Actual size</i>, margins <i>None</i>, paper <i>${C().paper}</i>. Run a test page on plain paper first and hold it against a sticker sheet to check alignment.</div>`;
+}
+function setPageCSS(){const [w,h]=paperDims();$('#pageStyle').textContent=`@page{size:${w}mm ${h}mm;margin:0}`}
+function doPrint(html){setPageCSS();$('#printRoot').innerHTML=html;closeModal();setTimeout(()=>{window.print();toast('Print dialog opened · print action logged to audit log')},80)}
+function printTest(){if(!R().print)return;doPrint(allPagesHTML({test:true}))}
+function startPrint(){
+  if(!R().print||!ST.queue.length)return;
+  const t=totals(),g=layoutGeom(),w=[];
+  if(!g.fits)w.push('The current layout is larger than the paper. Stickers may be cut off.');
+  const unm=buildStickers().filter(s=>s.status!=='ok').length;if(unm)w.push(`${unm} sticker${unm>1?'s have':' has'} warnings (unmapped color or missing call number).`);
+  openModal(`<div class="p-5"><h2 class="font-display text-xl font-bold">Before you print</h2>
+   <p class="text-sm text-ink/65 mt-1">${t.n} sticker${t.n===1?'':'s'} on ${t.pages} page${t.pages===1?'':'s'} · ${C().paper} ${C().orient}</p>
+   ${t.n>40?`<div class="mt-3 rounded-lg bg-gold-50 border border-gold-300/60 p-3 text-sm text-gold-900"><i class="fa-solid fa-triangle-exclamation mr-1.5"></i><b>Large batch.</b> This will use ${t.pages} sticker sheets. Please confirm before continuing.</div>`:''}
+   ${w.map(x=>`<div class="mt-2 rounded-lg bg-red-50 border border-red-200 p-3 text-sm text-red-800"><i class="fa-solid fa-circle-exclamation mr-1.5"></i>${x}</div>`).join('')}
+   <ul class="mt-4 text-sm space-y-2 text-ink/75"><li><i class="fa-solid fa-circle-check text-green-600 mr-2"></i>Turn on <b>Background graphics</b> so the color strips print.</li><li><i class="fa-solid fa-circle-check text-green-600 mr-2"></i>Set scale to <b>100% / Actual size</b> — not “Fit to page”.</li><li><i class="fa-solid fa-circle-check text-green-600 mr-2"></i>Set margins to <b>None</b> and choose paper <b>${C().paper}</b>.</li><li><i class="fa-solid fa-circle-check text-green-600 mr-2"></i>Load sticker sheets with the correct side facing the printer.</li></ul>
+   <div class="flex justify-end gap-2 mt-5"><button class="btn btn-o" onclick="closeModal()">Cancel</button><button class="btn btn-o" onclick="printTest()"><i class="fa-solid fa-crosshairs"></i>Print test page first</button><button class="btn btn-p" onclick="doPrint(allPagesHTML())"><i class="fa-solid fa-print"></i>Print now</button></div></div>`);
+}
+function openPreviewAll(){
+  const t=totals(),g=layoutGeom();const z=Math.min(.9,(Math.min(innerWidth-80,900))/(g.pw*MM));
+  const pages=[];for(let p=0;p<t.pages;p++)pages.push(sheetHTML(p,'preview'));if(C().legendPage)pages.push(legendSheetHTML());
+  openModal(`<div class="p-4"><div class="flex items-center justify-between mb-3"><div><h2 class="font-display text-xl font-bold">Print preview</h2><p class="text-xs text-ink/55">${pages.length} page${pages.length===1?'':'s'} · ${C().paper} ${C().orient} · actual positions, scaled to fit</p></div><div class="flex gap-2"><button class="btn btn-p" ${R().print?'':'disabled'} onclick="startPrint()"><i class="fa-solid fa-print"></i>Print</button><button onclick="closeModal()" class="h-9 w-9 rounded-lg hover:bg-maroon-50" aria-label="Close"><i class="fa-solid fa-xmark"></i></button></div></div>
+  <div class="bg-[#d9d2c8] rounded-xl p-4 max-h-[75vh] overflow-auto space-y-4">${pages.map((h,i)=>`<div class="mx-auto" style="width:${g.pw*MM*z}px;height:${g.ph*MM*z}px;position:relative"><div class="sheet-shadow" style="width:${g.pw}mm;height:${g.ph}mm;transform:scale(${z});transform-origin:top left;position:absolute">${h}</div><span class="absolute -top-0 left-1 text-[10px] bg-maroon-900 text-cream px-1.5 rounded-b">${i+1}</span></div>`).join('')}</div></div>`,'max-w-5xl');
+}
+
+/* ================= ITEM SELECTION TABLE ================= */
+function filtered(){
+  const q=ST.q.toLowerCase().trim();
+  let r=ITEMS.filter(inScope);
+  if(q)r=r.filter(it=>{const f={call:it.call,barcode:it.barcode,title:it.title,author:it.author,isbn:it.isbn,itemnumber:String(it.itemnumber)};const hay=ST.field==='all'?Object.values(f).join(' '):f[ST.field];return hay.toLowerCase().includes(q)});
+  const F=ST.f;if(F.ccode)r=r.filter(i=>i.ccode===F.ccode);if(F.itype)r=r.filter(i=>i.itype===F.itype);if(F.material)r=r.filter(i=>i.material===F.material);if(F.loc)r=r.filter(i=>i.loc===F.loc);if(F.year)r=r.filter(i=>String(i.year)===F.year);
+  const k=ST.sort.k,d=ST.sort.d,val=i=>({call:i.call,barcode:i.barcode,title:i.title,ccode:i.ccode,dept:i.dept,year:i.year}[k]);
+  return r.sort((a,b)=>{const x=val(a),y=val(b);return (x>y?1:x<y?-1:0)*d});
+}
+function uniq(k){return [...new Set(ITEMS.filter(inScope).map(i=>i[k]))].filter(v=>v!==''&&v!=null).sort()}
+function paintFilters(){
+  const sel=(k,label,vals)=>`<select class="inp xl:!w-36" aria-label="${label}" onchange="ST.f.${k}=this.value;ST.tpage=1;refreshTable(true)"><option value="">${label}</option>${vals.map(v=>`<option ${String(ST.f[k])===String(v)?'selected':''}>${esc(v)}</option>`).join('')}</select>`;
+  $('#filters').innerHTML=`<select class="inp md:!w-36" aria-label="Search field" onchange="ST.field=this.value"><option value="all">All fields</option><option value="call" ${ST.field==='call'?'selected':''}>Call number</option><option value="barcode" ${ST.field==='barcode'?'selected':''}>Barcode</option><option value="title" ${ST.field==='title'?'selected':''}>Title</option><option value="author" ${ST.field==='author'?'selected':''}>Author</option><option value="isbn" ${ST.field==='isbn'?'selected':''}>ISBN</option><option value="itemnumber" ${ST.field==='itemnumber'?'selected':''}>Item number</option></select>
+  <div class="relative"><i class="fa-solid fa-magnifying-glass absolute left-3 top-1/2 -translate-y-1/2 text-maroon-700 text-xs"></i><input id="qIn" class="inp !pl-8" placeholder="Search Koha items…" value="${esc(ST.q)}" oninput="ST.q=this.value;ST.tpage=1;clearTimeout(window.__t);window.__t=setTimeout(()=>refreshTable(true),350)"/></div>
+  ${sel('ccode','Collection',uniq('ccode'))}${sel('itype','Item type',uniq('itype'))}${sel('material','Material type',uniq('material'))}${sel('loc','Location',uniq('loc'))}${sel('year','Pub. year',uniq('year').sort((a,b)=>b-a))}`;
+}
+function refreshTable(delay){
+  if(delay){ST.loading=true;paintTable();setTimeout(()=>{ST.loading=false;paintTable()},420)}else paintTable();
+}
+const PER=8;
+function paintTable(){
+  $('#tblSrc').textContent=ST.outage?'· Koha unreachable':'· Source: Koha REST API · checked 11:26 AM';
+  const th=(k,l)=>`<th><button class="font-bold uppercase tracking-[.06em] inline-flex items-center gap-1" onclick="sortBy('${k}')">${l}${ST.sort.k===k?`<i class="fa-solid fa-arrow-${ST.sort.d>0?'up':'down'} text-[9px] text-maroon-700"></i>`:'<i class="fa-solid fa-sort text-[9px] opacity-30"></i>'}</button></th>`;
+  if(ST.outage){$('#tblHost').innerHTML=`<div class="p-10 text-center"><i class="fa-solid fa-plug-circle-xmark text-3xl text-red-600"></i><h3 class="font-semibold mt-3">Koha is not responding</h3><p class="text-sm text-ink/60 mt-1 max-w-md mx-auto">Items cannot be loaded and availability can’t be confirmed. Your print queue and layout are preserved. Nothing is shown as current.</p><button class="btn btn-p mt-4" onclick="ST.outage=false;document.getElementById('outChk').checked=false;refreshTable(true);paint()"><i class="fa-solid fa-rotate"></i>Retry connection</button></div>`;$('#tblPager').innerHTML='';return}
+  if(ST.loading){$('#tblHost').innerHTML=`<div class="p-4 space-y-2">${Array.from({length:6},()=>'<div class="sk h-9"></div>').join('')}</div>`;$('#tblPager').innerHTML='';return}
+  const rows=filtered(),pages=Math.max(1,Math.ceil(rows.length/PER));ST.tpage=Math.min(ST.tpage,pages);
+  const slice=rows.slice((ST.tpage-1)*PER,ST.tpage*PER),inQ=id=>ST.queue.some(q=>q.id===id);
+  const allOn=slice.length&&slice.every(r=>inQ(r.id));
+  if(!rows.length){$('#tblHost').innerHTML=`<div class="p-10 text-center text-ink/55"><i class="fa-regular fa-face-frown text-3xl"></i><p class="font-medium mt-2">No items match</p><p class="text-sm">Try a different search or clear filters.</p><button class="btn btn-o mt-3" onclick="ST.q='';ST.f={ccode:'',itype:'',material:'',loc:'',year:''};paintFilters();refreshTable(true)">Clear filters</button></div>`;$('#tblPager').innerHTML='';return}
+  $('#tblHost').innerHTML=`<table class="t"><thead><tr><th class="w-8"><input type="checkbox" class="accent-[#7D1519]" ${allOn?'checked':''} aria-label="Select page" ${R().print?'':'disabled'} onchange="togglePage(this.checked)"/></th>${th('call','Call number')}${th('barcode','Barcode')}${th('title','Title')}${th('ccode','Collection')}${th('dept','Department')}${th('year','Year')}<th>Color</th></tr></thead><tbody>${slice.map(it=>{const rule=ruleFor(it.ccode),f=fmtItem(it,null);return `<tr class="${inQ(it.id)?'!bg-gold-50/60':''}">
+   <td><input type="checkbox" class="accent-[#7D1519]" ${inQ(it.id)?'checked':''} ${R().print?'':'disabled'} aria-label="Select ${esc(it.title)}" onchange="toggleItem(${it.id},this.checked)"/></td>
+   <td class="font-mono text-xs font-bold whitespace-nowrap">${it.call?esc(it.call):'<span class="text-red-700 font-sans font-semibold">— missing —</span>'} ${f.state==='preserved'?badge('Original kept','blue'):''}</td>
+   <td class="font-mono text-xs">${it.barcode}</td><td class="min-w-[220px]"><p class="font-medium leading-snug">${esc(it.title)}</p><p class="text-[11px] text-ink/45">${esc(it.author)}</p></td>
+   <td>${badge(it.ccode,rule?'maroon':'amber')}</td><td class="text-xs whitespace-nowrap">${dn(it.dept).replace(' Library','')}</td><td>${it.year}</td>
+   <td>${rule?`<span class="inline-flex items-center gap-1.5 text-xs"><i class="inline-block w-5 h-3.5 border border-black" style="background:${rule.color}"></i>${COLOR_NAMES[rule.color.toUpperCase()]||rule.color}</span>`:badge('Unmapped','amber','fa-triangle-exclamation')}</td></tr>`}).join('')}</tbody></table>`;
+  $('#tblPager').innerHTML=`<span class="text-ink/55">${rows.length} item${rows.length===1?'':'s'} · page ${ST.tpage} of ${pages}</span><div class="flex gap-1.5"><button class="btn btn-o btn-s" ${ST.tpage<=1?'disabled':''} onclick="ST.tpage--;paintTable()">Previous</button><button class="btn btn-o btn-s" ${ST.tpage>=pages?'disabled':''} onclick="ST.tpage++;paintTable()">Next</button></div>`;
+}
+function sortBy(k){ST.sort=ST.sort.k===k?{k,d:-ST.sort.d}:{k,d:1};paintTable()}
+function toggleItem(id,on){if(on&&!ST.queue.some(q=>q.id===id))ST.queue.push({id,qty:1,over:null});if(!on)ST.queue=ST.queue.filter(q=>q.id!==id);refreshAll(true)}
+function togglePage(on){const rows=filtered().slice((ST.tpage-1)*PER,ST.tpage*PER);rows.forEach(r=>{if(on&&!ST.queue.some(q=>q.id===r.id))ST.queue.push({id:r.id,qty:1,over:null});if(!on)ST.queue=ST.queue.filter(q=>q.id!==r.id)});refreshAll(true)}
+function selectAll(){if(!R().print){toast('Your role cannot select items for printing','warn');return}const rows=filtered();rows.forEach(r=>{if(!ST.queue.some(q=>q.id===r.id))ST.queue.push({id:r.id,qty:1,over:null})});refreshAll(true);toast(`${rows.length} matching item${rows.length===1?'':'s'} added to the queue`)}
+function clearSel(){ST.queue=[];ST.page=0;refreshAll(true);toast('Selection cleared','warn')}
+function focusAdd(){$('#addSec').scrollIntoView({behavior:'smooth',block:'start'});setTimeout(()=>$('#qIn')&&$('#qIn').focus(),400)}
+
+/* ================= ROLE / INIT ================= */
+function setRole(k){ST.role=k;const r=R();ST.dept=r.central?'all':r.depts[0];$('#avatar').textContent=r.ini;
+  $('#deptSel').innerHTML=(r.central?'<option value="all">All departments</option>':'')+r.depts.map(d=>`<option value="${d}" ${ST.dept===d?'selected':''}>${dn(d)}</option>`).join('');
+  ST.queue=ST.queue.filter(q=>r.depts.includes(getItem(q.id).dept));ST.tpage=1;paintFilters();refreshAll(true);
+  toast(`Viewing as ${r.label}`,'warn')}
+function refreshAll(skipTable){paintPreview();paintSummary();paintActions();paintCfg();if(!skipTable||true)paintTable()}
+function paint(){$('#kohaPill').className=`hidden sm:inline-flex badge ${ST.outage?'b-red':'b-green'}`;$('#kohaPill').innerHTML=`<i class="fa-solid fa-circle text-[6px]"></i> ${ST.outage?'Koha unavailable':'Koha OK'}`;$('#sideDot').className=`h-2 w-2 rounded-full ${ST.outage?'bg-red-400':'bg-green-400'}`;$('#sideKoha').textContent=ST.outage?'Koha unreachable':'Koha connected'}
+setRole('admin');paintFilters();paint();refreshTable(true);
+</script>
+</body>
+</html>

@@ -190,6 +190,28 @@ def test_normalize_collection_code_without_ccode():
     assert row["collection_code"] == "CIR"
 
 
+def test_normalize_maps_collection_description_through_call_prefix():
+    raw = {
+        "item_id": 11,
+        "collection_code": "Circulation",
+        "itemcallnumber": "CIR 823 B223 2024",
+        "home_library_id": "UCL",
+    }
+    row = normalize_label_item(raw, {}, legend_codes=["FIL", "cir"])
+    assert row["collection_code"] == "cir"
+
+
+def test_normalize_keeps_description_when_prefix_is_not_in_legend():
+    raw = {
+        "item_id": 12,
+        "collection_code": "Undergraduate",
+        "itemcallnumber": "UTH 100 A1 2020",
+        "home_library_id": "UCL",
+    }
+    row = normalize_label_item(raw, {}, legend_codes=["CIR"])
+    assert row["collection_code"] == "Undergraduate"
+
+
 def test_normalize_uses_itemcallnumber_and_biblio():
     raw = {
         "item_id": 9,

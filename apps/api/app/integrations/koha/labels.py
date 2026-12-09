@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Iterable
 from typing import Any
 
 from app.integrations.koha.item_normalize import normalize_koha_item
@@ -254,21 +255,44 @@ def _item_type_label(raw: dict, normalized: dict) -> str | None:
     return None
 
 
+def _text_or_none(value: Any) -> str | None:
+    if value in (None, ""):
+        return None
+    text = str(value).strip()
+    return text or None
+
+
+def _legend_code(value: str | None, by_fold: dict[str, str]) -> str | None:
+    if not value:
+        return None
+    return by_fold.get(value.casefold())
+
+
 def normalize_label_item(
     raw: dict,
     departments_by_branch: dict[str, str],
+    legend_codes: Iterable[str] | None = None,
 ) -> dict[str, Any]:
     normalized = normalize_koha_item(raw)
     biblio = raw.get("biblio") if isinstance(raw.get("biblio"), dict) else {}
     home_library_id = normalized.get("home_library_id")
     branch_key = str(home_library_id) if home_library_id not in (None, "") else None
-    collection_code = raw.get("collection_code")
-    if collection_code in (None, ""):
-        collection_code = raw.get("ccode")
-    if collection_code in (None, ""):
-        collection_code = None
-    else:
-        collection_code = str(collection_code)
+    collection_code = _text_or_none(raw.get("collection_code"))
+    if collection_code is None:
+        collection_code = _text_or_none(raw.get("ccode"))
+    if legend_codes is not None:
+        by_fold = {
+            code.strip().casefold(): code.strip()
+            for code in legend_codes
+            if code and code.strip()
+        }
+        matched = _legend_code(collection_code, by_fold)
+        if matched is None:
+            call_number = _text_or_none(normalized.get("call_number"))
+            first = call_number.split()[0] if call_number else None
+            matched = _legend_code(first, by_fold)
+        if matched is not None:
+            collection_code = matched
 
     return {
         "item_id": normalized.get("item_id"),

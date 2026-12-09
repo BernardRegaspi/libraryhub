@@ -1,6 +1,10 @@
 "use client";
 
-import { formatCallNumber, fitFontSize } from "@/lib/labels/format";
+import {
+  collectionCodeForLabel,
+  formatCallNumber,
+  fitFontSize,
+} from "@/lib/labels/format";
 import {
   gridSize,
   pageSlots,
@@ -91,14 +95,19 @@ function LabelSticker({
   leftMm: number;
   topMm: number;
 }) {
+  const collectionCode = collectionCodeForLabel(
+    sticker.item.callNumber,
+    sticker.item.collectionCode,
+    rules,
+  );
   const formatted = formatCallNumber({
     callNumber: sticker.item.callNumber,
-    collectionCode: sticker.item.collectionCode,
+    collectionCode,
     override: sticker.override,
     showCollection: template.showCollection,
     showYear: template.showYear,
   });
-  const colorRule = matchColorRule(rules, sticker.item.collectionCode);
+  const colorRule = matchColorRule(rules, collectionCode);
   const unmapped = colorRule === null;
   const showBadge =
     mode === "preview" &&

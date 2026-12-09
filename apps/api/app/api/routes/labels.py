@@ -26,6 +26,7 @@ from app.integrations.koha.labels import (
 )
 from app.integrations.koha.query import order_by
 from app.models.identity import AuditLog, LibraryDepartment, UserSession
+from app.models.labels import LabelColorRule
 from app.schemas.auth import CurrentUserOut
 from app.schemas.labels import ItemsResolveIn, LabelColorRuleIn, LabelPrintIn, LabelTemplateIn
 from app.services.auth import AuthError, assert_csrf
@@ -123,6 +124,15 @@ def _departments_by_branch(db: Session, user: CurrentUserOut) -> dict[str, str]:
         if branch:
             mapping[branch] = row.name
     return mapping
+
+
+def _enabled_legend_codes(db: Session) -> list[str]:
+    return [
+        code
+        for (code,) in db.query(LabelColorRule.code)
+        .filter(LabelColorRule.enabled.is_(True))
+        .all()
+    ]
 
 
 def _label_item_filters(request: Request) -> dict[str, str]:
@@ -240,13 +250,14 @@ def labels_items(
 
     client = _koha_client()
     branch_names = _departments_by_branch(db, payload)
+    legend_codes = _enabled_legend_codes(db)
     try:
         raw_items, total = client.search_items_page(koha_params)
     except KohaError as exc:
         _handle_koha(exc)
 
     items = [
-        normalize_label_item(row, branch_names)
+        normalize_label_item(row, branch_names, legend_codes)
         for row in raw_items
         if row.get("home_library_id") in branches
     ]
@@ -282,6 +293,7 @@ def labels_resolve_items(
     query = _resolve_query(branches, body.item_ids)
     client = _koha_client()
     branch_names = _departments_by_branch(db, payload)
+    legend_codes = _enabled_legend_codes(db)
     try:
         raw_items, _total = client.search_items_page(
             {
@@ -294,7 +306,7 @@ def labels_resolve_items(
         _handle_koha(exc)
 
     items = [
-        normalize_label_item(row, branch_names)
+        normalize_label_item(row, branch_names, legend_codes)
         for row in raw_items
         if row.get("home_library_id") in branches
     ]

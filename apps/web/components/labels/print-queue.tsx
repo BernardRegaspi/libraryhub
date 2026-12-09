@@ -18,7 +18,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { formatCallNumber } from "@/lib/labels/format";
+import { collectionCodeForLabel, formatCallNumber } from "@/lib/labels/format";
 import type { LabelRule, LabelTemplate } from "@/lib/labels/types";
 import {
   ArrowDown01Icon,
@@ -62,10 +62,15 @@ function matchColorRule(
 function queueLinePreview(
   entry: DeskQueueEntry,
   template: LabelTemplate,
+  rules: LabelRule[],
 ): string[] {
   return formatCallNumber({
     callNumber: entry.item.callNumber,
-    collectionCode: entry.item.collectionCode,
+    collectionCode: collectionCodeForLabel(
+      entry.item.callNumber,
+      entry.item.collectionCode,
+      rules,
+    ),
     override: entry.override,
     showCollection: template.showCollection,
     showYear: template.showYear,
@@ -212,8 +217,13 @@ export function PrintQueue({
           if (!entry) {
             return null;
           }
-          const lines = queueLinePreview(entry, template);
-          const colorRule = matchColorRule(rules, entry.item.collectionCode);
+          const collectionCode = collectionCodeForLabel(
+            entry.item.callNumber,
+            entry.item.collectionCode,
+            rules,
+          );
+          const lines = queueLinePreview(entry, template, rules);
+          const colorRule = matchColorRule(rules, collectionCode);
           return (
             <li
               key={itemId}

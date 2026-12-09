@@ -63,7 +63,7 @@ biblio-keys: abstract,age_restriction,author,biblio_id,cn_class,cn_item,cn_sort,
 
 Item search fields are `barcode`, `call_number`, `item_id`, `title`, and `author`. A follow-up `GET /items` with `q` on `title` returned HTTP 200; `author` returned HTTP 200; `isbn` did not return HTTP 200, so ISBN search stays out.
 
-Item filter fields are `item_type`, `location`, `material`, and `publication_year`. This host returns `collection_code` on the item, not `ccode`, so collection code is not a filter. Sort remains `call_number` only. Call number stickers read `collection_code` when `ccode` is absent; collection is still not a search filter.
+Item filter fields are `item_type`, `location`, `material`, and `publication_year`. This host returns `collection_code` on the item, not `ccode`, so collection code is not a filter. Sort remains `call_number` only. Call number stickers read `collection_code` when `ccode` is absent. On this host that field is the collection description, so a sticker uses the call number's first token when that token matches an enabled legend code. Collection is still not a search filter.
 
 ## Patrons
 

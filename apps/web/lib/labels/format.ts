@@ -20,6 +20,40 @@ export type FitOptions = {
   lineHeight: number;
 };
 
+export type LegendCode = {
+  code: string;
+  enabled: boolean;
+};
+
+export function collectionCodeForLabel(
+  callNumber: string | null,
+  collectionCode: string | null,
+  rules: LegendCode[],
+): string | null {
+  const enabled = new Map<string, string>();
+  for (const rule of rules) {
+    const code = rule.code.trim();
+    if (rule.enabled && code !== "") {
+      enabled.set(code.toLowerCase(), code);
+    }
+  }
+
+  const raw = (collectionCode ?? "").trim();
+  const fromField = raw ? enabled.get(raw.toLowerCase()) : undefined;
+  if (fromField) {
+    return fromField;
+  }
+
+  const call = (callNumber ?? "").trim();
+  const first = call.split(/\s+/)[0] ?? "";
+  const fromCall = first ? enabled.get(first.toLowerCase()) : undefined;
+  if (fromCall) {
+    return fromCall;
+  }
+
+  return raw || null;
+}
+
 export function formatCallNumber(input: FormatInput): FormattedCallNumber {
   const override = (input.override ?? "").trim();
   if (override !== "") {

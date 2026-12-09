@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { fitFontSize, formatCallNumber } from "./format.ts";
+import {
+  collectionCodeForLabel,
+  fitFontSize,
+  formatCallNumber,
+} from "./format.ts";
 
 const base = {
   showCollection: true,
@@ -61,6 +65,26 @@ test("a non-empty override wins and drops blank lines", () => {
     override: "FIL\n\n959.9\n",
   });
   assert.deepEqual(result, { state: "manual", lines: ["FIL", "959.9"] });
+});
+
+test("uses the call number prefix when Koha sends the collection description", () => {
+  const rules = [
+    { code: "CIR", enabled: true },
+    { code: "FIL", enabled: true },
+    { code: "UTH", enabled: false },
+  ];
+  assert.equal(
+    collectionCodeForLabel("CIR 823 B223 2024", "Circulation", rules),
+    "CIR",
+  );
+  assert.equal(
+    collectionCodeForLabel("fil 959.9 A12 2020", "Collection", rules),
+    "FIL",
+  );
+  assert.equal(
+    collectionCodeForLabel("UTH 100 A1 2020", "Undergraduate", rules),
+    "Undergraduate",
+  );
 });
 
 test("a blank override falls through to the Koha call number", () => {

@@ -21,7 +21,7 @@ import {
   fetchLabelItems,
   type LabelItemsQueryParams,
 } from "@/lib/labels/api";
-import { formatCallNumber } from "@/lib/labels/format";
+import { collectionCodeForLabel, formatCallNumber } from "@/lib/labels/format";
 import type { LabelItem, LabelRule } from "@/lib/labels/types";
 
 const SEARCH_FIELD_LABELS: Record<string, string> = {
@@ -544,20 +544,22 @@ export function ItemTable({
                 </tr>
               ) : (
                 pageItems.map((item) => {
+                  const collectionCode = collectionCodeForLabel(
+                    item.callNumber,
+                    item.collectionCode,
+                    legend,
+                  );
                   const formatted =
                     template != null
                       ? formatCallNumber({
                           callNumber: item.callNumber,
-                          collectionCode: item.collectionCode,
+                          collectionCode,
                           override: null,
                           showCollection: template.showCollection,
                           showYear: template.showYear,
                         })
                       : null;
-                  const colorRule = matchColorRule(
-                    legend,
-                    item.collectionCode,
-                  );
+                  const colorRule = matchColorRule(legend, collectionCode);
                   const isChecked = selected.has(item.itemId);
                   return (
                     <tr
@@ -608,7 +610,7 @@ export function ItemTable({
                         </div>
                       </td>
                       <td className="px-3 py-2 align-top">
-                        {item.collectionCode ?? "—"}
+                        {collectionCode ?? "—"}
                       </td>
                       <td className="px-3 py-2 align-top">
                         {item.departmentName ?? "—"}
