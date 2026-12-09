@@ -194,13 +194,13 @@ export function LabelsDesk({
     setSelectAllBusy(true);
     try {
       let page = 1;
-      let added = 0;
       let total = 0;
       const toAdd: DeskQueueEntry[] = [];
       const idsToAppend: number[] = [];
       const seen = new Set(selected.keys());
+      let queueTotal = selected.size;
 
-      while (added < SELECT_ALL_CAP) {
+      while (queueTotal < SELECT_ALL_CAP) {
         const result = await fetchLabelItems({
           ...itemsQueryParams,
           page,
@@ -210,20 +210,28 @@ export function LabelsDesk({
           break;
         }
         for (const item of result.items) {
-          if (added >= SELECT_ALL_CAP) {
+          if (queueTotal >= SELECT_ALL_CAP) {
             break;
           }
           if (!seen.has(item.itemId)) {
             toAdd.push({ item, quantity: 1, override: null });
             idsToAppend.push(item.itemId);
             seen.add(item.itemId);
-            added += 1;
+            queueTotal += 1;
           }
         }
         if (page * result.perPage >= total) {
           break;
         }
         page += 1;
+      }
+
+      if (toAdd.length === 0 && queueTotal >= SELECT_ALL_CAP && total === 0) {
+        const firstPage = await fetchLabelItems({
+          ...itemsQueryParams,
+          page: 1,
+        });
+        total = firstPage.total;
       }
 
       if (toAdd.length > 0) {
@@ -245,7 +253,7 @@ export function LabelsDesk({
         });
       }
 
-      if (added >= SELECT_ALL_CAP && total > SELECT_ALL_CAP) {
+      if (queueTotal >= SELECT_ALL_CAP && total > SELECT_ALL_CAP) {
         toast.message(
           `200 items selected. ${total - SELECT_ALL_CAP} more match this search.`,
         );
