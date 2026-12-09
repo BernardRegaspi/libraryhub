@@ -46,6 +46,25 @@ year-field: copyright_date
 
 Search fields remain `keyword`, `title`, `author`, `isbn`, and `barcode` because `title`, `author`, and `isbn` are present on the sample record.
 
+## Call number labels
+
+Run from `apps/api`:
+
+```bash
+python -m app.scripts.koha_item_fields
+```
+
+The script requests `GET /items?_per_page=1` with `x-koha-embed: biblio` and prints sorted JSON key names from the first item and its embedded biblio only.
+
+```
+keys: acquisition_date,acquisition_source,biblio,biblio_id,bookable,call_number_sort,call_number_source,callnumber,checked_out_date,checkouts_count,coded_location_qualifier,collection_code,copy_number,damaged_date,damaged_status,effective_bookable,effective_item_type_id,effective_not_for_loan_status,exclude_from_local_holds_priority,extended_subfields,external_id,holding_library_id,holds_count,home_library_id,internal_notes,inventory_number,item_id,item_type_id,last_checkout_date,last_seen_date,localuse,location,lost_date,lost_status,materials_notes,new_status,not_for_loan_status,permanent_location,public_notes,purchase_price,renewals_count,replacement_price,replacement_price_date,restricted_status,serial_issue_number,shelving_control_number,timestamp,uri,withdrawn,withdrawn_date
+biblio-keys: abstract,age_restriction,author,biblio_id,cn_class,cn_item,cn_sort,cn_source,cn_suffix,collection_issn,collection_title,collection_volume,copyright_date,creation_date,ean,edition_statement,framework_id,illustrations,isbn,issn,item_type,lc_control_number,material_size,medium,notes,number,opac_suppressed,pages,part_name,part_number,publication_place,publication_year,publisher,serial,serial_total_issues,series_title,subtitle,timestamp,title,uniform_title,url,volume,volume_date,volume_description
+```
+
+Item search fields are `barcode`, `call_number`, `item_id`, `title`, and `author`. A follow-up `GET /items` with `q` on `title` returned HTTP 200; `author` returned HTTP 200; `isbn` did not return HTTP 200, so ISBN search stays out.
+
+Item filter fields are `item_type`, `location`, `material`, and `publication_year`. This host returns `collection_code` on the item, not `ccode`, so collection code is not a filter. Sort remains `call_number` only.
+
 ## Patrons
 
 Patron records stay in Koha. ULMS does not mirror patrons in PostgreSQL.

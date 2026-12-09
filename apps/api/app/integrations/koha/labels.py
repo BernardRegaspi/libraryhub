@@ -6,9 +6,126 @@ from app.integrations.koha.item_normalize import normalize_koha_item
 from app.integrations.koha.query import escape_like
 from app.services.label_config import LabelConfigError
 
-ITEM_SEARCH_FIELDS = frozenset({"barcode", "call_number", "item_id"})
-ITEM_FILTER_FIELDS = frozenset({"item_type"})
+ITEM_SEARCH_FIELDS = frozenset({"barcode", "call_number", "item_id", "title", "author"})
+ITEM_FILTER_FIELDS = frozenset({"item_type", "location", "material", "publication_year"})
 ITEM_SORT_FIELDS = frozenset({"call_number"})
+
+RECORDED_KOHA_KEYS = (
+    "abstract",
+    "acquisition_date",
+    "acquisition_source",
+    "age_restriction",
+    "author",
+    "biblio",
+    "biblio_id",
+    "bookable",
+    "call_number",
+    "call_number_sort",
+    "call_number_source",
+    "callnumber",
+    "checked_out_date",
+    "checkouts_count",
+    "cn_class",
+    "cn_item",
+    "cn_sort",
+    "cn_source",
+    "cn_suffix",
+    "coded_location_qualifier",
+    "collection_code",
+    "collection_issn",
+    "collection_title",
+    "collection_volume",
+    "copy_number",
+    "copyright_date",
+    "creation_date",
+    "damaged_date",
+    "damaged_status",
+    "ean",
+    "edition_statement",
+    "effective_bookable",
+    "effective_item_type_id",
+    "effective_not_for_loan_status",
+    "exclude_from_local_holds_priority",
+    "extended_subfields",
+    "external_id",
+    "framework_id",
+    "holding_library_id",
+    "holds_count",
+    "home_library_id",
+    "illustrations",
+    "internal_notes",
+    "inventory_number",
+    "isbn",
+    "issn",
+    "item_id",
+    "item_type",
+    "item_type_id",
+    "itemcallnumber",
+    "last_checkout_date",
+    "last_seen_date",
+    "lc_control_number",
+    "localuse",
+    "location",
+    "lost_date",
+    "lost_status",
+    "material_size",
+    "materials_notes",
+    "medium",
+    "new_status",
+    "not_for_loan_status",
+    "notes",
+    "number",
+    "opac_suppressed",
+    "pages",
+    "part_name",
+    "part_number",
+    "permanent_location",
+    "public_notes",
+    "publication_place",
+    "publication_year",
+    "publisher",
+    "purchase_price",
+    "renewals_count",
+    "replacement_price",
+    "replacement_price_date",
+    "restricted_status",
+    "serial",
+    "serial_issue_number",
+    "serial_total_issues",
+    "series_title",
+    "shelving_control_number",
+    "subtitle",
+    "timestamp",
+    "title",
+    "uniform_title",
+    "uri",
+    "url",
+    "volume",
+    "volume_date",
+    "volume_description",
+    "withdrawn",
+    "withdrawn_date",
+)
+
+RECORDED_ITEM_KEYS = (
+    "author",
+    "barcode",
+    "call_number",
+    "callnumber",
+    "collection_code",
+    "external_id",
+    "home_library_id",
+    "isbn",
+    "item_id",
+    "item_type",
+    "item_type_id",
+    "itemcallnumber",
+    "location",
+    "material",
+    "permanent_location",
+    "publication_year",
+    "title",
+)
 
 _INVALID_QUERY = LabelConfigError(
     422,
@@ -48,11 +165,15 @@ def _search_clause(field: str, text: str) -> dict | None:
                 _like("call_number", stripped),
             ],
         }
-    try:
-        item_id = int(stripped)
-    except ValueError:
-        raise _INVALID_QUERY from None
-    return {"item_id": item_id}
+    if field in {"title", "author"}:
+        return _like(field, stripped)
+    if field == "item_id":
+        try:
+            item_id = int(stripped)
+        except ValueError:
+            raise _INVALID_QUERY from None
+        return {"item_id": item_id}
+    raise _INVALID_QUERY
 
 
 def _filter_clauses(filters: dict[str, Any]) -> list[dict]:
@@ -63,6 +184,16 @@ def _filter_clauses(filters: dict[str, Any]) -> list[dict]:
     for key, value in filters.items():
         if key == "item_type":
             clauses.append({"item_type_id": value})
+        elif key == "location":
+            clauses.append({"location": value})
+        elif key == "material":
+            clauses.append({"materials_notes": value})
+        elif key == "publication_year":
+            try:
+                year = int(value)
+            except (TypeError, ValueError):
+                raise _INVALID_QUERY from None
+            clauses.append({"copyright_date": year})
     return clauses
 
 
