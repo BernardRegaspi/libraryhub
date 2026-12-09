@@ -90,6 +90,81 @@ def test_labels_items_rejects_unknown_search_field(auth_client, db):
     assert detail["message"] == "That search is not available for items."
 
 
+def test_labels_items_rejects_unknown_filter_param(auth_client, db, monkeypatch):
+    koha_called: list[bool] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/oauth/token"):
+            return _oauth_token_response()
+        if request.url.path.endswith("/items") and request.method == "GET":
+            koha_called.append(True)
+            raise AssertionError("Koha should not be called")
+        return httpx.Response(404)
+
+    add_user(
+        db,
+        username="label-items-filter",
+        email="label-items-filter@usant.edu.ph",
+        display_name="Label Items Filter",
+        password=PASSWORD,
+        role_name="Librarian",
+        department_code="COLLEGE",
+    )
+    _patch_koha(monkeypatch, handler)
+    _login(auth_client, db, "label-items-filter")
+    response = auth_client.get(
+        "/api/v1/labels/items",
+        params={"field": "barcode", "q": "COL", "ccode": "CIR"},
+    )
+    assert response.status_code == 422
+    detail = response.json()["detail"]
+    assert detail["code"] == "invalid_query"
+    assert detail["message"] == "That search is not available for items."
+    assert koha_called == []
+
+
+def test_labels_empty_branches_skips_koha(auth_client, db, monkeypatch):
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/oauth/token"):
+            return _oauth_token_response()
+        if request.url.path.endswith("/items") and request.method == "GET":
+            raise AssertionError("Koha should not be called")
+        return httpx.Response(404)
+
+    add_user(
+        db,
+        username="label-empty-branch",
+        email="label-empty-branch@usant.edu.ph",
+        display_name="Label Empty Branch",
+        password=PASSWORD,
+        role_name="Librarian",
+        department_code="COLLEGE",
+    )
+    monkeypatch.setattr("app.api.routes.labels.branch_ids", lambda _db, _user: [])
+    _patch_koha(monkeypatch, handler)
+    _login(auth_client, db, "label-empty-branch")
+
+    items_response = auth_client.get(
+        "/api/v1/labels/items",
+        params={"field": "barcode", "q": "COL"},
+    )
+    assert items_response.status_code == 200
+    assert items_response.json() == {
+        "items": [],
+        "page": 1,
+        "per_page": 20,
+        "total": 0,
+        "sorted_on_page": False,
+    }
+
+    resolve_response = auth_client.post(
+        "/api/v1/labels/items/resolve",
+        json={"item_ids": [1, 2, 3]},
+    )
+    assert resolve_response.status_code == 200
+    assert resolve_response.json() == {"items": [], "missing_ids": [1, 2, 3]}
+
+
 def test_labels_items_search_calls_koha_and_normalizes(auth_client, db, monkeypatch):
     captured: dict = {}
 

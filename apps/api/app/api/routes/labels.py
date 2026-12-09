@@ -42,6 +42,13 @@ from app.services.label_items import branch_ids
 
 router = APIRouter(prefix="/labels", tags=["labels"])
 
+_SEARCH_QUERY_PARAMS = frozenset({"q", "field", "page", "sort", "direction"})
+_INVALID_QUERY = LabelConfigError(
+    422,
+    "invalid_query",
+    "That search is not available for items.",
+)
+
 _LABELS_TIMEOUT = HTTPException(
     status_code=504,
     detail={
@@ -118,6 +125,18 @@ def _departments_by_branch(db: Session, user: CurrentUserOut) -> dict[str, str]:
     return mapping
 
 
+def _label_item_filters(request: Request) -> dict[str, str]:
+    allowed = _SEARCH_QUERY_PARAMS | ITEM_FILTER_FIELDS
+    for key in request.query_params:
+        if key not in allowed:
+            raise _INVALID_QUERY
+    return {
+        key: value
+        for key in ITEM_FILTER_FIELDS
+        if (value := request.query_params.get(key)) not in (None, "")
+    }
+
+
 def _parse_page(page: str) -> int:
     if not page or any(char < "0" or char > "9" for char in page):
         _validation_error()
@@ -190,14 +209,21 @@ def labels_items(
     if sort and direction not in {"asc", "desc"}:
         _validation_error()
     try:
+        filters = _label_item_filters(request)
+    except LabelConfigError as exc:
+        _raise_label_config(exc)
+    try:
         branches = branch_ids(db, payload)
     except LabelConfigError as exc:
         _raise_label_config(exc)
-    filters = {
-        key: value
-        for key in ITEM_FILTER_FIELDS
-        if (value := request.query_params.get(key)) not in (None, "")
-    }
+    if not branches:
+        return {
+            "items": [],
+            "page": parsed_page,
+            "per_page": 20,
+            "total": 0,
+            "sorted_on_page": False,
+        }
     try:
         query = build_item_query(branches, field, q, filters)
     except LabelConfigError as exc:
@@ -222,7 +248,7 @@ def labels_items(
     items = [
         normalize_label_item(row, branch_names)
         for row in raw_items
-        if not branches or row.get("home_library_id") in branches
+        if row.get("home_library_id") in branches
     ]
     if sort_on_page:
         _sort_items_on_page(items, sort, direction)
@@ -250,6 +276,8 @@ def labels_resolve_items(
         branches = branch_ids(db, payload)
     except LabelConfigError as exc:
         _raise_label_config(exc)
+    if not branches:
+        return {"items": [], "missing_ids": list(body.item_ids)}
 
     query = _resolve_query(branches, body.item_ids)
     client = _koha_client()
@@ -268,7 +296,7 @@ def labels_resolve_items(
     items = [
         normalize_label_item(row, branch_names)
         for row in raw_items
-        if not branches or row.get("home_library_id") in branches
+        if row.get("home_library_id") in branches
     ]
     found_ids = {item["item_id"] for item in items if item.get("item_id") is not None}
     missing_ids = [item_id for item_id in body.item_ids if item_id not in found_ids]
