@@ -1,9 +1,14 @@
 "use client";
 
-import { useCallback } from "react";
+import { useCallback, useState } from "react";
 
+import {
+  ItemTable,
+  type LabelQueueEntry,
+} from "@/components/labels/item-table";
 import { ModuleFrame } from "@/components/layout/module-frame";
 import { Button } from "@/components/ui/button";
+import type { LabelItem } from "@/lib/labels/types";
 
 type LabelsDeskProps = {
   permissions: string[];
@@ -13,11 +18,41 @@ type LabelsDeskProps = {
 
 export function LabelsDesk({
   permissions: _permissions,
-  departmentId: _departmentId,
+  departmentId,
   canSelectAll: _canSelectAll,
 }: LabelsDeskProps) {
+  const [selected, setSelected] = useState<Map<number, LabelQueueEntry>>(
+    () => new Map(),
+  );
+
   const scrollToItems = useCallback(() => {
     document.getElementById("label-items")?.scrollIntoView({ behavior: "smooth" });
+  }, []);
+
+  const onToggle = useCallback((item: LabelItem, checked: boolean) => {
+    setSelected((previous) => {
+      const next = new Map(previous);
+      if (checked) {
+        next.set(item.itemId, { item, quantity: 1, override: null });
+      } else {
+        next.delete(item.itemId);
+      }
+      return next;
+    });
+  }, []);
+
+  const onSelectPage = useCallback((items: LabelItem[], checked: boolean) => {
+    setSelected((previous) => {
+      const next = new Map(previous);
+      for (const item of items) {
+        if (checked) {
+          next.set(item.itemId, { item, quantity: 1, override: null });
+        } else {
+          next.delete(item.itemId);
+        }
+      }
+      return next;
+    });
   }, []);
 
   return (
@@ -81,6 +116,12 @@ export function LabelsDesk({
           <div className="border-b border-border px-4 py-3">
             <h2 className="text-sm font-semibold text-foreground">Item selection</h2>
           </div>
+          <ItemTable
+            departmentId={departmentId}
+            selected={selected}
+            onToggle={onToggle}
+            onSelectPage={onSelectPage}
+          />
         </section>
       </div>
     </>
