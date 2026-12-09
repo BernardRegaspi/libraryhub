@@ -1,9 +1,14 @@
+import uuid
+
 import httpx
 import pytest
 
 from app.integrations.koha.client import KohaClient
 from app.integrations.koha.labels import build_item_query, normalize_label_item
+from app.models.identity import LibraryDepartment
+from app.schemas.auth import CurrentUserOut, DepartmentBrief, UserOut
 from app.services.label_config import LabelConfigError
+from app.services.label_items import branch_ids
 
 
 class Settings:
@@ -11,6 +16,129 @@ class Settings:
     koha_client_id = "client-id"
     koha_client_secret = "client-secret"
     koha_api_timeout = 15
+
+
+def _current_user(**overrides) -> CurrentUserOut:
+    user_id = overrides.pop("user_id", uuid.uuid4())
+    base = {
+        "user": UserOut(
+            id=user_id,
+            username="label-user",
+            display_name="Label User",
+            email="label-user@test.local",
+            initials="LU",
+            status="active",
+        ),
+        "assignments": [],
+        "permissions": [],
+        "departments": [],
+        "active_department_id": None,
+        "can_select_all_departments": False,
+        "koha_configured": True,
+    }
+    base.update(overrides)
+    return CurrentUserOut(**base)
+
+
+def _department_brief(department: LibraryDepartment) -> DepartmentBrief:
+    return DepartmentBrief(id=department.id, code=department.code, name=department.name)
+
+
+def test_branch_ids_requires_department_when_not_all_scope(db):
+    with pytest.raises(LabelConfigError) as exc_info:
+        branch_ids(db, _current_user())
+    assert exc_info.value.status_code == 403
+    assert exc_info.value.code == "department_required"
+    assert exc_info.value.message == "Select a department to print labels."
+
+
+def test_branch_ids_trims_active_department_branch(db):
+    department = LibraryDepartment(
+        code=f"ucl-{uuid.uuid4().hex[:6]}",
+        name="University College Library",
+        koha_branchcode=" UCL ",
+    )
+    db.add(department)
+    db.flush()
+    user = _current_user(
+        active_department_id=department.id,
+        departments=[_department_brief(department)],
+    )
+    assert branch_ids(db, user) == ["UCL"]
+
+
+@pytest.mark.parametrize(
+    ("branchcode", "is_active"),
+    [
+        (None, True),
+        ("   ", True),
+        ("UCL", False),
+    ],
+    ids=["blank", "whitespace", "inactive"],
+)
+def test_branch_ids_active_department_unusable_returns_empty(
+    db,
+    branchcode,
+    is_active,
+):
+    department = LibraryDepartment(
+        code=f"dep-{uuid.uuid4().hex[:6]}",
+        name="Department",
+        koha_branchcode=branchcode,
+        is_active=is_active,
+    )
+    db.add(department)
+    db.flush()
+    user = _current_user(active_department_id=department.id)
+    assert branch_ids(db, user) == []
+
+
+def test_branch_ids_missing_active_department_returns_empty(db):
+    user = _current_user(active_department_id=uuid.uuid4())
+    assert branch_ids(db, user) == []
+
+
+def test_branch_ids_all_departments_returns_accessible_branches(db):
+    suffix = uuid.uuid4().hex[:6]
+    with_branch = LibraryDepartment(
+        code=f"lbl-ucl-{suffix}",
+        name="UCL",
+        koha_branchcode="UCL",
+    )
+    blank_branch = LibraryDepartment(
+        code=f"lbl-blank-{suffix}",
+        name="Blank",
+        koha_branchcode=None,
+    )
+    inactive = LibraryDepartment(
+        code=f"lbl-old-{suffix}",
+        name="Inactive",
+        koha_branchcode="OLD",
+        is_active=False,
+    )
+    trimmed = LibraryDepartment(
+        code=f"lbl-gl-{suffix}",
+        name="Grad",
+        koha_branchcode=" GL ",
+    )
+    not_on_user_list = LibraryDepartment(
+        code=f"lbl-other-{suffix}",
+        name="Other",
+        koha_branchcode="OTHER",
+    )
+    for row in (with_branch, blank_branch, inactive, trimmed, not_on_user_list):
+        db.add(row)
+    db.flush()
+    user = _current_user(
+        can_select_all_departments=True,
+        departments=[
+            _department_brief(with_branch),
+            _department_brief(blank_branch),
+            _department_brief(inactive),
+            _department_brief(trimmed),
+        ],
+    )
+    assert set(branch_ids(db, user)) == {"UCL", "GL"}
 
 
 def test_branch_query_uses_one_or():
