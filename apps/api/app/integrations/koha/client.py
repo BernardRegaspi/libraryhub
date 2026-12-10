@@ -236,6 +236,22 @@ class KohaClient:
             raise KohaResponseError
         return [row for row in body if isinstance(row, dict)]
 
+    def search_items_page(self, params: dict) -> tuple[list[dict], int]:
+        body, headers = self.get_json(
+            "/items",
+            params,
+            extra_headers={"x-koha-embed": "biblio"},
+        )
+        if not isinstance(body, list):
+            raise KohaResponseError
+        items = [row for row in body if isinstance(row, dict)]
+        total_header = headers.get("X-Total-Count")
+        if total_header is not None and str(total_header).isdigit():
+            total = int(total_header)
+        else:
+            total = len(items)
+        return items, total
+
     def get_patron(self, patron_id: int, *, embed: str | None = None) -> dict:
         extra_headers = {"x-koha-embed": embed} if embed else None
         body, _headers = self.get_json(f"/patrons/{patron_id}", extra_headers=extra_headers)

@@ -12,6 +12,7 @@ from app.api.routes import (
     dashboard_router,
     health_router,
     inventory_router,
+    labels_router,
     patrons_router,
     staff_router,
 )
@@ -73,6 +74,7 @@ def create_app() -> FastAPI:
     app.include_router(health_router, prefix=settings.api_v1_prefix)
     app.include_router(auth_router, prefix=settings.api_v1_prefix)
     app.include_router(catalog_router, prefix=settings.api_v1_prefix)
+    app.include_router(labels_router, prefix=settings.api_v1_prefix)
     app.include_router(patrons_router, prefix=settings.api_v1_prefix)
     app.include_router(circulation_router, prefix=settings.api_v1_prefix)
     app.include_router(dashboard_router, prefix=settings.api_v1_prefix)

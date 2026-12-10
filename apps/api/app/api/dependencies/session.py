@@ -132,6 +132,37 @@ def require_dashboard_permission(
     return payload, session_row
 
 
+_LABELS_PERMISSION_DENIED = HTTPException(
+    status_code=403,
+    detail={
+        "code": "permission_denied",
+        "message": "You do not have permission for this action.",
+    },
+)
+
+
+def require_labels_permission(
+    code: str,
+) -> Callable[..., tuple[CurrentUserOut, UserSession]]:
+    def _dependency(
+        request: Request,
+        db: Annotated[Session, Depends(get_db_session)],
+    ) -> tuple[CurrentUserOut, UserSession]:
+        raw_token = request.cookies.get("libraryhub_session")
+        try:
+            payload, session_row = load_session(db, raw_token, request=request)
+        except AuthError as exc:
+            raise HTTPException(
+                status_code=exc.status_code,
+                detail={"code": exc.code, "message": exc.message},
+            ) from exc
+        if code not in payload.permissions:
+            raise _LABELS_PERMISSION_DENIED
+        return payload, session_row
+
+    return _dependency
+
+
 def require_inventory_permission(
     code: str,
 ) -> Callable[..., tuple[CurrentUserOut, UserSession]]:

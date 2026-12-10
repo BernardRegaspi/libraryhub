@@ -32,10 +32,12 @@ export const config = {
   matcher: [
     "/dashboard",
     "/catalog",
+    "/labels",
     "/patrons",
     "/circulation",
     "/holds",
     "/inventory",
+    "/attendance",
     "/notifications",
     "/announcements",
     "/reports",

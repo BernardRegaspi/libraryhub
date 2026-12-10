@@ -10,12 +10,17 @@ function argvIncludesStaffRolesSpec(argv: string[]): boolean {
   return argv.some((arg) => /staff-roles\.spec/.test(arg));
 }
 
+function argvIncludesLabelsSpec(argv: string[]): boolean {
+  return argv.some((arg) => /labels\.spec/.test(arg));
+}
+
 function argvIncludesOtherSpecs(argv: string[]): boolean {
   return argv.some(
     (arg) =>
       /\.spec\.ts/.test(arg) &&
       !/login\.spec/.test(arg) &&
-      !/staff-roles\.spec/.test(arg),
+      !/staff-roles\.spec/.test(arg) &&
+      !/labels\.spec/.test(arg),
   );
 }
 
@@ -28,6 +33,8 @@ const loginSpecsRequested =
   !namesAnySpec || argvIncludesLoginSpec(testArgv);
 const staffRolesSpecsRequested =
   !namesAnySpec || argvIncludesStaffRolesSpec(testArgv);
+const labelsSpecsRequested =
+  !namesAnySpec || argvIncludesLabelsSpec(testArgv);
 const otherSpecsRequested =
   !namesAnySpec || argvIncludesOtherSpecs(testArgv);
 
@@ -55,6 +62,15 @@ const staffRolesWebServer = {
   },
 };
 
+const labelsWebServer = {
+  command: "npm run dev -- -p 3003",
+  url: "http://127.0.0.1:3003",
+  reuseExistingServer: true,
+  env: {
+    API_PROXY_TARGET: "http://127.0.0.1:8801",
+  },
+};
+
 const webServers = [];
 if (otherSpecsRequested) {
   webServers.push(defaultWebServer);
@@ -65,6 +81,9 @@ if (loginSpecsRequested) {
 if (staffRolesSpecsRequested) {
   webServers.push(staffRolesWebServer);
 }
+if (labelsSpecsRequested) {
+  webServers.push(labelsWebServer);
+}
 
 export default defineConfig({
   testDir: "tests",
@@ -73,7 +92,11 @@ export default defineConfig({
   projects: [
     {
       name: "default",
-      testIgnore: [/login\.spec\.ts/, /staff-roles\.spec\.ts/],
+      testIgnore: [
+        /login\.spec\.ts/,
+        /staff-roles\.spec\.ts/,
+        /labels\.spec\.ts/,
+      ],
       use: {
         baseURL: "http://127.0.0.1:3000",
       },
@@ -90,6 +113,13 @@ export default defineConfig({
       testMatch: /staff-roles\.spec\.ts/,
       use: {
         baseURL: "http://127.0.0.1:3002",
+      },
+    },
+    {
+      name: "labels",
+      testMatch: /labels\.spec\.ts/,
+      use: {
+        baseURL: "http://127.0.0.1:3003",
       },
     },
   ],
