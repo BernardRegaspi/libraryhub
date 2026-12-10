@@ -1,0 +1,246 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>USANT Library Entry and Exit</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=EB+Garamond:wght@500;600;700&family=Source+Sans+3:wght@400;600;700&display=swap" rel="stylesheet">
+<script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4"></script>
+<style type="text/tailwindcss">
+  @theme {
+    --color-maroon: #6e1022;
+    --color-maroon-deep: #440915;
+    --color-gold: #e0ab2f;
+    --color-parchment: #f6f3ec;
+    --color-ink: #231b1d;
+    --color-entry: #17603e;
+    --color-exit: #8a5a00;
+    --color-alert: #a11b1b;
+    --font-display: "EB Garamond", Georgia, serif;
+    --font-body: "Source Sans 3", system-ui, sans-serif;
+  }
+  @layer components {
+    .key { @apply rounded-lg border border-maroon/15 bg-white font-semibold text-ink select-none cursor-pointer
+                  shadow-[0_2px_0_rgb(110_16_34/0.14)] active:translate-y-0.5 active:shadow-none active:bg-parchment
+                  focus-visible:outline-3 focus-visible:outline-gold; }
+    .demo { @apply cursor-pointer rounded border border-maroon/25 px-2 py-0.5 hover:bg-white; }
+  }
+</style>
+<style>
+  .arch { border-radius: 999px 999px 10px 10px; }
+  .ring { animation: ring 2.4s ease-out infinite; }
+  .ring:nth-child(2) { animation-delay: .8s; }
+  .ring:nth-child(3) { animation-delay: 1.6s; }
+  @keyframes ring { from { transform: scale(.7); opacity: .9 } to { transform: scale(1.55); opacity: 0 } }
+  .rise { animation: rise .28s ease-out; }
+  @keyframes rise { from { transform: translateY(10px); opacity: 0 } }
+  .drain { animation: drain linear forwards; transform-origin: left; }
+  @keyframes drain { to { transform: scaleX(0) } }
+  @media (prefers-reduced-motion: reduce) { .ring, .rise { animation: none; } }
+</style>
+</head>
+<body class="bg-parchment font-body text-ink min-h-dvh lg:h-dvh flex flex-col lg:overflow-hidden">
+
+<!-- Header -->
+<header class="bg-maroon-deep text-white border-b-4 border-gold px-5 lg:px-8 py-3 flex items-center justify-between gap-4">
+  <div class="flex items-center gap-4">
+    <!-- Put your seal at usant-logo.png; the monogram shows if it is missing -->
+    <div class="relative size-14 shrink-0 rounded-full bg-white border-2 border-gold grid place-items-center overflow-hidden">
+      <span class="font-display font-bold text-maroon text-sm">USANT</span>
+      <img src="usant-logo.png" alt="University seal" class="absolute inset-0 size-full object-contain bg-white" onerror="this.remove()">
+    </div>
+    <div>
+      <h1 class="font-display font-semibold text-2xl lg:text-3xl leading-tight">University of Saint Anthony</h1>
+      <p class="text-white/75 text-sm lg:text-base">College Library entry and exit station</p>
+    </div>
+  </div>
+  <div class="text-right tabular-nums">
+    <div id="clock" class="font-display font-semibold text-xl sm:text-3xl lg:text-4xl leading-none whitespace-nowrap">--:--</div>
+    <div id="date" class="hidden sm:block text-white/75 text-sm mt-1"></div>
+  </div>
+</header>
+
+<main class="flex-1 min-h-0 grid gap-5 p-4 lg:p-5 lg:grid-cols-[1.55fr_1fr]">
+
+  <!-- Tap area and results -->
+  <section aria-live="assertive" class="relative min-h-[520px] lg:min-h-0 rounded-xl bg-maroon text-white overflow-hidden">
+
+    <div id="idle" class="absolute inset-0 flex flex-col items-center justify-center text-center px-6 py-4">
+      <div class="arch border-2 border-gold p-2 w-[min(18rem,70%)] h-[min(21rem,46vh)]">
+        <div class="arch border border-gold/50 size-full grid place-items-center">
+          <div class="relative size-32 grid place-items-center">
+            <span class="ring absolute inset-0 rounded-full border-2 border-gold"></span>
+            <span class="ring absolute inset-0 rounded-full border-2 border-gold"></span>
+            <span class="ring absolute inset-0 rounded-full border-2 border-gold"></span>
+            <svg class="relative w-24" viewBox="0 0 96 66" fill="none" aria-hidden="true">
+              <rect x="2" y="2" width="92" height="62" rx="8" fill="#fff" stroke="#e0ab2f" stroke-width="4"/>
+              <circle cx="27" cy="26" r="10" fill="#6e1022"/>
+              <path d="M13 50c2-14 26-14 28 0" fill="#6e1022"/>
+              <path d="M52 22h28M52 34h22M52 46h28" stroke="#6e1022" stroke-width="5" stroke-linecap="round"/>
+            </svg>
+          </div>
+        </div>
+      </div>
+      <h2 class="font-display font-semibold text-4xl lg:text-6xl mt-6">Tap your university ID</h2>
+      <p class="mt-3 text-lg lg:text-xl text-white/80 max-w-md">Hold your card flat on the reader below the screen. Your time in or time out is recorded automatically.</p>
+    </div>
+
+    <div id="result" hidden class="absolute inset-0 bg-white text-ink flex flex-col"></div>
+  </section>
+
+  <!-- Manual entry -->
+  <section class="rounded-xl bg-white border border-maroon/10 p-5 lg:p-6 flex flex-col min-h-0">
+    <h2 class="font-display font-semibold text-3xl">No card? Type your number</h2>
+    <p class="text-ink/65">Use the number printed on your library card.</p>
+
+    <label for="card" class="sr-only">Card number</label>
+    <input id="card" readonly placeholder="Card number"
+           class="mt-3 w-full rounded-lg border-2 border-maroon/25 bg-parchment text-center text-3xl tracking-widest tabular-nums py-3 placeholder:text-xl placeholder:tracking-normal placeholder:text-ink/45">
+
+    <div id="keypad" class="grid grid-cols-3 gap-2.5 mt-3 flex-1 min-h-72 lg:min-h-0 text-3xl"></div>
+
+    <button id="submit" disabled class="mt-4 rounded-lg bg-maroon py-4 text-xl font-bold text-white cursor-pointer disabled:bg-maroon/35 disabled:cursor-default focus-visible:outline-3 focus-visible:outline-gold">Record my visit</button>
+  </section>
+</main>
+
+<!-- Footer -->
+<footer class="px-5 lg:px-8 pb-3 flex flex-wrap items-center justify-between gap-x-6 gap-y-2 text-sm text-ink/70">
+  <div class="flex items-center gap-5">
+    <span class="flex items-center gap-2"><span class="size-2.5 rounded-full bg-entry"></span>Ready for cards</span>
+    <span>Inside now: <strong id="inside" class="text-ink text-base tabular-nums">24</strong></span>
+    <span>Visits today: <strong id="visits" class="text-ink text-base tabular-nums">87</strong></span>
+  </div>
+  <p>This station records library entry and exit only. For book loans, go to the circulation desk.</p>
+  <div class="flex items-center gap-3">
+    <!-- Prototype only: remove this block in production -->
+    <span class="flex items-center gap-1.5">Demo:
+      <button class="demo" data-demo="100001">Student A</button>
+      <button class="demo" data-demo="100002">Student B</button>
+      <button class="demo" data-demo="999999">Unknown card</button>
+    </span>
+    <a href="#" class="font-semibold text-maroon underline">Staff sign in</a>
+  </div>
+</footer>
+
+<script>
+const $ = id => document.getElementById(id);
+const RESET_MS = 5000;
+
+/* ---------- Sample data (fictional). Replace recordTap() with your API call. ---------- */
+const members = {
+  '100001': { name: 'Maria Santos', program: 'BS Information Technology, 3rd year', since: null },
+  '100002': { name: 'Juan Dela Cruz', program: 'BS Nursing, 2nd year', since: Date.now() - 74 * 60000 }
+};
+let inside = 24, visits = 87;
+
+async function recordTap(card) {
+  // e.g. return (await fetch('/api/attendance', { method: 'POST', body: JSON.stringify({ card }) })).json();
+  const m = members[card];
+  if (!m) return { status: 'unknown' };
+  const now = Date.now();
+  if (!m.since) {
+    m.since = now; inside++; visits++;
+    return { status: 'in', ...m, time: now };
+  }
+  const minutes = Math.max(1, Math.round((now - m.since) / 60000));
+  m.since = null; inside--;
+  return { status: 'out', ...m, time: now, minutes };
+}
+
+/* ---------- Clock ---------- */
+const fmtTime = t => new Date(t).toLocaleTimeString('en-PH', { hour: 'numeric', minute: '2-digit' });
+function tick() {
+  const n = new Date();
+  $('clock').textContent = n.toLocaleTimeString('en-PH', { hour: 'numeric', minute: '2-digit', second: '2-digit' });
+  $('date').textContent = n.toLocaleDateString('en-PH', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' });
+}
+tick(); setInterval(tick, 1000);
+
+/* ---------- Results ---------- */
+let resetTimer, busy = false;
+const lastTap = {};
+
+const views = {
+  in:      r => ({ bg: 'bg-entry', title: 'Time in recorded', head: `Welcome, ${r.name}`, detail: r.program, note: `Entered at ${fmtTime(r.time)}`, icon: 'M5 13l4 4L19 7' }),
+  out:     r => ({ bg: 'bg-exit',  title: 'Time out recorded', head: `Goodbye, ${r.name}`, detail: r.program,
+                   note: `Left at ${fmtTime(r.time)} after ${r.minutes >= 60 ? Math.floor(r.minutes / 60) + ' hr ' : ''}${r.minutes % 60} min`, icon: 'M5 13l4 4L19 7' }),
+  unknown: () => ({ bg: 'bg-alert', title: 'Card not recognized', head: 'Nothing was recorded', detail: 'Tap your card again or type the number printed on it.', note: 'If it still fails, ask the librarian for help.', icon: 'M6 6l12 12M18 6L6 18' }),
+  repeat:  () => ({ bg: 'bg-maroon-deep', title: 'Already recorded', head: 'You only need to tap once', detail: 'Your last tap was saved.', note: 'Wait a few seconds before tapping again.', icon: 'M12 7v6M12 17h.01' }),
+  offline: () => ({ bg: 'bg-alert', title: 'Cannot reach the library system', head: 'Nothing was recorded', detail: 'Please sign the logbook at the desk.', note: 'Tell the librarian that this station is offline.', icon: 'M12 7v6M12 17h.01' })
+};
+
+function show(r) {
+  const v = views[r.status](r);
+  // Static markup only; member data is added with textContent below.
+  $('result').innerHTML = `
+    <div class="${v.bg} text-white px-8 py-5 flex items-center gap-4">
+      <svg class="size-12 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="${v.icon}"/></svg>
+      <p class="font-display font-semibold text-3xl lg:text-5xl" data-t="title"></p>
+    </div>
+    <div class="rise flex-1 flex flex-col items-center justify-center text-center px-8 gap-4">
+      <h2 class="font-display font-semibold text-5xl lg:text-7xl text-maroon" data-t="head"></h2>
+      <p class="text-2xl text-ink/70" data-t="detail"></p>
+      <p class="text-2xl lg:text-3xl font-semibold border-t-2 border-gold pt-4" data-t="note"></p>
+    </div>
+    <div class="h-2 bg-parchment"><div class="drain h-full bg-gold" style="animation-duration:${RESET_MS}ms"></div></div>`;
+  $('result').querySelectorAll('[data-t]').forEach(el => el.textContent = v[el.dataset.t]);
+  $('result').hidden = false;
+  $('idle').hidden = true;
+  $('inside').textContent = inside;
+  $('visits').textContent = visits;
+  clearTimeout(resetTimer);
+  resetTimer = setTimeout(() => { $('result').hidden = true; $('idle').hidden = false; }, RESET_MS);
+}
+
+async function handleCard(card) {
+  if (!card || busy) return;
+  busy = true;
+  setValue('');
+  try {
+    if (Date.now() - (lastTap[card] || 0) < RESET_MS) return show({ status: 'repeat' });
+    const r = await recordTap(card);
+    if (r.status !== 'unknown') lastTap[card] = Date.now();
+    show(r);
+  } catch {
+    show({ status: 'offline' });
+  } finally {
+    busy = false;
+  }
+}
+
+/* ---------- Keypad and card reader ---------- */
+let idleClear;
+function setValue(v) {
+  $('card').value = v.slice(0, 20);
+  $('submit').disabled = !$('card').value;
+  clearTimeout(idleClear);
+  if (v) idleClear = setTimeout(() => setValue(''), 15000); // don't leave a number for the next person
+}
+function press(k) {
+  const v = $('card').value;
+  setValue(k === 'Clear' ? '' : k === 'Delete' ? v.slice(0, -1) : v + k);
+}
+['1','2','3','4','5','6','7','8','9','Clear','0','Delete'].forEach(k => {
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.className = 'key' + (k.length > 1 ? ' !text-lg' : '');
+  b.textContent = k;
+  b.onclick = () => press(k);
+  $('keypad').appendChild(b);
+});
+$('submit').onclick = () => handleCard($('card').value);
+
+// USB NFC readers in keyboard mode "type" the card ID and then press Enter.
+document.addEventListener('keydown', e => {
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  if (e.key === 'Enter') { if ($('card').value) { e.preventDefault(); handleCard($('card').value); } }
+  else if (/^[a-z0-9]$/i.test(e.key)) press(e.key.toUpperCase());
+  else if (e.key === 'Backspace') press('Delete');
+  else if (e.key === 'Escape') press('Clear');
+});
+
+document.querySelectorAll('[data-demo]').forEach(b => b.onclick = () => { b.blur(); handleCard(b.dataset.demo); });
+</script>
+</body>
+</html>

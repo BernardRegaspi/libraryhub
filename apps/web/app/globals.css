@@ -236,16 +236,66 @@
 }
 
 .kiosk-bar {
+  transform-origin: left;
   animation: kiosk-drain 4s linear forwards;
+}
+
+.kiosk-arch {
+  border-radius: 999px 999px 10px 10px;
+}
+
+.kiosk-pulse {
+  animation: kiosk-pulse 2.4s ease-out infinite;
+}
+
+.kiosk-pulse-2 {
+  animation-delay: 0.8s;
+}
+
+.kiosk-pulse-3 {
+  animation-delay: 1.6s;
+}
+
+@keyframes kiosk-pulse {
+  from {
+    transform: scale(0.7);
+    opacity: 0.9;
+  }
+  to {
+    transform: scale(1.55);
+    opacity: 0;
+  }
+}
+
+.kiosk-rise {
+  animation: kiosk-rise 0.28s ease-out;
+}
+
+@keyframes kiosk-rise {
+  from {
+    transform: translateY(10px);
+    opacity: 0;
+  }
+}
+
+.kiosk-root {
+  font-family: var(--font-kiosk-body), system-ui, sans-serif;
+}
+
+.kiosk-display {
+  font-family: var(--font-kiosk-display), Georgia, "Times New Roman", serif;
 }
 
 @media (prefers-reduced-motion: reduce) {
   .kiosk-ring,
   .kiosk-stamp,
-  .kiosk-bar {
+  .kiosk-bar,
+  .kiosk-pulse,
+  .kiosk-rise {
     animation: none;
   }
-  .kiosk-ring {
+  .kiosk-ring,
+  .kiosk-pulse {
     opacity: 0.35;
   }
 }

@@ -22,7 +22,9 @@ import { USANT_LOGO_URL } from "@/lib/marketing/constants";
 
 const TAP_TITLE = "Tap your university ID";
 const TAP_DETAIL =
-  "Hold your card flat on the reader below the screen. Your entry or exit is recorded automatically.";
+  "Hold your card flat on the reader below the screen. Your time in or time out is recorded automatically.";
+const FOOTER_NOTE =
+  "This station records library entry and exit only. For book loans, go to the circulation desk.";
 const INACTIVE = "This station is not active. Please contact library staff.";
 const HELP_TITLE = "We couldn't record this scan";
 const HELP_DETAIL =
@@ -56,10 +58,11 @@ function localStamp(date: Date): string {
 function localClock(date: Date): { time: string; day: string } {
   const pad = (value: number) => String(value).padStart(2, "0");
   const time = `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
-  const day = new Intl.DateTimeFormat("en-US", {
-    weekday: "short",
-    month: "short",
+  const day = new Intl.DateTimeFormat("en-PH", {
+    weekday: "long",
+    month: "long",
     day: "numeric",
+    year: "numeric",
   }).format(date);
   return { time, day };
 }
@@ -77,6 +80,7 @@ export function StationScreen() {
   const [unlocking, setUnlocking] = useState(false);
   const [clock, setClock] = useState<{ time: string; day: string } | null>(null);
   const statusTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const idleClear = useRef<ReturnType<typeof setTimeout> | null>(null);
   const scanKey = useRef<string | null>(null);
   const fieldRef = useRef<HTMLInputElement>(null);
   const cardRef = useRef("");
@@ -86,6 +90,17 @@ export function StationScreen() {
   function replaceCard(value: string) {
     cardRef.current = value;
     setCardnumber(value);
+    if (idleClear.current !== null) {
+      clearTimeout(idleClear.current);
+      idleClear.current = null;
+    }
+    if (value) {
+      idleClear.current = setTimeout(() => {
+        cardRef.current = "";
+        setCardnumber("");
+        idleClear.current = null;
+      }, 15_000);
+    }
   }
 
   const clearStatusTimer = useCallback(() => {
@@ -153,7 +168,12 @@ export function StationScreen() {
   }, []);
 
   useEffect(() => {
-    return () => clearStatusTimer();
+    return () => {
+      clearStatusTimer();
+      if (idleClear.current !== null) {
+        clearTimeout(idleClear.current);
+      }
+    };
   }, [clearStatusTimer]);
 
   useEffect(() => {
@@ -291,89 +311,81 @@ export function StationScreen() {
     }
   };
 
-  const libraryName = session?.library_name ?? "Entry and exit";
-  const stationLine = session
-    ? [session.department_name, session.location].filter(Boolean).join(" · ")
-    : "Attendance station";
+  const stationSubtitle = session?.department_name
+    ? `${session.department_name} entry and exit station`
+    : "Entry and exit station";
+  const stationMeta = session
+    ? [session.library_name, session.location, session.device_name].filter(Boolean).join(" · ")
+    : "";
 
   return (
     <div
       data-testid="attendance-station"
-      className="flex min-h-screen w-full flex-col gap-4 bg-cream px-4 py-4 text-ink"
+      className="kiosk-root flex min-h-dvh w-full flex-col bg-[#f6f3ec] text-[#231b1d] lg:h-dvh lg:overflow-hidden"
     >
-      <header className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
-        <div className="flex min-w-0 items-center gap-3">
-          <Image
-            src={USANT_LOGO_URL}
-            alt="Official seal of the University of Saint Anthony"
-            width={44}
-            height={44}
-            className="size-11 shrink-0 object-contain"
-            priority
-          />
+      <header className="flex items-center justify-between gap-4 border-b-4 border-[#e0ab2f] bg-[#440915] px-5 py-3 text-white lg:px-8">
+        <div className="flex min-w-0 items-center gap-4">
+          <div className="relative grid size-14 shrink-0 place-items-center overflow-hidden rounded-full border-2 border-[#e0ab2f] bg-white">
+            <span className="kiosk-display text-sm font-bold text-[#6e1022]">USANT</span>
+            <Image
+              src={USANT_LOGO_URL}
+              alt="Official seal of the University of Saint Anthony"
+              width={56}
+              height={56}
+              className="absolute inset-0 size-full bg-white object-contain"
+              priority
+            />
+          </div>
           <div className="min-w-0">
-            <div className="font-display text-xl leading-tight font-semibold">
-              {libraryName}
-            </div>
-            <div className="text-sm text-ink/60">{stationLine}</div>
+            <h1 className="kiosk-display text-2xl leading-tight font-semibold lg:text-3xl">
+              University of Saint Anthony
+            </h1>
+            <p className="text-sm text-white/75 lg:text-base">{stationSubtitle}</p>
+            {stationMeta ? <p className="text-sm text-white/60">{stationMeta}</p> : null}
           </div>
         </div>
-        <div className="flex items-center gap-4 sm:gap-6">
-          {session ? (
-            <div className="text-right">
-              <div className="leading-tight font-medium">{session.device_name}</div>
-              <div className="font-mono text-sm text-ink/60">Station</div>
-            </div>
-          ) : null}
-          <div className="hidden h-10 w-px bg-maroon-700/15 sm:block" aria-hidden="true" />
-          <div className="text-right tabular-nums">
-            <div
-              data-testid="station-clock"
-              className="font-mono text-2xl leading-tight font-semibold"
-            >
-              {clock?.time ?? "--:--:--"}
-            </div>
-            <div className="text-sm text-ink/60">{clock?.day ?? " "}</div>
+        <div className="text-right tabular-nums">
+          <div
+            data-testid="station-clock"
+            className="kiosk-display text-xl leading-none font-semibold whitespace-nowrap sm:text-3xl lg:text-4xl"
+          >
+            {clock?.time ?? "--:--"}
           </div>
+          <div className="mt-1 hidden text-sm text-white/75 sm:block">{clock?.day ?? ""}</div>
         </div>
       </header>
 
       {phase === "active" && session ? (
-        <main className="grid flex-1 gap-4 lg:grid-cols-[1.35fr_1fr]">
+        <main className="grid min-h-0 flex-1 gap-5 p-4 lg:grid-cols-[1.55fr_1fr] lg:p-5">
           <section
-            className="relative flex min-h-[26rem] items-center justify-center overflow-hidden rounded-3xl border border-maroon-700/15 bg-white"
+            aria-live="assertive"
             aria-label="Scan status"
+            className="relative min-h-[520px] overflow-hidden rounded-xl bg-[#6e1022] text-white lg:min-h-0"
           >
             <StagePanel stage={stage} status={status} />
           </section>
 
           <section
-            className="flex flex-col gap-4 rounded-3xl border border-maroon-700/15 bg-white p-5 md:p-6"
-            aria-label="Type your card number"
+            className="flex min-h-0 flex-col rounded-xl border border-[#6e1022]/10 bg-white p-5 lg:p-6"
+            aria-label="Manual entry"
           >
-            <div>
-              <h2 className="font-display text-2xl font-semibold">
-                Or type your card number
-              </h2>
-              <p className="text-ink/60">The number printed on your library card.</p>
-            </div>
-            <form onSubmit={handleSubmit} className="flex flex-col gap-4">
-              <div>
-                <Label htmlFor="kiosk-cardnumber" className="sr-only">
-                  ID number
-                </Label>
-                <Input
-                  ref={fieldRef}
-                  id="kiosk-cardnumber"
-                  value={cardnumber}
-                  onChange={(event) => replaceCard(event.target.value)}
-                  autoComplete="off"
-                  autoFocus
-                  placeholder="Card number"
-                  className="h-[4.5rem] caret-transparent rounded-2xl border-maroon-700/15 bg-parchment text-center font-mono text-3xl tracking-[0.4em] text-ink shadow-none placeholder:text-lg placeholder:tracking-normal placeholder:text-ink/40 focus-visible:border-maroon-700/15 focus-visible:ring-0 md:text-3xl md:placeholder:text-lg"
-                />
-              </div>
-              <div className="grid grid-cols-3 gap-3">
+            <h2 className="kiosk-display text-3xl font-semibold">No card? Type your number</h2>
+            <p className="text-[#231b1d]/65">Use the number printed on your library card.</p>
+            <form onSubmit={handleSubmit} className="flex min-h-0 flex-1 flex-col">
+              <Label htmlFor="kiosk-cardnumber" className="sr-only">
+                Card number
+              </Label>
+              <Input
+                ref={fieldRef}
+                id="kiosk-cardnumber"
+                value={cardnumber}
+                onChange={(event) => replaceCard(event.target.value.slice(0, 64))}
+                autoComplete="off"
+                autoFocus
+                placeholder="Card number"
+                className="mt-3 h-auto w-full rounded-lg border-2 border-[#6e1022]/25 bg-[#f6f3ec] py-3 text-center text-3xl tracking-widest text-[#231b1d] tabular-nums shadow-none placeholder:text-xl placeholder:tracking-normal placeholder:text-[#231b1d]/45 focus-visible:border-[#6e1022]/25 focus-visible:ring-0 md:text-3xl md:placeholder:text-xl"
+              />
+              <div className="mt-3 grid min-h-72 flex-1 grid-cols-3 gap-2.5 text-3xl lg:min-h-0">
                 {["1", "2", "3", "4", "5", "6", "7", "8", "9", "clear", "0", "back"].map(
                   (key) => (
                     <button
@@ -390,10 +402,8 @@ export function StationScreen() {
                         );
                         fieldRef.current?.focus();
                       }}
-                      className={`min-h-[4.25rem] rounded-2xl border border-maroon-700/15 bg-parchment font-semibold transition-transform active:scale-[0.98] ${
-                        key === "clear" || key === "back"
-                          ? "font-sans text-base text-ink/60"
-                          : "font-mono text-[1.75rem] text-ink"
+                      className={`cursor-pointer rounded-lg border border-[#6e1022]/15 bg-white font-semibold text-[#231b1d] shadow-[0_2px_0_rgb(110_16_34/0.14)] select-none focus-visible:outline-3 focus-visible:outline-[#e0ab2f] active:translate-y-0.5 active:bg-[#f6f3ec] active:shadow-none ${
+                        key === "clear" || key === "back" ? "text-lg" : ""
                       }`}
                     >
                       {key === "clear" ? "Clear" : key === "back" ? "Delete" : key}
@@ -401,73 +411,75 @@ export function StationScreen() {
                   ),
                 )}
               </div>
-              <Button
+              <button
                 type="submit"
-                className="h-16 rounded-2xl bg-maroon-700 text-xl text-cream hover:bg-maroon-800"
+                className="mt-4 cursor-pointer rounded-lg bg-[#6e1022] py-4 text-xl font-bold text-white focus-visible:outline-3 focus-visible:outline-[#e0ab2f] disabled:cursor-default disabled:bg-[#6e1022]/35"
                 disabled={cardnumber.trim() === ""}
               >
-                Submit
-              </Button>
+                Record my visit
+              </button>
             </form>
           </section>
         </main>
       ) : (
-        <section
-          className="relative flex min-h-[26rem] flex-1 items-center justify-center overflow-hidden rounded-3xl border border-maroon-700/15 bg-white"
-          aria-label="Scan status"
-        >
-          {phase === "loading" ? (
-            <p className="text-ink/60">Loading…</p>
-          ) : null}
-          {phase === "inactive" ? (
-            <div className="flex max-w-md flex-col items-center gap-5 px-6 py-10 text-center">
-              <WarningMark />
-              <p className="font-display text-3xl font-semibold text-balance md:text-5xl">
-                {INACTIVE}
-              </p>
-              <Link
-                href={`/login?next=${encodeURIComponent("/attendance")}`}
-                className="text-sm font-medium text-maroon-700 underline-offset-4 hover:underline"
-              >
-                Staff
-              </Link>
-            </div>
-          ) : null}
-          {phase === "offline" ? (
-            <div className="flex max-w-md flex-col items-center gap-5 px-6 py-10 text-center">
-              <WarningMark />
-              <p className="font-display text-3xl font-semibold md:text-5xl" role="status">
-                {status}
-              </p>
-            </div>
-          ) : null}
-        </section>
+        <main className="grid min-h-0 flex-1 p-4 lg:p-5">
+          <section
+            aria-label="Scan status"
+            className="relative flex min-h-[520px] items-center justify-center overflow-hidden rounded-xl bg-[#6e1022] text-white lg:min-h-0"
+          >
+            {phase === "loading" ? <p className="text-white/80">Loading…</p> : null}
+            {phase === "inactive" ? (
+              <div className="flex max-w-md flex-col items-center gap-5 px-6 py-10 text-center">
+                <WarningMark />
+                <p className="kiosk-display text-3xl font-semibold text-balance md:text-5xl">
+                  {INACTIVE}
+                </p>
+                <Link
+                  href={`/login?next=${encodeURIComponent("/attendance")}`}
+                  className="font-semibold text-[#e0ab2f] underline"
+                >
+                  Staff sign in
+                </Link>
+              </div>
+            ) : null}
+            {phase === "offline" ? (
+              <div className="flex max-w-md flex-col items-center gap-5 px-6 py-10 text-center">
+                <WarningMark />
+                <p className="kiosk-display text-3xl font-semibold md:text-5xl" role="status">
+                  {status}
+                </p>
+                <p className="text-lg text-white/80">
+                  Please sign the logbook at the desk.
+                </p>
+              </div>
+            ) : null}
+          </section>
+        </main>
       )}
 
-      <footer className="flex flex-wrap items-center justify-between gap-3 text-sm text-ink/60">
+      <footer className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 px-5 pb-3 text-sm text-[#231b1d]/70 lg:px-8">
+        <span className="flex items-center gap-2">
+          <span
+            className={`size-2.5 rounded-full ${
+              phase === "active" && status === "Station online" ? "bg-[#17603e]" : "bg-[#8a5a00]"
+            }`}
+            role="img"
+            aria-label={phase === "active" ? status : phase}
+          />
+          {phase === "active" && status === "Station online" ? "Ready for cards" : status}
+        </span>
+        <p>{FOOTER_NOTE}</p>
         {phase === "active" ? (
           <button
             type="button"
-            className="rounded-xl px-3 py-2 font-medium text-ink hover:bg-white"
+            className="font-semibold text-[#6e1022] underline"
             onClick={() => setStaffOpen(true)}
           >
-            Staff
+            Staff sign in
           </button>
         ) : (
           <span />
         )}
-        <p className="min-w-0 text-center">
-          This kiosk records library entry and exit only. It does not handle book loans.
-        </p>
-        <span
-          className={`inline-block size-3 rounded-full ${
-            phase === "active" && status === "Station online"
-              ? "bg-maroon-700"
-              : "bg-gold-400"
-          }`}
-          role="img"
-          aria-label={phase === "active" ? status : phase}
-        />
       </footer>
 
       {phase === "active" && staffOpen ? (
@@ -489,7 +501,7 @@ export function StationScreen() {
           >
             <form onSubmit={handleUnlock} className="flex flex-col gap-4" autoComplete="off">
               <div>
-                <h2 id="kiosk-staff-title" className="font-display text-2xl font-semibold">
+                <h2 id="kiosk-staff-title" className="kiosk-display text-2xl font-semibold">
                   Staff sign-in
                 </h2>
                 <p className="text-ink/60">
@@ -548,84 +560,93 @@ export function StationScreen() {
 function StagePanel({ stage, status }: { stage: Stage; status: StatusMessage }) {
   if (stage.kind === "processing") {
     return (
-      <div className="flex flex-col items-center gap-6 px-6 py-10 text-center">
+      <div className="absolute inset-0 flex flex-col items-center justify-center gap-4 bg-white px-8 text-center text-[#231b1d]">
         <div
-          className="size-[4.5rem] animate-spin rounded-full border-[7px] border-parchment border-t-maroon-700"
+          className="size-16 animate-spin rounded-full border-[7px] border-[#f6f3ec] border-t-[#6e1022]"
           aria-hidden="true"
         />
-        <p className="font-display text-3xl font-semibold md:text-4xl">Checking your ID</p>
-        <p className="text-lg text-ink/60">This only takes a moment.</p>
-      </div>
-    );
-  }
-
-  if (stage.kind === "result" && stage.tone !== "help") {
-    const leaving = stage.tone === "logout";
-    return (
-      <div className="flex flex-col items-center gap-6 px-6 py-10 text-center">
-        <div
-          className={`kiosk-stamp inline-flex -rotate-3 flex-col items-center gap-1 rounded-2xl border-4 px-8 py-4 font-mono tracking-[0.14em] uppercase shadow-[0_0_0_3px_white,0_0_0_5px_currentColor] ${
-            leaving ? "text-maroon-950" : "text-maroon-700"
-          }`}
-          aria-hidden="true"
-        >
-          <span className="text-sm font-semibold">{leaving ? "Out" : "In"}</span>
-          <span className="text-[clamp(2.125rem,6vw,3.5rem)] leading-tight font-semibold tracking-normal normal-case">
-            {stage.time}
-          </span>
-        </div>
-        <h1 className="font-display text-4xl font-semibold md:text-6xl" role="status">
-          {stage.headline}
-        </h1>
-        <p className="max-w-md text-lg text-ink/60 md:text-xl">{stage.detail}</p>
-        <div className="kiosk-bar absolute bottom-0 left-0 h-1.5 w-full origin-left bg-maroon-700" />
+        <p className="kiosk-display text-3xl font-semibold md:text-4xl">Checking your ID</p>
+        <p className="text-lg text-[#231b1d]/65">This only takes a moment.</p>
       </div>
     );
   }
 
   if (stage.kind === "result") {
+    const tone =
+      stage.tone === "login"
+        ? {
+            bg: "bg-[#17603e]",
+            title: "Time in recorded",
+            note: `Entered at ${stage.time}`,
+            icon: "M5 13l4 4L19 7",
+          }
+        : stage.tone === "logout"
+          ? {
+              bg: "bg-[#8a5a00]",
+              title: "Time out recorded",
+              note: `Left at ${stage.time}`,
+              icon: "M5 13l4 4L19 7",
+            }
+          : {
+              bg: "bg-[#a11b1b]",
+              title: "Nothing was recorded",
+              note: "Ask the librarian at the desk for help.",
+              icon: "M6 6l12 12M18 6L6 18",
+            };
     return (
-      <div className="flex flex-col items-center gap-5 px-6 py-10 text-center">
-        <WarningMark />
-        <h1 className="font-display text-3xl font-semibold text-balance md:text-5xl" role="status">
-          {stage.headline}
-        </h1>
-        {stage.detail ? (
-          <p className="max-w-md text-lg text-ink/60 md:text-xl">{stage.detail}</p>
-        ) : null}
-        <div className="kiosk-bar absolute bottom-0 left-0 h-1.5 w-full origin-left bg-gold-400" />
+      <div className="absolute inset-0 flex flex-col bg-white text-[#231b1d]">
+        <div className={`${tone.bg} flex items-center gap-4 px-8 py-5 text-white`}>
+          <svg
+            className="size-12 shrink-0"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2.5"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden="true"
+          >
+            <path d={tone.icon} />
+          </svg>
+          <p className="kiosk-display text-3xl font-semibold lg:text-5xl">{tone.title}</p>
+        </div>
+        <div className="kiosk-rise flex flex-1 flex-col items-center justify-center gap-4 px-8 text-center">
+          <h2 className="kiosk-display text-5xl font-semibold text-[#6e1022] lg:text-7xl" role="status">
+            {stage.headline}
+          </h2>
+          {stage.detail ? <p className="text-2xl text-[#231b1d]/70">{stage.detail}</p> : null}
+          <p className="border-t-2 border-[#e0ab2f] pt-4 text-2xl font-semibold lg:text-3xl">{tone.note}</p>
+        </div>
+        <div className="h-2 bg-[#f6f3ec]">
+          <div className="kiosk-bar h-full bg-[#e0ab2f]" />
+        </div>
       </div>
     );
   }
 
   return (
-    <div className="flex flex-col items-center gap-5 px-6 py-10 text-center">
-      <CardMark />
-      <h1 className="font-display text-4xl font-semibold tracking-tight text-balance md:text-6xl">
-        {TAP_TITLE}
-      </h1>
-      <p className="max-w-md text-lg text-ink/60 md:text-xl">{TAP_DETAIL}</p>
+    <div className="absolute inset-0 flex flex-col items-center justify-center px-6 py-4 text-center">
+      <div className="kiosk-arch h-[min(21rem,46vh)] w-[min(18rem,70%)] border-2 border-[#e0ab2f] p-2">
+        <div className="kiosk-arch grid size-full place-items-center border border-[#e0ab2f]/50">
+          <div className="relative grid size-32 place-items-center">
+            <span className="kiosk-pulse absolute inset-0 rounded-full border-2 border-[#e0ab2f]" />
+            <span className="kiosk-pulse kiosk-pulse-2 absolute inset-0 rounded-full border-2 border-[#e0ab2f]" />
+            <span className="kiosk-pulse kiosk-pulse-3 absolute inset-0 rounded-full border-2 border-[#e0ab2f]" />
+            <svg className="relative w-24" viewBox="0 0 96 66" fill="none" aria-hidden="true">
+              <rect x="2" y="2" width="92" height="62" rx="8" fill="#fff" stroke="#e0ab2f" strokeWidth="4" />
+              <circle cx="27" cy="26" r="10" fill="#6e1022" />
+              <path d="M13 50c2-14 26-14 28 0" fill="#6e1022" />
+              <path d="M52 22h28M52 34h22M52 46h28" stroke="#6e1022" strokeWidth="5" strokeLinecap="round" />
+            </svg>
+          </div>
+        </div>
+      </div>
+      <h2 className="kiosk-display mt-6 text-4xl font-semibold lg:text-6xl">{TAP_TITLE}</h2>
+      <p className="mt-3 max-w-md text-lg text-white/80 lg:text-xl">{TAP_DETAIL}</p>
       <p className="sr-only" role="status">
         {status}
       </p>
     </div>
-  );
-}
-
-function CardMark() {
-  return (
-    <svg viewBox="0 0 200 200" className="h-44 w-44 text-maroon-700 md:h-56 md:w-56" aria-hidden="true">
-      <g fill="none" stroke="currentColor" strokeWidth="3">
-        <circle className="kiosk-ring" cx="100" cy="100" r="46" />
-        <circle className="kiosk-ring kiosk-ring-2" cx="100" cy="100" r="46" />
-        <circle className="kiosk-ring kiosk-ring-3" cx="100" cy="100" r="46" />
-      </g>
-      <rect x="62" y="74" width="76" height="52" rx="9" fill="white" stroke="currentColor" strokeWidth="4" />
-      <circle cx="82" cy="94" r="7" fill="currentColor" />
-      <rect x="95" y="90" width="31" height="4.5" rx="2" fill="currentColor" />
-      <rect x="95" y="100" width="22" height="4.5" rx="2" fill="currentColor" opacity="0.55" />
-      <rect x="72" y="112" width="54" height="4.5" rx="2" fill="currentColor" opacity="0.35" />
-    </svg>
   );
 }
 
