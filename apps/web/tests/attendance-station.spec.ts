@@ -2,7 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 
 const TAP_TITLE = "Tap your university ID";
 const TAP_DETAIL =
-  "Hold your card flat on the reader below the screen. Your entry or exit is recorded automatically.";
+  "Hold your card flat on the reader below the screen. Your time in or time out is recorded automatically.";
 const HELP_TITLE = "We couldn't record this scan";
 const HELP_DETAIL =
   "Please see the library staff at the help desk. They will sort it out with you.";
@@ -47,7 +47,7 @@ test("an active station focuses the field and logs in by name", async ({ page })
   await expect(page.getByText("Entrance")).toBeVisible();
   await expect(page.getByRole("heading", { name: TAP_TITLE })).toBeVisible();
   await expect(page.getByText(TAP_DETAIL)).toBeVisible();
-  const field = page.getByLabel("ID number");
+  const field = page.getByLabel("Card number");
   await expect(field).toBeFocused();
   await page.keyboard.type("S-100");
   await expect(field).toHaveValue("S-100");
@@ -59,7 +59,7 @@ test("an active station focuses the field and logs in by name", async ({ page })
   await expect(page.getByRole("button", { name: "Staff" })).toBeVisible();
   await expect(
     page.getByText(
-      "This kiosk records library entry and exit only. It does not handle book loans.",
+      "This station records library entry and exit only. For book loans, go to the circulation desk.",
     ),
   ).toBeVisible();
 });
@@ -70,8 +70,8 @@ test("a login with no label says Welcome", async ({ page }) => {
     route.fulfill({ json: { result: "checked_in" } }),
   );
   await page.goto("/attendance/station");
-  await page.getByLabel("ID number").fill("S-100");
-  await page.getByRole("button", { name: "Submit" }).click();
+  await page.getByLabel("Card number").fill("S-100");
+  await page.getByRole("button", { name: "Record my visit" }).click();
   await expect(page.getByText("Welcome!", { exact: true })).toBeVisible();
   await expect(page.getByText(LOGIN_DETAIL)).toBeVisible();
 });
@@ -84,8 +84,8 @@ test("a logout uses the label from the scan", async ({ page }) => {
     }),
   );
   await page.goto("/attendance/station");
-  await page.getByLabel("ID number").fill("S-100");
-  await page.getByRole("button", { name: "Submit" }).click();
+  await page.getByLabel("Card number").fill("S-100");
+  await page.getByRole("button", { name: "Record my visit" }).click();
   await expect(page.getByText("Thank you, Ada Cruz!", { exact: true })).toBeVisible();
   await expect(page.getByText(LOGOUT_DETAIL)).toBeVisible();
 });
@@ -115,8 +115,8 @@ test("refusal and a failed request use the help-desk sentence", async ({ page })
   await page.route("**/api/v1/attendance/scans", (route) =>
     route.fulfill({ json: { result: "unable" } }),
   );
-  await page.getByLabel("ID number").fill("NOPE");
-  await page.getByRole("button", { name: "Submit" }).click();
+  await page.getByLabel("Card number").fill("NOPE");
+  await page.getByRole("button", { name: "Record my visit" }).click();
   await expect(page.getByText(HELP_TITLE)).toBeVisible();
   await expect(page.getByText(HELP_DETAIL)).toBeVisible();
   await expect(page.getByText("Welcome!", { exact: true })).toHaveCount(0);
@@ -127,8 +127,8 @@ test("refusal and a failed request use the help-desk sentence", async ({ page })
       json: { detail: { code: "attendance_unavailable" } },
     }),
   );
-  await page.getByLabel("ID number").fill("S-100");
-  await page.getByRole("button", { name: "Submit" }).click();
+  await page.getByLabel("Card number").fill("S-100");
+  await page.getByRole("button", { name: "Record my visit" }).click();
   await expect(page.getByText(HELP_TITLE)).toBeVisible();
   await expect(page.getByText(HELP_DETAIL)).toBeVisible();
   await expect(page.getByText(LOGIN_DETAIL)).toHaveCount(0);
@@ -153,18 +153,18 @@ test("a scan that fails without a body reuses the idempotency key", async ({ pag
   });
 
   await page.goto("/attendance/station");
-  await page.getByLabel("ID number").fill("S-100");
-  await page.getByRole("button", { name: "Submit" }).click();
+  await page.getByLabel("Card number").fill("S-100");
+  await page.getByRole("button", { name: "Record my visit" }).click();
   await expect(page.getByText(HELP_TITLE)).toBeVisible();
   await expect(page.getByText(HELP_DETAIL)).toBeVisible();
   await expect(page.getByText(LOGIN_DETAIL)).toHaveCount(0);
 
-  await page.getByLabel("ID number").fill("S-100");
-  await page.getByRole("button", { name: "Submit" }).click();
+  await page.getByLabel("Card number").fill("S-100");
+  await page.getByRole("button", { name: "Record my visit" }).click();
   await expect(page.getByText("Welcome, Ada Cruz!", { exact: true })).toBeVisible();
 
-  await page.getByLabel("ID number").fill("S-100");
-  await page.getByRole("button", { name: "Submit" }).click();
+  await page.getByLabel("Card number").fill("S-100");
+  await page.getByRole("button", { name: "Record my visit" }).click();
   await expect(page.getByText("Thank you, Ada Cruz!", { exact: true })).toBeVisible();
 
   expect(keys).toHaveLength(3);
@@ -198,9 +198,9 @@ test("an ID typed during a scan is sent when the response arrives", async ({ pag
   });
 
   await page.goto("/attendance/station");
-  const field = page.getByLabel("ID number");
+  const field = page.getByLabel("Card number");
   await field.fill("S-100");
-  await page.getByRole("button", { name: "Submit" }).click();
+  await page.getByRole("button", { name: "Record my visit" }).click();
   await expect(page.getByText("Checking your ID")).toBeVisible();
   await field.fill("S-200");
   releaseFirst?.();
@@ -219,7 +219,7 @@ test("the clock shows local hours, minutes, and seconds", async ({ page }) => {
   await expect(clock).not.toHaveText(first, { timeout: 2500 });
 });
 
-test("the header uses the university seal on a cream full-screen page", async ({
+test("the header uses the university seal on a parchment full-screen page", async ({
   page,
 }) => {
   await activeStation(page);
@@ -230,7 +230,7 @@ test("the header uses the university seal on a cream full-screen page", async ({
   await expect(seal).toBeVisible();
   await expect(seal).toHaveAttribute("src", /usant_logo_new\.png/);
   const station = page.getByTestId("attendance-station");
-  await expect(station).toHaveCSS("background-color", "rgb(250, 247, 241)");
+  await expect(station).toHaveCSS("background-color", "rgb(246, 243, 236)");
   const box = await station.boundingBox();
   const viewport = page.viewportSize();
   expect(box).not.toBeNull();
