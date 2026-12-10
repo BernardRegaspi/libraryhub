@@ -364,9 +364,16 @@ export function LabelsDesk({
       return;
     }
     const paper = paperSize(template);
-    const next = pane.clientWidth / (paper.widthMm * MM_TO_PX);
+    const start = previewPage - (previewPage % 2);
+    const columns = Math.min(2, Math.max(1, pages - start));
+    const style = getComputedStyle(pane);
+    const pad =
+      parseFloat(style.paddingLeft) + parseFloat(style.paddingRight);
+    const gap = columns > 1 ? 16 : 0;
+    const available = Math.max(1, pane.clientWidth - pad - gap);
+    const next = available / (paper.widthMm * MM_TO_PX * columns);
     setZoom(clampZoom(next));
-  }, [template]);
+  }, [template, previewPage, pages]);
 
   const handleMoveUp = useCallback((itemId: number) => {
     setOrder((previous) => {
@@ -465,6 +472,16 @@ export function LabelsDesk({
   const paperDims = template ? paperSize(template) : null;
   const scaledWidthPx = paperDims ? paperDims.widthMm * MM_TO_PX * zoom : 0;
   const scaledHeightPx = paperDims ? paperDims.heightMm * MM_TO_PX * zoom : 0;
+  const spreadStart = previewPage - (previewPage % 2);
+  const spreadIndexes = Array.from(
+    { length: Math.min(2, Math.max(0, pages - spreadStart)) },
+    (_, offset) => spreadStart + offset,
+  );
+  const spreadEnd = spreadIndexes[spreadIndexes.length - 1] ?? spreadStart;
+  const previewPageLabel =
+    spreadIndexes.length > 1
+      ? `Pages ${spreadStart + 1}–${spreadEnd + 1} of ${pages}`
+      : `Page ${spreadStart + 1} of ${pages}`;
 
   const configReady = configQuery.isSuccess && template != null;
   const layoutFits = template ? sheetOrigin(template).fits : true;
@@ -667,23 +684,29 @@ export function LabelsDesk({
                   type="button"
                   variant="outline"
                   size="sm"
-                  disabled={previewPage <= 0}
+                  disabled={spreadStart <= 0}
                   onClick={() => {
-                    setPreviewPage((page) => Math.max(0, page - 1));
+                    setPreviewPage((page) => {
+                      const start = page - (page % 2);
+                      return Math.max(0, start - 2);
+                    });
                   }}
                 >
                   Previous
                 </Button>
                 <span className="text-xs text-muted-foreground">
-                  Page {previewPage + 1} of {pages}
+                  {previewPageLabel}
                 </span>
                 <Button
                   type="button"
                   variant="outline"
                   size="sm"
-                  disabled={previewPage >= pages - 1}
+                  disabled={spreadEnd >= pages - 1}
                   onClick={() => {
-                    setPreviewPage((page) => Math.min(pages - 1, page + 1));
+                    setPreviewPage((page) => {
+                      const start = page - (page % 2);
+                      return Math.min(pages - 1, start + 2);
+                    });
                   }}
                 >
                   Next
@@ -737,28 +760,37 @@ export function LabelsDesk({
                 <p className="text-sm text-muted-foreground">No stickers yet</p>
               </div>
             ) : (
-              <div
-                style={{
-                  width: `${scaledWidthPx}px`,
-                  height: `${scaledHeightPx}px`,
-                }}
-              >
-                <div
-                  style={{
-                    transform: `scale(${zoom})`,
-                    transformOrigin: "top left",
-                    width: `${paperDims!.widthMm}mm`,
-                    height: `${paperDims!.heightMm}mm`,
-                  }}
-                >
-                  <StickerSheet
-                    template={template}
-                    rules={legend}
-                    entries={queueEntries}
-                    pageIndex={previewPage}
-                    mode="preview"
-                  />
-                </div>
+              <div className="flex w-max items-start gap-4">
+                {spreadIndexes.map((pageIndex) => (
+                  <div key={pageIndex} className="shrink-0">
+                    <p className="mb-2 text-xs text-muted-foreground">
+                      Page {pageIndex + 1}
+                    </p>
+                    <div
+                      style={{
+                        width: `${scaledWidthPx}px`,
+                        height: `${scaledHeightPx}px`,
+                      }}
+                    >
+                      <div
+                        style={{
+                          transform: `scale(${zoom})`,
+                          transformOrigin: "top left",
+                          width: `${paperDims!.widthMm}mm`,
+                          height: `${paperDims!.heightMm}mm`,
+                        }}
+                      >
+                        <StickerSheet
+                          template={template}
+                          rules={legend}
+                          entries={queueEntries}
+                          pageIndex={pageIndex}
+                          mode="preview"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                ))}
               </div>
             )}
           </div>
