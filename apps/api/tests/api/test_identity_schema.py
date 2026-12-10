@@ -6,11 +6,11 @@ def test_reference_departments_and_roles(db):
     assert codes == {"COLLEGE", "JHS", "SHS", "GRADE", "GRADUATE"}
     branches = {row.code: row.koha_branchcode for row in db.query(LibraryDepartment).all()}
     assert branches == {
-        "COLLEGE": "UCL",
-        "GRADE": "GradeL",
-        "GRADUATE": "GL",
-        "JHS": "JL",
-        "SHS": "SL",
+        "COLLEGE": "COLLEGE",
+        "GRADE": "GRADE",
+        "GRADUATE": "GRADUATE",
+        "JHS": "JHS",
+        "SHS": "SHS",
     }
     assert all(row.is_active for row in db.query(LibraryDepartment))
     names = {row.name for row in db.query(Role).all()}

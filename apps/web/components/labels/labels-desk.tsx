@@ -5,6 +5,7 @@ import "@/app/(app)/labels/labels.css";
 
 import {
   useCallback,
+  useEffect,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -91,9 +92,11 @@ export function LabelsDesk({
   const [legendRules, setLegendRules] = useState<LabelRule[] | null>(null);
   const [legendPage, setLegendPage] = useState(false);
   const [printRoot, setPrintRoot] = useState<React.ReactNode>(null);
-  const [printHost] = useState<HTMLElement | null>(() =>
-    typeof document === "undefined" ? null : document.body,
-  );
+  const [printHost, setPrintHost] = useState<HTMLElement | null>(null);
+
+  useEffect(() => {
+    setPrintHost(document.body);
+  }, []);
   const printRootReadyRef = useRef<null | (() => void)>(null);
   const [saveTemplateBusy, setSaveTemplateBusy] = useState(false);
   const [itemsQueryParams, setItemsQueryParams] =
