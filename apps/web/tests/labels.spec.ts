@@ -76,7 +76,13 @@ const LABEL_CONFIG = {
   ],
   fields: {
     search: ["author", "barcode", "call_number", "item_id", "title"],
-    filters: ["item_type", "location", "material", "publication_year"],
+    filters: [
+      "collection",
+      "item_type",
+      "location",
+      "material",
+      "publication_year",
+    ],
     sort: ["call_number"],
   },
 };
@@ -182,6 +188,8 @@ async function openLabels(page: Page, permissions: string[]) {
 
 test("renders the A4 sheet with mapped and hatched strips", async ({ page }) => {
   await openLabels(page, ["labels.view", "labels.print"]);
+  await expect(page.getByText("Title", { exact: true }).first()).toBeVisible();
+  await expect(page.getByText("Collection", { exact: true }).first()).toBeVisible();
 
   await expect(
     page.getByRole("heading", {

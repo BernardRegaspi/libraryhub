@@ -63,7 +63,7 @@ biblio-keys: abstract,age_restriction,author,biblio_id,cn_class,cn_item,cn_sort,
 
 Item search fields are `barcode`, `call_number`, `item_id`, `title`, and `author`. A follow-up `GET /items` with `q` on `title` returned HTTP 200; `author` returned HTTP 200; `isbn` did not return HTTP 200, so ISBN search stays out.
 
-Item filter fields are `item_type`, `location`, `material`, and `publication_year`. This host returns `collection_code` on the item, not `ccode`, so collection code is not a filter. Sort remains `call_number` only. Call number stickers read `collection_code` when `ccode` is absent. On this host that field is the collection description, so a sticker uses the call number's first token when that token matches an enabled legend code. Collection is still not a search filter.
+Item filter fields are `item_type`, `location`, `material`, `publication_year`, and `collection`. This host returns `collection_code` as the collection description, so the collection filter matches that field, `ccode` when present, or a call number that starts with the legend code on `itemcallnumber` or `callnumber`. Querying or ordering by the `call_number` attribute returns HTTP 500 on this host, so those requests use `itemcallnumber` and `callnumber` instead. Sort remains `call_number` in the ULMS API and is sent to Koha as `itemcallnumber`. Call number stickers read `collection_code` when `ccode` is absent. On this host that field is the collection description, so a sticker uses the call number's first token when that token matches an enabled legend code. Collection is a filter, not a search field.
 
 ## Patrons
 

@@ -15,13 +15,21 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
 import { ApiError } from "@/lib/api";
 import {
   fetchLabelConfig,
   fetchLabelItems,
   type LabelItemsQueryParams,
 } from "@/lib/labels/api";
-import { collectionCodeForLabel, formatCallNumber } from "@/lib/labels/format";
+import { collectionCodeForLabel } from "@/lib/labels/format";
 import type { LabelItem, LabelRule } from "@/lib/labels/types";
 
 const SEARCH_FIELD_LABELS: Record<string, string> = {
@@ -33,11 +41,14 @@ const SEARCH_FIELD_LABELS: Record<string, string> = {
 };
 
 const FILTER_LABELS: Record<string, string> = {
+  collection: "Collection",
   item_type: "Item type",
   location: "Location",
   material: "Material",
   publication_year: "Publication year",
 };
+
+const DEFAULT_SEARCH_FIELD = "title";
 
 const SORT_COLUMN_FIELDS: Record<string, string> = {
   callNumber: "call_number",
@@ -141,16 +152,16 @@ function ItemTableSkeleton() {
   return (
     <>
       {Array.from({ length: SKELETON_ROWS }, (_, index) => (
-        <tr key={`skeleton-${index}`} className="border-b border-border">
-          <td className="px-3 py-2">
+        <TableRow key={`skeleton-${index}`}>
+          <TableCell>
             <Skeleton className="h-4 w-4" />
-          </td>
+          </TableCell>
           {Array.from({ length: 7 }, (__, cell) => (
-            <td key={cell} className="px-3 py-2">
+            <TableCell key={cell}>
               <Skeleton className="h-4 w-full max-w-[8rem]" />
-            </td>
+            </TableCell>
           ))}
-        </tr>
+        </TableRow>
       ))}
     </>
   );
@@ -171,16 +182,12 @@ function SortableHeader({
 }) {
   const apiField = SORT_COLUMN_FIELDS[columnKey];
   if (!apiField) {
-    return (
-      <th className="px-3 py-2 font-semibold" scope="col">
-        {label}
-      </th>
-    );
+    return <TableHead>{label}</TableHead>;
   }
   const active = activeSort === apiField;
   const indicator = active ? (direction === "asc" ? " ▲" : " ▼") : "";
   return (
-    <th className="px-3 py-2 font-semibold" scope="col">
+    <TableHead>
       <button
         type="button"
         className="text-left uppercase tracking-wide hover:text-foreground"
@@ -191,7 +198,7 @@ function SortableHeader({
         {label}
         {indicator}
       </button>
-    </th>
+    </TableHead>
   );
 }
 
@@ -204,7 +211,7 @@ export function ItemTable({
   onSelectPage,
 }: ItemTableProps) {
   const [page, setPage] = useState(1);
-  const [field, setField] = useState("barcode");
+  const [field, setField] = useState(DEFAULT_SEARCH_FIELD);
   const [q, setQ] = useState("");
   const [debouncedQ, setDebouncedQ] = useState("");
   const [sort, setSort] = useState("");
@@ -231,8 +238,15 @@ export function ItemTable({
   const filterFields = configQuery.data?.fields.filters ?? [];
 
   useEffect(() => {
-    if (searchFields.length > 0 && !searchFields.includes(field)) {
-      setField(searchFields[0] ?? "barcode");
+    if (searchFields.length === 0) {
+      return;
+    }
+    if (!searchFields.includes(field)) {
+      setField(
+        searchFields.includes(DEFAULT_SEARCH_FIELD)
+          ? DEFAULT_SEARCH_FIELD
+          : (searchFields[0] ?? DEFAULT_SEARCH_FIELD),
+      );
     }
   }, [searchFields, field]);
 
@@ -262,7 +276,6 @@ export function ItemTable({
     }
   }, [configQuery.isSuccess, onQueryParamsChange, queryParams]);
 
-  const template = configQuery.data?.template;
   const legend = configQuery.data?.legend ?? [];
   const pending =
     configQuery.isPending ||
@@ -398,20 +411,53 @@ export function ItemTable({
         </div>
 
         {filterFields.length > 0 ? (
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
             {filterFields.map((key) => (
               <div key={key} className="flex flex-col gap-1.5">
                 <Label htmlFor={`label-filter-${key}`}>
                   {filterLabel(key)}
                 </Label>
-                <Input
-                  id={`label-filter-${key}`}
-                  className="h-9"
-                  value={filters[key] ?? ""}
-                  onChange={(event) => {
-                    handleFilterChange(key, event.target.value);
-                  }}
-                />
+                {key === "collection" ? (
+                  <Select
+                    value={filters[key] ?? "all"}
+                    onValueChange={(value) => {
+                      handleFilterChange(
+                        key,
+                        value == null || value === "all" ? "" : value,
+                      );
+                    }}
+                  >
+                    <SelectTrigger
+                      id={`label-filter-${key}`}
+                      className="h-9 w-full"
+                    >
+                      <SelectValue>
+                        {(value: string | null) =>
+                          !value || value === "all" ? "All collections" : value
+                        }
+                      </SelectValue>
+                    </SelectTrigger>
+                    <SelectContent alignItemWithTrigger={false}>
+                      <SelectItem value="all">All collections</SelectItem>
+                      {legend
+                        .filter((rule) => rule.enabled)
+                        .map((rule) => (
+                          <SelectItem key={rule.id} value={rule.code}>
+                            {rule.code}
+                          </SelectItem>
+                        ))}
+                    </SelectContent>
+                  </Select>
+                ) : (
+                  <Input
+                    id={`label-filter-${key}`}
+                    className="h-9"
+                    value={filters[key] ?? ""}
+                    onChange={(event) => {
+                      handleFilterChange(key, event.target.value);
+                    }}
+                  />
+                )}
               </div>
             ))}
           </div>
@@ -456,11 +502,11 @@ export function ItemTable({
           ) : null}
         </div>
       ) : (
-        <div className="overflow-x-auto rounded-lg border border-border">
-          <table className="w-full min-w-[960px] text-left text-sm">
-            <thead>
-              <tr className="border-b border-border bg-muted/40 text-xs uppercase tracking-wide text-muted-foreground">
-                <th className="w-10 px-3 py-2 font-semibold" scope="col">
+        <div className="rounded-lg border border-border">
+          <Table className="min-w-[720px]">
+            <TableHeader>
+              <TableRow className="bg-muted/40 hover:bg-muted/40">
+                <TableHead className="w-10">
                   <input
                     ref={headerCheckRef}
                     type="checkbox"
@@ -472,7 +518,7 @@ export function ItemTable({
                     onChange={handleHeaderCheck}
                     aria-label="Select all items on this page"
                   />
-                </th>
+                </TableHead>
                 <SortableHeader
                   label="Call number"
                   columnKey="callNumber"
@@ -515,19 +561,17 @@ export function ItemTable({
                   direction={direction}
                   onSort={handleSort}
                 />
-                <th className="px-3 py-2 font-semibold" scope="col">
-                  Color
-                </th>
-              </tr>
-            </thead>
-            <tbody>
+                <TableHead>Color</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
               {pending ? (
                 <ItemTableSkeleton />
               ) : configQuery.isSuccess &&
                 !itemsQuery.isError &&
                 pageItems.length === 0 ? (
-                <tr>
-                  <td className="px-3 py-8" colSpan={8}>
+                <TableRow>
+                  <TableCell className="py-8 whitespace-normal" colSpan={8}>
                     <div className="flex flex-col items-center gap-3 text-center">
                       <p className="text-sm text-muted-foreground">
                         No items match
@@ -540,8 +584,8 @@ export function ItemTable({
                         Clear search and filters
                       </Button>
                     </div>
-                  </td>
-                </tr>
+                  </TableCell>
+                </TableRow>
               ) : (
                 pageItems.map((item) => {
                   const collectionCode = collectionCodeForLabel(
@@ -549,24 +593,14 @@ export function ItemTable({
                     item.collectionCode,
                     legend,
                   );
-                  const formatted =
-                    template != null
-                      ? formatCallNumber({
-                          callNumber: item.callNumber,
-                          collectionCode,
-                          override: null,
-                          showCollection: template.showCollection,
-                          showYear: template.showYear,
-                        })
-                      : null;
                   const colorRule = matchColorRule(legend, collectionCode);
                   const isChecked = selected.has(item.itemId);
                   return (
-                    <tr
+                    <TableRow
                       key={item.itemId}
-                      className="border-b border-border last:border-b-0"
+                      data-state={isChecked ? "selected" : undefined}
                     >
-                      <td className="px-3 py-2 align-top">
+                      <TableCell>
                         <input
                           type="checkbox"
                           className="size-4 rounded border-border"
@@ -577,69 +611,46 @@ export function ItemTable({
                           }}
                           aria-label={`Select item ${item.barcode ?? item.itemId}`}
                         />
-                      </td>
-                      <td className="px-3 py-2 align-top">
-                        {formatted ? (
-                          <div className="flex flex-col gap-0.5">
-                            {formatted.lines.map((line) => (
-                              <span key={line} className="font-medium">
-                                {line}
-                              </span>
-                            ))}
-                            {formatted.state === "preserved" ? (
-                              <span className="text-xs text-muted-foreground">
-                                Original kept
-                              </span>
-                            ) : null}
-                          </div>
-                        ) : (
-                          <span className="text-muted-foreground">—</span>
-                        )}
-                      </td>
-                      <td className="px-3 py-2 align-top">
-                        {item.barcode ?? "—"}
-                      </td>
-                      <td className="px-3 py-2 align-top">
-                        <div className="flex flex-col gap-0.5">
-                          <span>{item.title ?? "—"}</span>
+                      </TableCell>
+                      <TableCell className="max-w-[14rem] font-mono">
+                        {item.callNumber ?? "—"}
+                      </TableCell>
+                      <TableCell>{item.barcode ?? "—"}</TableCell>
+                      <TableCell className="max-w-[22rem] whitespace-normal">
+                        <div className="flex min-w-0 flex-col">
+                          <span className="truncate">{item.title ?? "—"}</span>
                           {item.author ? (
-                            <span className="text-muted-foreground">
+                            <span className="truncate text-muted-foreground">
                               {item.author}
                             </span>
                           ) : null}
                         </div>
-                      </td>
-                      <td className="px-3 py-2 align-top">
-                        {collectionCode ?? "—"}
-                      </td>
-                      <td className="px-3 py-2 align-top">
-                        {item.departmentName ?? "—"}
-                      </td>
-                      <td className="px-3 py-2 align-top">
-                        {item.publicationYear ?? "—"}
-                      </td>
-                      <td className="px-3 py-2 align-top">
+                      </TableCell>
+                      <TableCell>{collectionCode ?? "—"}</TableCell>
+                      <TableCell>{item.departmentName ?? "—"}</TableCell>
+                      <TableCell>{item.publicationYear ?? "—"}</TableCell>
+                      <TableCell>
                         {colorRule ? (
                           <div className="flex items-center gap-2">
                             <span
-                              className="inline-block size-4 shrink-0 border border-border"
+                              className="inline-block size-3.5 shrink-0 border border-border"
                               style={{ backgroundColor: colorRule.color }}
                               aria-hidden
                             />
-                            <span>{colorRule.displayName}</span>
+                            <span>{colorRule.code}</span>
                           </div>
                         ) : (
                           <span className="text-muted-foreground">
                             Unmapped
                           </span>
                         )}
-                      </td>
-                    </tr>
+                      </TableCell>
+                    </TableRow>
                   );
                 })
               )}
-            </tbody>
-          </table>
+            </TableBody>
+          </Table>
         </div>
       )}
 

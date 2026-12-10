@@ -4,7 +4,11 @@ import httpx
 import pytest
 
 from app.integrations.koha.client import KohaClient
-from app.integrations.koha.labels import build_item_query, normalize_label_item
+from app.integrations.koha.labels import (
+    build_item_query,
+    koha_item_order,
+    normalize_label_item,
+)
 from app.models.identity import LibraryDepartment
 from app.schemas.auth import CurrentUserOut, DepartmentBrief, UserOut
 from app.services.label_config import LabelConfigError
@@ -177,6 +181,29 @@ def test_unknown_filter_is_rejected():
     with pytest.raises(LabelConfigError) as exc_info:
         build_item_query(["UCL"], "title", "Ada", {"ccode": "CIR"})
     assert exc_info.value.code == "invalid_query"
+
+
+def test_collection_filter_matches_code_or_call_prefix():
+    query = build_item_query(["UCL"], "title", "", {"collection": "CIR"})
+    assert query["-and"][1]["-or"] == [
+        {"collection_code": "CIR"},
+        {"ccode": "CIR"},
+        {"itemcallnumber": {"-like": "CIR %"}},
+        {"callnumber": {"-like": "CIR %"}},
+    ]
+
+
+def test_call_number_sort_uses_itemcallnumber():
+    assert koha_item_order("call_number", "asc") == "itemcallnumber"
+    assert koha_item_order("call_number", "desc") == "-itemcallnumber"
+
+
+def test_call_number_search_uses_queryable_columns():
+    query = build_item_query(["UCL"], "call_number", "FIL", {})
+    assert query["-and"][1]["-or"] == [
+        {"itemcallnumber": {"-like": "%FIL%"}},
+        {"callnumber": {"-like": "%FIL%"}},
+    ]
 
 
 def test_normalize_collection_code_without_ccode():

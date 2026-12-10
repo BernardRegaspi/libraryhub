@@ -22,9 +22,9 @@ from app.integrations.koha.labels import (
     ITEM_SEARCH_FIELDS,
     ITEM_SORT_FIELDS,
     build_item_query,
+    koha_item_order,
     normalize_label_item,
 )
-from app.integrations.koha.query import order_by
 from app.models.identity import AuditLog, LibraryDepartment, UserSession
 from app.models.labels import LabelColorRule
 from app.schemas.auth import CurrentUserOut
@@ -246,7 +246,7 @@ def labels_items(
     }
     sort_on_page = bool(sort and sort not in ITEM_SORT_FIELDS)
     if sort in ITEM_SORT_FIELDS:
-        koha_params["_order_by"] = order_by(sort, direction)
+        koha_params["_order_by"] = koha_item_order(sort, direction)
 
     client = _koha_client()
     branch_names = _departments_by_branch(db, payload)

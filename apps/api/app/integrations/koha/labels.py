@@ -4,11 +4,13 @@ from collections.abc import Iterable
 from typing import Any
 
 from app.integrations.koha.item_normalize import normalize_koha_item
-from app.integrations.koha.query import escape_like
+from app.integrations.koha.query import escape_like, order_by
 from app.services.label_config import LabelConfigError
 
 ITEM_SEARCH_FIELDS = frozenset({"barcode", "call_number", "item_id", "title", "author"})
-ITEM_FILTER_FIELDS = frozenset({"item_type", "location", "material", "publication_year"})
+ITEM_FILTER_FIELDS = frozenset(
+    {"item_type", "location", "material", "publication_year", "collection"}
+)
 ITEM_SORT_FIELDS = frozenset({"call_number"})
 
 RECORDED_KOHA_KEYS = (
@@ -164,7 +166,6 @@ def _search_clause(field: str, text: str) -> dict | None:
             "-or": [
                 _like("itemcallnumber", stripped),
                 _like("callnumber", stripped),
-                _like("call_number", stripped),
             ],
         }
     if field in {"title", "author"}:
@@ -196,7 +197,27 @@ def _filter_clauses(filters: dict[str, Any]) -> list[dict]:
             except (TypeError, ValueError):
                 raise _INVALID_QUERY from None
             clauses.append({"copyright_date": year})
+        elif key == "collection":
+            stripped = str(value).strip()
+            if not stripped:
+                continue
+            like = f"{escape_like(stripped)} %"
+            clauses.append(
+                {
+                    "-or": [
+                        {"collection_code": stripped},
+                        {"ccode": stripped},
+                        {"itemcallnumber": {"-like": like}},
+                        {"callnumber": {"-like": like}},
+                    ],
+                },
+            )
     return clauses
+
+
+def koha_item_order(sort: str, direction: str) -> str:
+    column = "itemcallnumber" if sort == "call_number" else sort
+    return order_by(column, direction)
 
 
 def build_item_query(

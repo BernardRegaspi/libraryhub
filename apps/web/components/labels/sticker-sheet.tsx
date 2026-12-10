@@ -209,6 +209,41 @@ function LabelSticker({
   );
 }
 
+export function StickerPreview({
+  template,
+  rules,
+  entry,
+}: {
+  template: LabelTemplate;
+  rules: LabelRule[];
+  entry: StickerSheetEntry;
+}) {
+  const sticker: ExpandedSticker = {
+    item: entry.item,
+    override: entry.override,
+    missing: entry.missing,
+  };
+
+  return (
+    <div
+      className="relative shrink-0"
+      style={{
+        width: `${template.stickerWidthMm}mm`,
+        height: `${template.stickerHeightMm}mm`,
+      }}
+    >
+      <LabelSticker
+        sticker={sticker}
+        template={template}
+        rules={rules}
+        mode="preview"
+        leftMm={0}
+        topMm={0}
+      />
+    </div>
+  );
+}
+
 export function StickerSheet({
   template,
   rules,
