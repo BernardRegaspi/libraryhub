@@ -31,9 +31,9 @@ from app.schemas.auth import CurrentUserOut
 from app.schemas.labels import ItemsResolveIn, LabelColorRuleIn, LabelPrintIn, LabelTemplateIn
 from app.services.auth import AuthError, assert_csrf
 from app.services.label_config import (
-    LabelConfigError,
     _ALLOWED_ORIENTATION,
     _ALLOWED_PAPER,
+    LabelConfigError,
     legend_payload,
     replace_rules,
     replace_template,
