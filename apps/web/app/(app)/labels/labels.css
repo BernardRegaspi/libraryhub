@@ -7,33 +7,40 @@
     margin: 0;
   }
 
-  body * {
-    visibility: hidden;
+  html,
+  body {
+    margin: 0 !important;
+    padding: 0 !important;
+    background: #fff !important;
+    height: auto !important;
+    min-height: 0 !important;
+  }
+
+  body > *:not(#label-print-root) {
+    display: none !important;
+  }
+
+  #label-print-root {
+    display: block !important;
+    position: static !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+
+  #label-print-root .label-sheet {
+    margin: 0;
+    overflow: hidden;
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  #label-print-root .label-sheet + .label-sheet {
+    break-before: page;
+    page-break-before: always;
   }
 
   #label-print-root,
   #label-print-root * {
-    visibility: visible;
-  }
-
-  #label-print-root {
-    display: block;
-    position: absolute;
-    left: 0;
-    top: 0;
-  }
-
-  .label-sheet {
-    break-after: page;
-    page-break-after: always;
-  }
-
-  .label-sheet:last-child {
-    break-after: auto;
-    page-break-after: auto;
-  }
-
-  * {
     -webkit-print-color-adjust: exact !important;
     print-color-adjust: exact !important;
   }

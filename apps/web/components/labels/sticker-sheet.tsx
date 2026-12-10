@@ -11,6 +11,8 @@ import {
   paperSize,
   sheetOrigin,
 } from "@/lib/labels/layout";
+import type { CSSProperties } from "react";
+
 import type { LabelItem, LabelRule, LabelTemplate } from "@/lib/labels/types";
 
 export type StickerSheetEntry = {
@@ -69,15 +71,17 @@ export function expandStickerEntries(
   return stickers;
 }
 
-function stickerPosition(
-  slotIndex: number,
-  template: LabelTemplate,
-): { leftMm: number; topMm: number } {
-  const stepW = template.stickerWidthMm - template.borderMm;
-  const stepH = template.stickerHeightMm - template.borderMm;
-  const col = slotIndex % template.columns;
-  const row = Math.floor(slotIndex / template.columns);
-  return { leftMm: col * stepW, topMm: row * stepH };
+function Rule({ style }: { style: CSSProperties }) {
+  return (
+    <div
+      style={{
+        position: "absolute",
+        background: "#000",
+        zIndex: 2,
+        ...style,
+      }}
+    />
+  );
 }
 
 function LabelSticker({
@@ -119,28 +123,30 @@ function LabelSticker({
     lineHeight: template.lineHeight,
   });
   const stripBackground = colorRule ? colorRule.color : HATCH;
+  const border = `${template.borderMm}mm`;
 
   return (
     <div
+      className="label-sticker"
       style={{
         position: "absolute",
         left: `${leftMm}mm`,
         top: `${topMm}mm`,
         width: `${template.stickerWidthMm}mm`,
         height: `${template.stickerHeightMm}mm`,
-        border: `${template.borderMm}mm solid #000`,
-        boxSizing: "border-box",
-        background: "#fff",
-        display: "flex",
-        flexDirection: "column",
-        overflow: "hidden",
+        background: stripBackground,
         fontFamily: template.fontFamily,
       }}
     >
       <div
         style={{
+          position: "absolute",
+          left: border,
+          right: border,
+          top: border,
           height: `${template.upperHeightMm}mm`,
-          flex: "none",
+          zIndex: 1,
+          background: "#fff",
           display: "flex",
           flexDirection: "column",
           alignItems: "center",
@@ -152,7 +158,6 @@ function LabelSticker({
           padding: "0 1.2mm",
           overflow: "hidden",
           color: "#000",
-          position: "relative",
         }}
       >
         {formatted.lines.map((line, lineIndex) => (
@@ -181,17 +186,23 @@ function LabelSticker({
               color: "#2E080A",
               font: '700 3mm/4.2mm Inter, sans-serif',
               textAlign: "center",
+              lineHeight: "4.2mm",
             }}
           >
             !
           </span>
         ) : null}
       </div>
-      <div
+      <Rule style={{ left: 0, top: 0, width: "100%", height: border }} />
+      <Rule style={{ left: 0, bottom: 0, width: "100%", height: border }} />
+      <Rule style={{ left: 0, top: 0, width: border, height: "100%" }} />
+      <Rule style={{ right: 0, top: 0, width: border, height: "100%" }} />
+      <Rule
         style={{
-          flex: 1,
-          borderTop: `${template.borderMm}mm solid #000`,
-          background: stripBackground,
+          left: 0,
+          width: "100%",
+          height: border,
+          top: `${template.borderMm + template.upperHeightMm}mm`,
         }}
       />
     </div>
@@ -235,7 +246,10 @@ export function StickerSheet({
           if (!sticker) {
             return null;
           }
-          const { leftMm, topMm } = stickerPosition(index, template);
+          const column = index % template.columns;
+          const row = Math.floor(index / template.columns);
+          const stepW = template.stickerWidthMm - template.borderMm;
+          const stepH = template.stickerHeightMm - template.borderMm;
           return (
             <LabelSticker
               key={`${sticker.item.itemId}-${index}-${pageIndex}`}
@@ -243,8 +257,8 @@ export function StickerSheet({
               template={template}
               rules={rules}
               mode={mode}
-              leftMm={leftMm}
-              topMm={topMm}
+              leftMm={column * stepW}
+              topMm={row * stepH}
             />
           );
         })}

@@ -130,6 +130,13 @@ test.beforeAll(async () => {
         return;
       }
 
+      if (url === "/api/v1/labels/prints" && request.method === "POST") {
+        request.resume();
+        response.writeHead(204);
+        response.end();
+        return;
+      }
+
       if (url.startsWith("/api/v1/labels/items") && request.method === "GET") {
         response.writeHead(200, { "Content-Type": "application/json" });
         response.end(
@@ -196,32 +203,67 @@ test("renders the A4 sheet with mapped and hatched strips", async ({ page }) => 
   await expect(sheet).toHaveAttribute("style", /width:\s*210mm/);
   await expect(sheet).toHaveAttribute("style", /height:\s*297mm/);
 
-  const stickers = sheet.locator(":scope > div > div");
+  const stickers = sheet.locator(".label-sticker");
   await expect(stickers).toHaveCount(2);
 
-  const hatchedStrip = await page.evaluate(() => {
-    const sheetEl = document.querySelector(".label-sheet");
-    if (!sheetEl) {
-      return null;
-    }
-    const stickerRoots = sheetEl.querySelectorAll(":scope > div > div");
-    for (const sticker of stickerRoots) {
-      const text = sticker.textContent ?? "";
-      if (!text.includes("ZZZ")) {
-        continue;
-      }
-      const strip = sticker.lastElementChild as HTMLElement | null;
-      if (!strip) {
-        return null;
-      }
-      return strip.style.background;
-    }
-    return null;
-  });
+  const hatchedStrip = await stickers
+    .filter({ hasText: "ZZZ" })
+    .evaluate((sticker) => (sticker as HTMLElement).style.background);
   expect(hatchedStrip).toContain("repeating-linear-gradient");
 
+  const seam = await stickers.evaluateAll((nodes) => {
+    const boxes = nodes.map((node) => node.getBoundingClientRect());
+    if (boxes.length < 2) {
+      return null;
+    }
+    return Math.abs(boxes[1].left - boxes[0].right);
+  });
+  expect(seam).not.toBeNull();
+  expect(seam!).toBeLessThanOrEqual(2);
+
   expect(LABELS_CSS).toContain("#label-print-root");
+  expect(LABELS_CSS).toContain("body > *:not(#label-print-root)");
   expect(LABELS_CSS).toContain("print-color-adjust: exact");
+  expect(LABELS_CSS).not.toContain("visibility: hidden");
+});
+
+function pdfPageCount(pdf: Buffer): number {
+  const text = pdf.toString("latin1");
+  return text.match(/\/Type\s*\/Page(?![s])/g)?.length ?? 0;
+}
+
+test("prints one sheet for the test page and for the label page", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    window.print = () => {};
+  });
+  await openLabels(page, ["labels.view", "labels.print"]);
+  await expect(page.getByRole("button", { name: "Print test page" })).toBeEnabled();
+  await page.getByRole("button", { name: "Print test page" }).click();
+  await expect(page.locator("#label-print-root .label-sheet")).toHaveCount(1);
+  const testPdf = await page.pdf({
+    preferCSSPageSize: true,
+    printBackground: true,
+  });
+  expect(pdfPageCount(testPdf)).toBe(1);
+
+  for (const item of LABEL_ITEMS) {
+    await page
+      .getByRole("checkbox", {
+        name: `Select item ${item.barcode}`,
+        exact: true,
+      })
+      .check();
+  }
+  await page.getByRole("button", { name: "Print Labels" }).click();
+  await page.getByRole("button", { name: "Print now" }).click();
+  await expect(page.locator("#label-print-root .label-sticker")).toHaveCount(2);
+  const labelPdf = await page.pdf({
+    preferCSSPageSize: true,
+    printBackground: true,
+  });
+  expect(pdfPageCount(labelPdf)).toBe(1);
 });
 
 test("disables Print Labels without labels.print", async ({ page }) => {

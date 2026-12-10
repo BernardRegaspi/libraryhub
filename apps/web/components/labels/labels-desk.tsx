@@ -11,6 +11,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { createPortal } from "react-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 
@@ -93,10 +94,15 @@ export function LabelsDesk({
   const [legendRules, setLegendRules] = useState<LabelRule[]>([]);
   const [legendPage, setLegendPage] = useState(false);
   const [printRoot, setPrintRoot] = useState<React.ReactNode>(null);
+  const [printHost, setPrintHost] = useState<HTMLElement | null>(null);
   const printRootReadyRef = useRef<null | (() => void)>(null);
   const [saveTemplateBusy, setSaveTemplateBusy] = useState(false);
   const [itemsQueryParams, setItemsQueryParams] =
     useState<LabelItemsQueryParams | null>(null);
+
+  useEffect(() => {
+    setPrintHost(document.body);
+  }, []);
 
   useLayoutEffect(() => {
     if (printRootReadyRef.current === null) {
@@ -808,9 +814,12 @@ export function LabelsDesk({
           />
         </section>
       </div>
-      <div id="label-print-root" aria-hidden>
-        {printRoot}
-      </div>
+      {printHost
+        ? createPortal(
+            <div id="label-print-root" aria-hidden>{printRoot}</div>,
+            printHost,
+          )
+        : null}
     </>
   );
 }

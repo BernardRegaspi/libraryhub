@@ -420,9 +420,6 @@ export function LabelTestSheet({ template }: { template: LabelTemplate }) {
   const paper = paperSize(template);
   const grid = gridSize(template);
   const origin = sheetOrigin(template);
-  const perPage = template.columns * template.rows;
-  const stepW = template.stickerWidthMm - template.borderMm;
-  const stepH = template.stickerHeightMm - template.borderMm;
 
   const caption = `PRINT TEST PAGE — grid ${template.columns}×${template.rows}, sticker ${template.stickerWidthMm}×${template.stickerHeightMm} mm — measure grid width: ${grid.widthMm.toFixed(1)} mm`;
 
@@ -435,6 +432,7 @@ export function LabelTestSheet({ template }: { template: LabelTemplate }) {
         background: "#fff",
         position: "relative",
         boxSizing: "border-box",
+        overflow: "hidden",
       }}
     >
       <div
@@ -446,20 +444,22 @@ export function LabelTestSheet({ template }: { template: LabelTemplate }) {
           height: `${grid.heightMm}mm`,
         }}
       >
-        {Array.from({ length: perPage }, (_, index) => {
-          const col = index % template.columns;
+        {Array.from({ length: template.columns * template.rows }, (_, index) => {
+          const column = index % template.columns;
           const row = Math.floor(index / template.columns);
+          const stepW = template.stickerWidthMm - template.borderMm;
+          const stepH = template.stickerHeightMm - template.borderMm;
           return (
             <div
               key={index}
               style={{
                 position: "absolute",
-                left: `${col * stepW}mm`,
+                left: `${column * stepW}mm`,
                 top: `${row * stepH}mm`,
                 width: `${template.stickerWidthMm}mm`,
                 height: `${template.stickerHeightMm}mm`,
-                border: `${template.borderMm}mm dashed #000`,
                 boxSizing: "border-box",
+                border: `${template.borderMm}mm dashed #000`,
                 display: "flex",
                 alignItems: "center",
                 justifyContent: "center",
@@ -491,19 +491,19 @@ export function LabelTestSheet({ template }: { template: LabelTemplate }) {
             </div>
           );
         })}
-        <div
-          style={{
-            position: "absolute",
-            left: 0,
-            top: `${grid.heightMm + 4}mm`,
-            width: `${grid.widthMm}mm`,
-            font: '600 7pt Arial, Helvetica, sans-serif',
-            textAlign: "center",
-            color: "#000",
-          }}
-        >
-          {caption}
-        </div>
+      </div>
+      <div
+        style={{
+          position: "absolute",
+          left: `${origin.leftMm}mm`,
+          top: `${origin.topMm + grid.heightMm + 4}mm`,
+          width: `${grid.widthMm}mm`,
+          font: '600 7pt Arial, Helvetica, sans-serif',
+          textAlign: "center",
+          color: "#000",
+        }}
+      >
+        {caption}
       </div>
     </div>
   );
