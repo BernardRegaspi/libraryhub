@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 
 import { CatalogPagination } from "@/components/catalog/catalog-pagination";
 import type { LabelQueueEntry } from "@/components/labels/item-table";
@@ -122,24 +122,14 @@ function EditStickerDialog({
   onRevert,
 }: {
   open: boolean;
-  entry: DeskQueueEntry | null;
+  entry: DeskQueueEntry;
   template: LabelTemplate;
   rules: LabelRule[];
   onOpenChange: (open: boolean) => void;
   onApply: (text: string) => void;
   onRevert: () => void;
 }) {
-  const [draft, setDraft] = useState("");
-
-  useEffect(() => {
-    if (open && entry) {
-      setDraft(stickerDraft(entry, template, rules));
-    }
-  }, [open, entry, template, rules]);
-
-  if (!entry) {
-    return null;
-  }
+  const [draft, setDraft] = useState(() => stickerDraft(entry, template, rules));
 
   const previewEntry: StickerSheetEntry = {
     item: entry.item,
@@ -243,12 +233,6 @@ export function PrintQueue({
     const start = (currentPage - 1) * QUEUE_PAGE_SIZE;
     return visibleIds.slice(start, start + QUEUE_PAGE_SIZE);
   }, [currentPage, visibleIds]);
-
-  useEffect(() => {
-    if (page > pageCount) {
-      setPage(pageCount);
-    }
-  }, [page, pageCount]);
 
   if (visibleIds.length === 0) {
     return null;
@@ -391,27 +375,26 @@ export function PrintQueue({
           />
         </div>
       ) : null}
-      <EditStickerDialog
-        open={editingId !== null}
-        entry={editingEntry}
-        template={template}
-        rules={rules}
-        onOpenChange={(open) => {
-          if (!open) {
-            setEditingId(null);
-          }
-        }}
-        onApply={(text) => {
-          if (editingId !== null) {
+      {editingEntry && editingId !== null ? (
+        <EditStickerDialog
+          key={editingId}
+          open
+          entry={editingEntry}
+          template={template}
+          rules={rules}
+          onOpenChange={(open) => {
+            if (!open) {
+              setEditingId(null);
+            }
+          }}
+          onApply={(text) => {
             onApplyOverride(editingId, text);
-          }
-        }}
-        onRevert={() => {
-          if (editingId !== null) {
+          }}
+          onRevert={() => {
             onRevertOverride(editingId);
-          }
-        }}
-      />
+          }}
+        />
+      ) : null}
     </>
   );
 }

@@ -234,33 +234,38 @@ export function ItemTable({
     queryFn: fetchLabelConfig,
   });
 
-  const searchFields = configQuery.data?.fields.search ?? [];
-  const filterFields = configQuery.data?.fields.filters ?? [];
+  const searchFields = useMemo(
+    () => configQuery.data?.fields.search ?? [],
+    [configQuery.data?.fields.search],
+  );
+  const filterFields = useMemo(
+    () => configQuery.data?.fields.filters ?? [],
+    [configQuery.data?.fields.filters],
+  );
 
-  useEffect(() => {
+  const queryField = useMemo(() => {
     if (searchFields.length === 0) {
-      return;
+      return field;
     }
-    if (!searchFields.includes(field)) {
-      setField(
-        searchFields.includes(DEFAULT_SEARCH_FIELD)
-          ? DEFAULT_SEARCH_FIELD
-          : (searchFields[0] ?? DEFAULT_SEARCH_FIELD),
-      );
+    if (searchFields.includes(field)) {
+      return field;
     }
+    return searchFields.includes(DEFAULT_SEARCH_FIELD)
+      ? DEFAULT_SEARCH_FIELD
+      : (searchFields[0] ?? DEFAULT_SEARCH_FIELD);
   }, [searchFields, field]);
 
   const queryParams: LabelItemsQueryParams = useMemo(
     () => ({
       page,
-      field,
+      field: queryField,
       q: debouncedQ,
       sort,
       direction,
       filters,
       allowedFilters: filterFields,
     }),
-    [page, field, debouncedQ, sort, direction, filters, filterFields],
+    [page, queryField, debouncedQ, sort, direction, filters, filterFields],
   );
 
   const itemsQuery = useQuery({
@@ -371,7 +376,7 @@ export function ItemTable({
             <Label htmlFor="label-item-search">Search</Label>
             <div className="flex min-w-0 flex-col gap-2 sm:flex-row">
               <Select
-                value={field}
+                value={queryField}
                 onValueChange={(value) => {
                   if (value == null) {
                     return;

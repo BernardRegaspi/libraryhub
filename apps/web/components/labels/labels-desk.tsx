@@ -5,7 +5,6 @@ import "@/app/(app)/labels/labels.css";
 
 import {
   useCallback,
-  useEffect,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -75,7 +74,6 @@ function copyTemplate(template: LabelTemplate): LabelTemplate {
 export function LabelsDesk({
   permissions,
   departmentId,
-  canSelectAll: _canSelectAll,
 }: LabelsDeskProps) {
   const [selected, setSelected] = useState<Map<number, DeskQueueEntry>>(
     () => new Map(),
@@ -90,19 +88,16 @@ export function LabelsDesk({
   const [sessionTemplate, setSessionTemplate] = useState<LabelTemplate | null>(
     null,
   );
-  const [orgTemplate, setOrgTemplate] = useState<LabelTemplate | null>(null);
-  const [legendRules, setLegendRules] = useState<LabelRule[]>([]);
+  const [legendRules, setLegendRules] = useState<LabelRule[] | null>(null);
   const [legendPage, setLegendPage] = useState(false);
   const [printRoot, setPrintRoot] = useState<React.ReactNode>(null);
-  const [printHost, setPrintHost] = useState<HTMLElement | null>(null);
+  const [printHost] = useState<HTMLElement | null>(() =>
+    typeof document === "undefined" ? null : document.body,
+  );
   const printRootReadyRef = useRef<null | (() => void)>(null);
   const [saveTemplateBusy, setSaveTemplateBusy] = useState(false);
   const [itemsQueryParams, setItemsQueryParams] =
     useState<LabelItemsQueryParams | null>(null);
-
-  useEffect(() => {
-    setPrintHost(document.body);
-  }, []);
 
   useLayoutEffect(() => {
     if (printRootReadyRef.current === null) {
@@ -125,17 +120,14 @@ export function LabelsDesk({
     queryFn: fetchLabelConfig,
   });
 
-  useEffect(() => {
-    if (configQuery.data?.template) {
-      const fetched = copyTemplate(configQuery.data.template);
-      setOrgTemplate(fetched);
-      setSessionTemplate((current) => current ?? fetched);
-      setLegendRules(configQuery.data.legend);
-    }
-  }, [configQuery.data]);
+  const templateFromConfig = configQuery.data?.template;
+  const configTemplate = useMemo(
+    () => (templateFromConfig ? copyTemplate(templateFromConfig) : null),
+    [templateFromConfig],
+  );
 
-  const template = sessionTemplate;
-  const legend = legendRules;
+  const template = sessionTemplate ?? configTemplate;
+  const legend = legendRules ?? configQuery.data?.legend ?? [];
 
   const queueEntries = useMemo(() => {
     return order
@@ -149,10 +141,8 @@ export function LabelsDesk({
   );
 
   const pages = template ? pageCount(stickerCount, template) : 1;
-
-  useEffect(() => {
-    setPreviewPage((current) => Math.min(current, Math.max(0, pages - 1)));
-  }, [pages]);
+  const maxPreviewPage = Math.max(0, pages - 1);
+  const safePreviewPage = Math.min(previewPage, maxPreviewPage);
 
   const scrollToItems = useCallback(() => {
     document
@@ -364,7 +354,7 @@ export function LabelsDesk({
       return;
     }
     const paper = paperSize(template);
-    const start = previewPage - (previewPage % 2);
+    const start = safePreviewPage - (safePreviewPage % 2);
     const columns = Math.min(2, Math.max(1, pages - start));
     const style = getComputedStyle(pane);
     const pad =
@@ -373,7 +363,7 @@ export function LabelsDesk({
     const available = Math.max(1, pane.clientWidth - pad - gap);
     const next = available / (paper.widthMm * MM_TO_PX * columns);
     setZoom(clampZoom(next));
-  }, [template, previewPage, pages]);
+  }, [template, safePreviewPage, pages]);
 
   const handleMoveUp = useCallback((itemId: number) => {
     setOrder((previous) => {
@@ -472,7 +462,7 @@ export function LabelsDesk({
   const paperDims = template ? paperSize(template) : null;
   const scaledWidthPx = paperDims ? paperDims.widthMm * MM_TO_PX * zoom : 0;
   const scaledHeightPx = paperDims ? paperDims.heightMm * MM_TO_PX * zoom : 0;
-  const spreadStart = previewPage - (previewPage % 2);
+  const spreadStart = safePreviewPage - (safePreviewPage % 2);
   const spreadIndexes = Array.from(
     { length: Math.min(2, Math.max(0, pages - spreadStart)) },
     (_, offset) => spreadStart + offset,
@@ -487,12 +477,12 @@ export function LabelsDesk({
   const layoutFits = template ? sheetOrigin(template).fits : true;
 
   const handleResetLayout = useCallback(() => {
-    if (!orgTemplate || !canPrint) {
+    if (!configTemplate || !canPrint) {
       return;
     }
-    setSessionTemplate(copyTemplate(orgTemplate));
+    setSessionTemplate(null);
     toast.message("Layout reset to the saved organization template.");
-  }, [canPrint, orgTemplate]);
+  }, [canPrint, configTemplate]);
 
   const handleSaveTemplate = useCallback(async () => {
     if (!template || !canManageTemplates) {
@@ -502,7 +492,6 @@ export function LabelsDesk({
     try {
       const saved = await saveLabelTemplate(template);
       const next = copyTemplate(saved);
-      setOrgTemplate(next);
       setSessionTemplate({ ...next, startPosition: template.startPosition });
       void queryClient.invalidateQueries({ queryKey: ["labels", "config"] });
       toast.success("Organization template saved.");
