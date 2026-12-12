@@ -1,6 +1,10 @@
+import logging
+
 from sqlalchemy.orm import Session
 
 from app.models.attendance import AttendanceSessionLimit
+
+logger = logging.getLogger(__name__)
 
 
 def patron_group_for(client, category_id: str | None) -> str | None:
@@ -12,6 +16,7 @@ def patron_group_for(client, category_id: str | None) -> str | None:
     try:
         rows = reader()
     except Exception:
+        logger.exception("could not read Koha patron categories")
         return None
     for row in rows:
         if str(row.get("patron_category_id") or "") != category_id:

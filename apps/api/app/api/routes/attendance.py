@@ -44,7 +44,6 @@ from app.services.attendance_admin import (
     revoke_device,
 )
 from app.services.attendance_close import close_due_visits
-from app.services.attendance_limits import LimitError, read_limits, write_limits
 from app.services.attendance_kiosk import (
     KioskError,
     activate_kiosk,
@@ -52,6 +51,7 @@ from app.services.attendance_kiosk import (
     load_kiosk,
     unlock_kiosk,
 )
+from app.services.attendance_limits import LimitError, read_limits, write_limits
 from app.services.attendance_scans import (
     AttendanceUnavailable,
     ScanRateLimited,
