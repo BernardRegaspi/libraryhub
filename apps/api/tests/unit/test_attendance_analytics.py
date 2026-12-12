@@ -47,6 +47,22 @@ def test_custom_range_longer_than_366_days_is_rejected():
     assert caught.value.message == "Choose a start date and an end date within 366 days."
 
 
+@pytest.mark.parametrize(
+    "start,end",
+    [
+        ("not-a-date", "2026-12-12"),
+        ("2026-13-01", "2026-12-12"),
+        ("2026-12-01", "2026-12-12T00:00:00"),
+    ],
+)
+def test_unparseable_custom_date_raises_invalid_range(start, end):
+    with pytest.raises(AnalyticsError) as caught:
+        resolve_range("custom", start, end, AS_OF)
+    assert caught.value.status_code == 422
+    assert caught.value.code == "invalid_range"
+    assert caught.value.message == "Choose a start date and an end date within 366 days."
+
+
 def test_overnight_visit_counts_once_and_keeps_duration_after_midnight():
     visit = _visit()
     summary = summarize_visits([visit], as_of=AS_OF, stale_after_hours=12)

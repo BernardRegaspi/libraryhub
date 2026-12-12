@@ -52,8 +52,11 @@ def resolve_range(
     if preset == "custom":
         if not start or not end:
             raise _invalid_range()
-        start_date = date.fromisoformat(start)
-        end_date = date.fromisoformat(end)
+        try:
+            start_date = date.fromisoformat(start)
+            end_date = date.fromisoformat(end)
+        except ValueError:
+            raise _invalid_range() from None
         if end_date < start_date:
             raise _invalid_range()
         inclusive_days = (end_date - start_date).days + 1
