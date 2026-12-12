@@ -28,6 +28,7 @@ from app.schemas.attendance import (
     DeviceIn,
     ScanIn,
     ScanOut,
+    SessionLimitsIn,
     UnlockIn,
     VisitExportIn,
 )
@@ -43,6 +44,7 @@ from app.services.attendance_admin import (
     revoke_device,
 )
 from app.services.attendance_close import close_due_visits
+from app.services.attendance_limits import LimitError, read_limits, write_limits
 from app.services.attendance_kiosk import (
     KioskError,
     activate_kiosk,
@@ -701,6 +703,52 @@ def exceptions_route(
 ) -> dict:
     payload, _session_row = user
     return exception_view(db, department_id=_department_scope(payload))
+
+
+@router.get("/session-limits")
+def get_session_limits_route(
+    user: Annotated[
+        tuple[CurrentUserOut, UserSession],
+        Depends(require_attendance_permission("attendance.session_limits.manage")),
+    ],
+    db: DbSession,
+) -> dict:
+    del user
+    return read_limits(db)
+
+
+@router.put("/session-limits")
+def put_session_limits_route(
+    body: SessionLimitsIn,
+    request: Request,
+    user: Annotated[
+        tuple[CurrentUserOut, UserSession],
+        Depends(require_attendance_permission("attendance.session_limits.manage")),
+    ],
+    db: DbSession,
+) -> dict:
+    payload, session_row = user
+    _assert_staff_csrf(request, session_row)
+    try:
+        return write_limits(
+            db,
+            user_id=payload.user.id,
+            student_limit_hours=body.student_limit_hours,
+            faculty_limit_hours=body.faculty_limit_hours,
+        )
+    except LimitError as exc:
+        raise HTTPException(
+            status_code=exc.status_code,
+            detail={"code": exc.code, "message": exc.message},
+        ) from exc
+    except Exception as exc:
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "code": "attendance_unavailable",
+                "message": "Attendance is unavailable. Try again.",
+            },
+        ) from exc
 
 
 @router.post("/visits/export")
