@@ -34,6 +34,10 @@ import { fetchApi } from "@/lib/api";
 import { exportAttendanceVisits } from "@/lib/attendance/export-visits";
 import { patronFilterLabel } from "@/lib/attendance/patron-label";
 import {
+  fetchSessionLimits,
+  saveSessionLimits,
+} from "@/lib/attendance/session-limits";
+import {
   formatAttendanceTimestamp,
   formatElapsed,
   visitDisplayName,
@@ -1094,6 +1098,135 @@ function DevicesPanel({ canManage }: { canManage: boolean }) {
   );
 }
 
+type SessionLimitSelectValue = "none" | "4" | "5";
+
+function sessionLimitFromHours(hours: 4 | 5 | null): SessionLimitSelectValue {
+  if (hours === 4 || hours === 5) {
+    return String(hours) as SessionLimitSelectValue;
+  }
+  return "none";
+}
+
+function hoursFromSessionLimit(value: SessionLimitSelectValue): 4 | 5 | null {
+  if (value === "4") {
+    return 4;
+  }
+  if (value === "5") {
+    return 5;
+  }
+  return null;
+}
+
+function SessionLimitsPanel() {
+  const [studentLimit, setStudentLimit] =
+    useState<SessionLimitSelectValue>("none");
+  const [facultyLimit, setFacultyLimit] =
+    useState<SessionLimitSelectValue>("none");
+  const [updatedAt, setUpdatedAt] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const body = await fetchSessionLimits();
+      setStudentLimit(sessionLimitFromHours(body.student_limit_hours));
+      setFacultyLimit(sessionLimitFromHours(body.faculty_limit_hours));
+      setUpdatedAt(body.updated_at);
+    } catch (err) {
+      setError(apiErrorMessage(err));
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const save = async () => {
+    if (submitting) {
+      return;
+    }
+    setSubmitting(true);
+    setError(null);
+    try {
+      const body = await saveSessionLimits({
+        student_limit_hours: hoursFromSessionLimit(studentLimit),
+        faculty_limit_hours: hoursFromSessionLimit(facultyLimit),
+      });
+      setStudentLimit(sessionLimitFromHours(body.student_limit_hours));
+      setFacultyLimit(sessionLimitFromHours(body.faculty_limit_hours));
+      setUpdatedAt(body.updated_at);
+    } catch (err) {
+      setError(apiErrorMessage(err));
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  if (loading) {
+    return <LoadingCard label="Loading session limits…" />;
+  }
+
+  const updatedLine = updatedAt
+    ? `Last updated ${formatAttendanceTimestamp(updatedAt)}`
+    : "Not saved yet.";
+
+  return (
+    <div className="space-y-4 rounded-xl border border-border bg-card p-4">
+      <p className="text-sm text-muted-foreground">{updatedLine}</p>
+      {error ? <ErrorAlert message={error} /> : null}
+      <div className="grid gap-4 sm:grid-cols-2">
+        <Select
+          value={studentLimit}
+          onValueChange={(value) => {
+            if (value === "none" || value === "4" || value === "5") {
+              setStudentLimit(value);
+            }
+          }}
+        >
+          <SelectTrigger className="w-full" aria-label="Students">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="none">No limit</SelectItem>
+            <SelectItem value="4">4 hours</SelectItem>
+            <SelectItem value="5">5 hours</SelectItem>
+          </SelectContent>
+        </Select>
+        <Select
+          value={facultyLimit}
+          onValueChange={(value) => {
+            if (value === "none" || value === "4" || value === "5") {
+              setFacultyLimit(value);
+            }
+          }}
+        >
+          <SelectTrigger className="w-full" aria-label="Faculty / staff">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="none">No limit</SelectItem>
+            <SelectItem value="4">4 hours</SelectItem>
+            <SelectItem value="5">5 hours</SelectItem>
+          </SelectContent>
+        </Select>
+      </div>
+      <Button
+        type="button"
+        className="sm:max-w-xs"
+        disabled={submitting}
+        onClick={() => void save()}
+      >
+        Save
+      </Button>
+    </div>
+  );
+}
+
 function KioskPanel() {
   const router = useRouter();
   const [items, setItems] = useState<AttendanceDevice[]>([]);
@@ -1265,6 +1398,7 @@ export function AttendanceDesk({ permissions }: AttendanceDeskProps) {
             />
           ) : null}
           {tab === "kiosk" ? <KioskPanel /> : null}
+          {tab === "limits" ? <SessionLimitsPanel /> : null}
         </Fragment>
       </div>
       <CorrectionDialog

@@ -14,13 +14,18 @@ function argvIncludesLabelsSpec(argv: string[]): boolean {
   return argv.some((arg) => /labels\.spec/.test(arg));
 }
 
+function argvIncludesAttendanceDeskSpec(argv: string[]): boolean {
+  return argv.some((arg) => /attendance-desk\.spec/.test(arg));
+}
+
 function argvIncludesOtherSpecs(argv: string[]): boolean {
   return argv.some(
     (arg) =>
       /\.spec\.ts/.test(arg) &&
       !/login\.spec/.test(arg) &&
       !/staff-roles\.spec/.test(arg) &&
-      !/labels\.spec/.test(arg),
+      !/labels\.spec/.test(arg) &&
+      !/attendance-desk\.spec/.test(arg),
   );
 }
 
@@ -35,6 +40,8 @@ const staffRolesSpecsRequested =
   !namesAnySpec || argvIncludesStaffRolesSpec(testArgv);
 const labelsSpecsRequested =
   !namesAnySpec || argvIncludesLabelsSpec(testArgv);
+const attendanceDeskSpecsRequested =
+  !namesAnySpec || argvIncludesAttendanceDeskSpec(testArgv);
 const otherSpecsRequested =
   !namesAnySpec || argvIncludesOtherSpecs(testArgv);
 
@@ -71,6 +78,15 @@ const labelsWebServer = {
   },
 };
 
+const attendanceDeskWebServer = {
+  command: "npm run dev -- -p 3004",
+  url: "http://127.0.0.1:3004",
+  reuseExistingServer: true,
+  env: {
+    API_PROXY_TARGET: "http://127.0.0.1:8802",
+  },
+};
+
 const webServers = [];
 if (otherSpecsRequested) {
   webServers.push(defaultWebServer);
@@ -84,6 +100,9 @@ if (staffRolesSpecsRequested) {
 if (labelsSpecsRequested) {
   webServers.push(labelsWebServer);
 }
+if (attendanceDeskSpecsRequested) {
+  webServers.push(attendanceDeskWebServer);
+}
 
 export default defineConfig({
   testDir: "tests",
@@ -96,6 +115,7 @@ export default defineConfig({
         /login\.spec\.ts/,
         /staff-roles\.spec\.ts/,
         /labels\.spec\.ts/,
+        /attendance-desk\.spec\.ts/,
       ],
       use: {
         baseURL: "http://127.0.0.1:3000",
@@ -120,6 +140,13 @@ export default defineConfig({
       testMatch: /labels\.spec\.ts/,
       use: {
         baseURL: "http://127.0.0.1:3003",
+      },
+    },
+    {
+      name: "attendance-desk",
+      testMatch: /attendance-desk\.spec\.ts/,
+      use: {
+        baseURL: "http://127.0.0.1:3004",
       },
     },
   ],
