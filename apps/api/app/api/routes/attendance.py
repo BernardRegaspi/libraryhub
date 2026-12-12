@@ -381,6 +381,7 @@ def kiosk_heartbeat_route(request: Request, db: DbSession) -> None:
         close_due_visits(db)
     except Exception:
         logger.exception("attendance closer failed during heartbeat")
+        db.rollback()
     heartbeat(db, kiosk)
 
 

@@ -391,3 +391,19 @@ def test_heartbeat_closes_a_due_visit(auth_client, db, monkeypatch):
     assert response.status_code == 204
     assert visit.visit_status == "completed"
     assert visit.check_out_at == datetime(2026, 12, 12, 17, 0, tzinfo=MANILA)
+
+
+def test_heartbeat_returns_204_when_closer_fails(auth_client, db, monkeypatch):
+    from sqlalchemy import text
+
+    headers = _kiosk(auth_client, db)
+
+    def failing_closer(session):
+        session.execute(text("SELECT * FROM __attendance_closer_heartbeat_break__"))
+
+    monkeypatch.setattr(
+        "app.api.routes.attendance.close_due_visits",
+        failing_closer,
+    )
+    response = auth_client.post("/api/v1/attendance/kiosk/heartbeat", headers=headers)
+    assert response.status_code == 204
