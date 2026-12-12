@@ -1117,6 +1117,16 @@ function hoursFromSessionLimit(value: SessionLimitSelectValue): 4 | 5 | null {
   return null;
 }
 
+function sessionLimitLabel(value: string | null | undefined): string {
+  if (value === "4") {
+    return "4 hours";
+  }
+  if (value === "5") {
+    return "5 hours";
+  }
+  return "No limit";
+}
+
 function SessionLimitsPanel() {
   const [studentLimit, setStudentLimit] =
     useState<SessionLimitSelectValue>("none");
@@ -1180,40 +1190,50 @@ function SessionLimitsPanel() {
       <p className="text-sm text-muted-foreground">{updatedLine}</p>
       {error ? <ErrorAlert message={error} /> : null}
       <div className="grid gap-4 sm:grid-cols-2">
-        <Select
-          value={studentLimit}
-          onValueChange={(value) => {
-            if (value === "none" || value === "4" || value === "5") {
-              setStudentLimit(value);
-            }
-          }}
-        >
-          <SelectTrigger className="w-full" aria-label="Students">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="none">No limit</SelectItem>
-            <SelectItem value="4">4 hours</SelectItem>
-            <SelectItem value="5">5 hours</SelectItem>
-          </SelectContent>
-        </Select>
-        <Select
-          value={facultyLimit}
-          onValueChange={(value) => {
-            if (value === "none" || value === "4" || value === "5") {
-              setFacultyLimit(value);
-            }
-          }}
-        >
-          <SelectTrigger className="w-full" aria-label="Faculty / staff">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="none">No limit</SelectItem>
-            <SelectItem value="4">4 hours</SelectItem>
-            <SelectItem value="5">5 hours</SelectItem>
-          </SelectContent>
-        </Select>
+        <label className="space-y-1 text-sm">
+          <span className="text-muted-foreground">Students</span>
+          <Select
+            value={studentLimit}
+            onValueChange={(value) => {
+              if (value === "none" || value === "4" || value === "5") {
+                setStudentLimit(value);
+              }
+            }}
+          >
+            <SelectTrigger className="w-full" aria-label="Students">
+              <SelectValue>
+                {(value: string | null) => sessionLimitLabel(value)}
+              </SelectValue>
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="none">No limit</SelectItem>
+              <SelectItem value="4">4 hours</SelectItem>
+              <SelectItem value="5">5 hours</SelectItem>
+            </SelectContent>
+          </Select>
+        </label>
+        <label className="space-y-1 text-sm">
+          <span className="text-muted-foreground">Faculty / staff</span>
+          <Select
+            value={facultyLimit}
+            onValueChange={(value) => {
+              if (value === "none" || value === "4" || value === "5") {
+                setFacultyLimit(value);
+              }
+            }}
+          >
+            <SelectTrigger className="w-full" aria-label="Faculty / staff">
+              <SelectValue>
+                {(value: string | null) => sessionLimitLabel(value)}
+              </SelectValue>
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="none">No limit</SelectItem>
+              <SelectItem value="4">4 hours</SelectItem>
+              <SelectItem value="5">5 hours</SelectItem>
+            </SelectContent>
+          </Select>
+        </label>
       </div>
       <Button
         type="button"

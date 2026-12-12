@@ -210,10 +210,14 @@ test("save sends both selected session limits", async ({ page }) => {
   ]);
   await page.getByRole("button", { name: "Session limits" }).click();
   await expect(page.getByText("Not saved yet.")).toBeVisible();
+  await expect(page.getByLabel("Students")).toContainText("No limit");
+  await expect(page.getByLabel("Faculty / staff")).toContainText("No limit");
   await page.getByLabel("Students").click();
   await page.getByRole("option", { name: "4 hours" }).click();
+  await expect(page.getByLabel("Students")).toContainText("4 hours");
   await page.getByLabel("Faculty / staff").click();
   await page.getByRole("option", { name: "5 hours" }).click();
+  await expect(page.getByLabel("Faculty / staff")).toContainText("5 hours");
   await page.getByRole("button", { name: "Save", exact: true }).click();
   expect(savedBody).toEqual({
     student_limit_hours: 4,
