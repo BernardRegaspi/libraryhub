@@ -218,7 +218,9 @@ test("failed session limits load does not offer save", async ({ page }) => {
   ]);
   await page.getByRole("button", { name: "Session limits" }).click();
   await expect(page).toHaveURL(/tab=limits/);
-  await expect(page.getByRole("alert")).toBeVisible();
+  await expect(
+    page.getByRole("alert").filter({ hasText: "API request failed:" }),
+  ).toBeVisible();
   await expect(page.getByText("Not saved yet.")).toHaveCount(0);
   await expect(page.getByLabel("Students")).toHaveCount(0);
   await expect(page.getByLabel("Faculty / staff")).toHaveCount(0);
