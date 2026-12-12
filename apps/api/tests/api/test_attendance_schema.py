@@ -131,3 +131,25 @@ def test_session_limit_permission_grants(db):
     assert not granted("Department Head")
     assert not granted("Auditor")
     assert not granted("Student")
+
+
+def test_analytics_permission_grants(db):
+    def granted(role_name: str) -> bool:
+        row = (
+            db.query(Permission.code)
+            .join(RolePermission, RolePermission.permission_id == Permission.id)
+            .join(Role, Role.id == RolePermission.role_id)
+            .filter(
+                Role.name == role_name,
+                Permission.code == "attendance.analytics.view",
+            )
+            .one_or_none()
+        )
+        return row is not None
+
+    assert granted("Department Head")
+    assert granted("Library Administrator")
+    assert granted("Super Administrator")
+    assert granted("Auditor")
+    assert not granted("Librarian")
+    assert not granted("Student")
