@@ -215,6 +215,8 @@ export function VisitorStatistics({ permissions: _permissions }: VisitorStatisti
   const summary = summaryQuery.data;
   const charts = chartsQuery.data;
   const locations = summary?.locations ?? [];
+  const summaryEmpty =
+    summary !== undefined && summary.total_visits === 0;
 
   const summaryLoading = summaryQuery.isPending && summary === undefined;
   const summaryError = summaryQuery.isError ? summaryQuery.error : null;
@@ -357,9 +359,12 @@ export function VisitorStatistics({ permissions: _permissions }: VisitorStatisti
                       onRetry={() => void summaryQuery.refetch()}
                     />
                   ) : showValue ? (
-                    <p className="font-display text-3xl font-semibold tabular-nums tracking-tight text-foreground">
-                      {card.format(value)}
-                    </p>
+                    <div className="flex flex-col gap-2">
+                      <p className="font-display text-3xl font-semibold tabular-nums tracking-tight text-foreground">
+                        {card.format(value)}
+                      </p>
+                      {summaryEmpty ? <EmptyText /> : null}
+                    </div>
                   ) : (
                     <LoadingText />
                   )}
