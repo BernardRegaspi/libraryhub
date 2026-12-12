@@ -17,6 +17,7 @@ from app.models.attendance import (
     AttendanceVisit,
 )
 from app.models.identity import AuditLog
+from app.services.attendance_clock import attendance_now, library_is_closed
 from app.services.attendance_groups import limit_hours_for, patron_group_for
 from app.services.attendance_lookup import (
     AttendanceLookupError,
@@ -108,7 +109,9 @@ def _debounced_receipt(
         db.query(AttendanceScanReceipt)
         .filter(
             AttendanceScanReceipt.koha_patron_id == koha_patron_id,
-            AttendanceScanReceipt.result.in_(("checked_in", "checked_out")),
+            AttendanceScanReceipt.result.in_(
+                ("checked_in", "checked_out", "library_closed")
+            ),
             AttendanceScanReceipt.created_at >= now - window,
         )
         .order_by(AttendanceScanReceipt.created_at.desc())
@@ -148,6 +151,15 @@ def _copy_receipt(
     )
     db.commit()
     return prior.result
+
+
+def _close_due_visits(db: Session) -> None:
+    from app.services.attendance_close import close_due_visits
+
+    try:
+        close_due_visits(db)
+    except Exception as exc:
+        raise AttendanceUnavailable() from exc
 
 
 def _check_in(
@@ -269,7 +281,7 @@ def submit_scan(
     if existing is not None:
         return existing.result
 
-    now = db.execute(text("SELECT clock_timestamp()")).scalar_one()
+    now = attendance_now(db)
     recent = (
         db.query(AttendanceScanReceipt)
         .filter(
@@ -285,6 +297,9 @@ def submit_scan(
     existing = _receipt_for(db, idempotency_key)
     if existing is not None:
         return existing.result
+
+    _close_due_visits(db)
+    now = attendance_now(db)
 
     try:
         patron = resolve_cardnumber(client, cardnumber)
@@ -312,6 +327,22 @@ def submit_scan(
             koha_patron_id=patron.koha_patron_id,
             now=now,
         )
+
+    if library_is_closed(now):
+        _close_due_visits(db)
+        visit = _open_visit(db, patron.koha_patron_id)
+        db.add(
+            AttendanceScanReceipt(
+                idempotency_key=idempotency_key,
+                device_id=device.id,
+                result="library_closed",
+                visit_id=visit.id if visit is not None else None,
+                koha_patron_id=patron.koha_patron_id,
+                created_at=now,
+            )
+        )
+        db.commit()
+        return "library_closed"
 
     visit = _open_visit(db, patron.koha_patron_id)
     if visit is None and patron.status != "active":

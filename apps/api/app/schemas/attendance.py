@@ -13,7 +13,7 @@ class ScanIn(BaseModel):
 
 
 class ScanOut(BaseModel):
-    result: Literal["checked_in", "checked_out", "unable"]
+    result: Literal["checked_in", "checked_out", "unable", "library_closed"]
     patron_label: str | None = None
 
 

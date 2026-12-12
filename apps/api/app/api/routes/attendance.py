@@ -41,6 +41,7 @@ from app.services.attendance_admin import (
     register_device,
     revoke_device,
 )
+from app.services.attendance_close import close_due_visits
 from app.services.attendance_kiosk import (
     KioskError,
     activate_kiosk,
@@ -452,6 +453,13 @@ def scan_route(body: ScanIn, request: Request, db: DbSession) -> ScanOut:
     kiosk = _load_kiosk_session(request, db)
     _assert_kiosk_csrf(request, kiosk)
     device = db.query(AttendanceDevice).filter_by(id=kiosk.device_id).one()
+    try:
+        close_due_visits(db)
+    except Exception as exc:
+        raise HTTPException(
+            status_code=503,
+            detail={"code": "attendance_unavailable", "message": _UNABLE},
+        ) from exc
     try:
         result = submit_scan(
             db,

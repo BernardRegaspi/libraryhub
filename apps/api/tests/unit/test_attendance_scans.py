@@ -1,4 +1,6 @@
 import uuid
+from datetime import datetime
+from zoneinfo import ZoneInfo
 
 import pytest
 from sqlalchemy import text
@@ -228,3 +230,86 @@ def test_one_hundred_twenty_first_scan_does_not_call_koha(db):
     with pytest.raises(ScanRateLimited):
         submit_scan(db, device=device, cardnumber="S-100", idempotency_key=uuid.uuid4(), client=Boom())
     assert db.query(AttendanceVisit).count() == 0
+
+
+MANILA = ZoneInfo("Asia/Manila")
+
+
+def test_scan_at_five_pm_returns_library_closed(db, monkeypatch):
+    device = _device(db, device_code="college-closed")
+    monkeypatch.setattr(
+        "app.services.attendance_scans.attendance_now",
+        lambda _db: datetime(2026, 12, 12, 17, 0, tzinfo=MANILA),
+    )
+    monkeypatch.setattr(
+        "app.services.attendance_close.attendance_now",
+        lambda _db: datetime(2026, 12, 12, 17, 0, tzinfo=MANILA),
+    )
+    result = submit_scan(
+        db,
+        device=device,
+        cardnumber="S-100",
+        idempotency_key=uuid.uuid4(),
+        client=FakeKoha([{"patron_id": 8, "firstname": "Ada", "surname": "Cruz"}]),
+    )
+    assert result == "library_closed"
+    assert db.query(AttendanceVisit).count() == 0
+    receipt = db.query(AttendanceScanReceipt).one()
+    assert receipt.result == "library_closed"
+    assert receipt.koha_patron_id == "8"
+
+
+def test_scan_at_five_closes_an_open_visit_then_returns_library_closed(db, monkeypatch):
+    device = _device(db, device_code="college-closed-open")
+    visit = AttendanceVisit(
+        koha_patron_id="8",
+        patron_label="Ada Cruz",
+        department_id=device.department_id,
+        location=device.location,
+        check_in_device_id=device.id,
+        check_in_at=datetime(2026, 12, 12, 10, 0, tzinfo=MANILA),
+        visit_status="active",
+    )
+    db.add(visit)
+    db.commit()
+    monkeypatch.setattr(
+        "app.services.attendance_scans.attendance_now",
+        lambda _db: datetime(2026, 12, 12, 17, 0, tzinfo=MANILA),
+    )
+    monkeypatch.setattr(
+        "app.services.attendance_close.attendance_now",
+        lambda _db: datetime(2026, 12, 12, 17, 0, tzinfo=MANILA),
+    )
+    result = submit_scan(
+        db,
+        device=device,
+        cardnumber="S-100",
+        idempotency_key=uuid.uuid4(),
+        client=FakeKoha([{"patron_id": 8, "firstname": "Ada", "surname": "Cruz"}]),
+    )
+    db.refresh(visit)
+    assert result == "library_closed"
+    assert visit.visit_status == "completed"
+    assert visit.check_out_at == datetime(2026, 12, 12, 17, 0, tzinfo=MANILA)
+    assert db.query(AttendanceVisit).count() == 1
+
+
+def test_library_closed_debounce_and_replay_write_no_visit(db, monkeypatch):
+    device = _device(db, device_code="college-closed-debounce")
+    now = datetime(2026, 12, 12, 17, 5, tzinfo=MANILA)
+    monkeypatch.setattr("app.services.attendance_scans.attendance_now", lambda _db: now)
+    monkeypatch.setattr("app.services.attendance_close.attendance_now", lambda _db: now)
+    key = uuid.uuid4()
+    client = FakeKoha([{"patron_id": 8, "firstname": "Ada", "surname": "Cruz"}])
+    first = submit_scan(db, device=device, cardnumber="S-100", idempotency_key=key, client=client)
+    replay = submit_scan(db, device=device, cardnumber="S-100", idempotency_key=key, client=client)
+    second = submit_scan(
+        db,
+        device=device,
+        cardnumber="S-100",
+        idempotency_key=uuid.uuid4(),
+        client=client,
+    )
+    assert first == replay == second == "library_closed"
+    assert db.query(AttendanceVisit).count() == 0
+    assert db.query(AttendanceScanReceipt).count() == 2

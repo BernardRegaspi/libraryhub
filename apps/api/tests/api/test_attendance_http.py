@@ -1,4 +1,6 @@
 import uuid
+from datetime import datetime
+from zoneinfo import ZoneInfo
 
 from app.core.config import get_settings
 from app.integrations.koha.exceptions import KohaError
@@ -205,6 +207,24 @@ def test_unable_scan_omits_patron_label(auth_client, db, monkeypatch):
     response = _scan(auth_client, headers, "NOPE", uuid.uuid4())
     assert response.status_code == 200
     assert response.json() == {"result": "unable"}
+
+
+def test_scan_at_five_pm_returns_library_closed_and_keeps_kiosk(auth_client, db, monkeypatch):
+    headers = _kiosk(auth_client, db)
+    now = datetime(2026, 12, 12, 17, 0, tzinfo=ZoneInfo("Asia/Manila"))
+    monkeypatch.setattr("app.services.attendance_scans.attendance_now", lambda _db: now)
+    monkeypatch.setattr("app.services.attendance_close.attendance_now", lambda _db: now)
+    monkeypatch.setattr(
+        "app.api.routes.attendance.get_koha_client",
+        lambda: FakeKoha([{"patron_id": 8, "firstname": "Ada", "surname": "Cruz"}]),
+    )
+    response = _scan(auth_client, headers, "S-100", uuid.uuid4())
+    assert response.status_code == 200
+    assert response.json() == {"result": "library_closed"}
+    assert "patron_label" not in response.json()
+    session = auth_client.get("/api/v1/attendance/kiosk/session")
+    assert session.status_code == 200
+    assert session.json()["active"] is True
 
 
 def test_activate_clears_the_staff_cookie(auth_client, db):
