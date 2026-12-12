@@ -792,9 +792,6 @@ def load_student(
         .limit(1)
         .scalar()
     )
-    if patron_label is None:
-        raise _student_not_found()
-
     return {
         "koha_patron_id": koha_patron_id,
         "patron_label": patron_label,

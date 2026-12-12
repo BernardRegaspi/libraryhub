@@ -490,6 +490,29 @@ def test_stale_open_visit_is_marked_on_records(auth_client, db):
     assert "card_number" not in row
 
 
+def test_student_detail_returns_patron_label_null_when_stored_null(auth_client, db):
+    college = _device(db, "COLLEGE", "Entrance")
+    _visit(db, college, koha_patron_id="9", patron_label=None)
+    db.commit()
+    _login(
+        auth_client,
+        db,
+        username="head",
+        role_name="Department Head",
+        department_code="COLLEGE",
+    )
+    response = auth_client.get(
+        "/api/v1/attendance/analytics/students/9",
+        params={"preset": "today"},
+    )
+    body = response.json()
+    assert response.status_code == 200
+    assert body["koha_patron_id"] == "9"
+    assert body["patron_label"] is None
+    assert len(body["visits"]) == 1
+    assert body["visits"][0]["patron_label"] is None
+
+
 def test_student_detail_returns_period_visits(auth_client, db):
     college = _device(db, "COLLEGE", "Entrance")
     _visit(db, college, koha_patron_id="9")
