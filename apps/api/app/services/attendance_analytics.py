@@ -3,8 +3,10 @@ from collections import defaultdict
 from datetime import date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
+from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
+from app.core.config import get_settings
 from app.models.attendance import AttendanceVisit
 from app.models.identity import LibraryDepartment
 from app.services.attendance_clock import attendance_now
@@ -38,6 +40,10 @@ _PRESET_LABELS = {
     "this_month": "This Month",
 }
 
+_RECORDS_PER_PAGE = 20
+_VISIT_STATUSES = frozenset({"active", "completed", "needs_review", "corrected"})
+_STUDENT_NOT_FOUND = "That student was not found."
+
 
 class AnalyticsError(Exception):
     def __init__(self, status_code: int, code: str, message: str) -> None:
@@ -49,6 +55,14 @@ class AnalyticsError(Exception):
 
 def _invalid_range() -> AnalyticsError:
     return AnalyticsError(422, "invalid_range", _INVALID_RANGE)
+
+
+def _invalid_search() -> AnalyticsError:
+    return AnalyticsError(422, "invalid_search", "That search is not valid.")
+
+
+def _student_not_found() -> AnalyticsError:
+    return AnalyticsError(404, "not_found", _STUDENT_NOT_FOUND)
 
 
 def _manila_midnight(d: date) -> datetime:
@@ -177,6 +191,101 @@ def scope_department_ids(payload) -> list[uuid.UUID]:
 
 def _format_as_of(now: datetime) -> str:
     return now.astimezone(MANILA).isoformat(timespec="seconds")
+
+
+def _format_instant(value: datetime) -> str:
+    return value.astimezone(MANILA).isoformat(timespec="seconds")
+
+
+def _is_stale(visit: AttendanceVisit, now: datetime, stale_after_hours: int) -> bool:
+    if visit.visit_status not in ("active", "needs_review"):
+        return False
+    return visit.check_in_at <= now - timedelta(hours=stale_after_hours)
+
+
+def _duration_kind(visit: AttendanceVisit) -> str:
+    if visit.check_out_at is not None:
+        return "completed"
+    if visit.visit_status in ("active", "needs_review"):
+        return "open"
+    return "none"
+
+
+def _duration_seconds(visit: AttendanceVisit, now: datetime) -> int | None:
+    kind = _duration_kind(visit)
+    if kind == "completed":
+        return completed_seconds(visit)
+    if kind == "open":
+        return int((now - visit.check_in_at).total_seconds())
+    return None
+
+
+def _patron_period_stats(visits: list[AttendanceVisit]) -> dict[str, dict]:
+    aggregates: dict[str, dict] = {}
+    for visit in visits:
+        patron_id = visit.koha_patron_id
+        row = aggregates.get(patron_id)
+        if row is None:
+            row = {"visit_count": 0, "completed_seconds": 0}
+            aggregates[patron_id] = row
+        row["visit_count"] += 1
+        seconds = completed_seconds(visit)
+        if seconds is not None:
+            row["completed_seconds"] += seconds
+    return aggregates
+
+
+def _apply_status(query, status: str | None):
+    if status is not None:
+        return query.filter(AttendanceVisit.visit_status == status)
+    return query
+
+
+def _apply_search(query, q: str | None):
+    if not q:
+        return query
+    pattern = f"%{q}%"
+    return query.filter(
+        or_(
+            AttendanceVisit.patron_label.ilike(pattern),
+            AttendanceVisit.koha_patron_id.ilike(pattern),
+        ),
+    )
+
+
+def _validate_records_page(page: int) -> None:
+    if page < 1:
+        raise _invalid_search()
+
+
+def _validate_visit_status(status: str | None) -> None:
+    if status is not None and status not in _VISIT_STATUSES:
+        raise _invalid_search()
+
+
+def _format_record_item(
+    visit: AttendanceVisit,
+    *,
+    now: datetime,
+    stale_after_hours: int,
+    patron_stats: dict[str, dict],
+) -> dict:
+    stats = patron_stats[visit.koha_patron_id]
+    check_out = visit.check_out_at
+    return {
+        "visit_id": str(visit.id),
+        "patron_label": visit.patron_label,
+        "koha_patron_id": visit.koha_patron_id,
+        "location": visit.location,
+        "check_in_at": _format_instant(visit.check_in_at),
+        "check_out_at": _format_instant(check_out) if check_out else None,
+        "duration_seconds": _duration_seconds(visit, now),
+        "duration_kind": _duration_kind(visit),
+        "visit_status": visit.visit_status,
+        "stale": _is_stale(visit, now, stale_after_hours),
+        "period_visit_count": stats["visit_count"],
+        "period_completed_hours": hours_from_seconds(stats["completed_seconds"]),
+    }
 
 
 def _range_label(preset: str, start: str | None, end: str | None) -> str:
@@ -502,6 +611,206 @@ def _format_ranking_rows(
         }
         for index, row in enumerate(limited)
     ]
+
+
+def _filtered_in_range_visits(
+    db: Session,
+    *,
+    department_ids: list[uuid.UUID],
+    location: str | None,
+    range_start: datetime,
+    range_end: datetime,
+    status: str | None,
+    q: str | None,
+    koha_patron_id: str | None = None,
+) -> list[AttendanceVisit]:
+    query = _visit_rows(
+        db,
+        department_ids=department_ids,
+        location=location,
+        range_start=range_start,
+        range_end=range_end,
+    )
+    query = _apply_status(query, status)
+    query = _apply_search(query, q)
+    if koha_patron_id is not None:
+        query = query.filter(AttendanceVisit.koha_patron_id == koha_patron_id)
+    return query.order_by(
+        AttendanceVisit.check_in_at.desc(),
+        AttendanceVisit.koha_patron_id.asc(),
+    ).all()
+
+
+def _open_and_stale_counts(
+    db: Session,
+    *,
+    department_ids: list[uuid.UUID],
+    location: str | None,
+    now: datetime,
+    stale_after_hours: int,
+) -> tuple[int, int]:
+    if not department_ids:
+        return 0, 0
+    open_visits = _visit_rows(
+        db,
+        department_ids=department_ids,
+        location=location,
+        open_only=True,
+    ).all()
+    open_count = len(open_visits)
+    stale_count = sum(
+        1 for visit in open_visits if _is_stale(visit, now, stale_after_hours)
+    )
+    return open_count, stale_count
+
+
+def load_records(
+    db: Session,
+    *,
+    department_ids: list[uuid.UUID],
+    location: str | None,
+    preset: str,
+    start: str | None,
+    end: str | None,
+    status: str | None,
+    q: str | None,
+    page: int,
+) -> dict:
+    _validate_records_page(page)
+    _validate_visit_status(status)
+
+    now = attendance_now(db)
+    as_of = _format_as_of(now)
+    stale_after_hours = get_settings().attendance_stale_after_hours
+    open_count, stale_count = _open_and_stale_counts(
+        db,
+        department_ids=department_ids,
+        location=location,
+        now=now,
+        stale_after_hours=stale_after_hours,
+    )
+
+    if not department_ids:
+        return {
+            "items": [],
+            "page": page,
+            "per_page": _RECORDS_PER_PAGE,
+            "total": 0,
+            "open_count": open_count,
+            "stale_count": stale_count,
+            "as_of": as_of,
+        }
+
+    range_start, range_end = resolve_range(preset, start, end, now)
+    visits = _filtered_in_range_visits(
+        db,
+        department_ids=department_ids,
+        location=location,
+        range_start=range_start,
+        range_end=range_end,
+        status=status,
+        q=q,
+    )
+    patron_stats = _patron_period_stats(visits)
+    total = len(visits)
+    offset = (page - 1) * _RECORDS_PER_PAGE
+    page_rows = visits[offset : offset + _RECORDS_PER_PAGE]
+    items = [
+        _format_record_item(
+            visit,
+            now=now,
+            stale_after_hours=stale_after_hours,
+            patron_stats=patron_stats,
+        )
+        for visit in page_rows
+    ]
+    return {
+        "items": items,
+        "page": page,
+        "per_page": _RECORDS_PER_PAGE,
+        "total": total,
+        "open_count": open_count,
+        "stale_count": stale_count,
+        "as_of": as_of,
+    }
+
+
+def load_student(
+    db: Session,
+    *,
+    department_ids: list[uuid.UUID],
+    location: str | None,
+    preset: str,
+    start: str | None,
+    end: str | None,
+    status: str | None,
+    koha_patron_id: str,
+) -> dict:
+    _validate_visit_status(status)
+
+    now = attendance_now(db)
+    as_of = _format_as_of(now)
+    stale_after_hours = get_settings().attendance_stale_after_hours
+
+    if not department_ids:
+        raise _student_not_found()
+
+    in_scope = (
+        db.query(AttendanceVisit)
+        .filter(
+            AttendanceVisit.department_id.in_(department_ids),
+            AttendanceVisit.koha_patron_id == koha_patron_id,
+        )
+        .count()
+    )
+    if in_scope == 0:
+        raise _student_not_found()
+
+    range_start, range_end = resolve_range(preset, start, end, now)
+    visits = _filtered_in_range_visits(
+        db,
+        department_ids=department_ids,
+        location=location,
+        range_start=range_start,
+        range_end=range_end,
+        status=status,
+        q=None,
+        koha_patron_id=koha_patron_id,
+    )
+    patron_stats = _patron_period_stats(visits)
+    stats = patron_stats.get(
+        koha_patron_id,
+        {"visit_count": 0, "completed_seconds": 0},
+    )
+    patron_label = visits[0].patron_label if visits else (
+        db.query(AttendanceVisit.patron_label)
+        .filter(
+            AttendanceVisit.department_id.in_(department_ids),
+            AttendanceVisit.koha_patron_id == koha_patron_id,
+        )
+        .order_by(AttendanceVisit.check_in_at.desc())
+        .limit(1)
+        .scalar()
+    )
+    if patron_label is None:
+        raise _student_not_found()
+
+    return {
+        "koha_patron_id": koha_patron_id,
+        "patron_label": patron_label,
+        "period_visit_count": stats["visit_count"],
+        "period_completed_hours": hours_from_seconds(stats["completed_seconds"]),
+        "as_of": as_of,
+        "visits": [
+            _format_record_item(
+                visit,
+                now=now,
+                stale_after_hours=stale_after_hours,
+                patron_stats=patron_stats,
+            )
+            for visit in visits
+        ],
+    }
 
 
 def load_rankings(

@@ -402,6 +402,116 @@ def test_auditor_can_read_rankings_and_librarian_cannot(auth_client, db):
     assert denied.status_code == 403
 
 
+def test_analytics_without_records_view_cannot_read_records(auth_client, db):
+    from app.models.identity import Permission, Role, RolePermission
+
+    _login(
+        auth_client,
+        db,
+        username="auditor",
+        role_name="Auditor",
+        department_code=None,
+    )
+    role = db.query(Role).filter_by(name="Auditor").one()
+    permission = db.query(Permission).filter_by(code="attendance.records.view").one()
+    db.query(RolePermission).filter_by(
+        role_id=role.id,
+        permission_id=permission.id,
+    ).delete()
+    db.commit()
+
+    summary = auth_client.get(
+        "/api/v1/attendance/analytics/summary",
+        params={"preset": "today"},
+    )
+    records = auth_client.get(
+        "/api/v1/attendance/analytics/records",
+        params={"preset": "today"},
+    )
+    rankings = auth_client.get(
+        "/api/v1/attendance/analytics/rankings",
+        params={"preset": "today", "group": "student"},
+    )
+    assert summary.status_code == 200
+    assert records.status_code == 403
+    assert rankings.status_code == 403
+
+
+def test_records_search_matches_label_or_patron_id(auth_client, db):
+    college = _device(db, "COLLEGE", "Entrance")
+    _visit(db, college, patron_label="Bea Santos", koha_patron_id="9")
+    _visit(db, college, patron_label="Carlo Reyes", koha_patron_id="44")
+    db.commit()
+    _login(
+        auth_client,
+        db,
+        username="head",
+        role_name="Department Head",
+        department_code="COLLEGE",
+    )
+    by_name = auth_client.get(
+        "/api/v1/attendance/analytics/records",
+        params={"preset": "today", "q": "Bea"},
+    )
+    by_id = auth_client.get(
+        "/api/v1/attendance/analytics/records",
+        params={"preset": "today", "q": "44"},
+    )
+    assert by_name.json()["per_page"] == 20
+    assert [row["koha_patron_id"] for row in by_name.json()["items"]] == ["9"]
+    assert [row["koha_patron_id"] for row in by_id.json()["items"]] == ["44"]
+
+
+def test_stale_open_visit_is_marked_on_records(auth_client, db):
+    college = _device(db, "COLLEGE", "Entrance")
+    _visit(
+        db,
+        college,
+        check_in_at=datetime(2026, 12, 12, 2, 0, tzinfo=MANILA),
+        check_out_at=None,
+        visit_status="active",
+    )
+    db.commit()
+    _login(
+        auth_client,
+        db,
+        username="head",
+        role_name="Department Head",
+        department_code="COLLEGE",
+    )
+    response = auth_client.get(
+        "/api/v1/attendance/analytics/records",
+        params={"preset": "today"},
+    )
+    row = response.json()["items"][0]
+    assert row["duration_kind"] == "open"
+    assert row["stale"] is True
+    assert "cardnumber" not in row
+    assert "card_number" not in row
+
+
+def test_student_detail_returns_period_visits(auth_client, db):
+    college = _device(db, "COLLEGE", "Entrance")
+    _visit(db, college, koha_patron_id="9")
+    db.commit()
+    _login(
+        auth_client,
+        db,
+        username="head",
+        role_name="Department Head",
+        department_code="COLLEGE",
+    )
+    response = auth_client.get(
+        "/api/v1/attendance/analytics/students/9",
+        params={"preset": "today"},
+    )
+    body = response.json()
+    assert response.status_code == 200
+    assert body["koha_patron_id"] == "9"
+    assert len(body["visits"]) == 1
+    assert "cardnumber" not in body
+
+
 def test_empty_charts_do_not_draw_a_series(auth_client, db):
     _login(
         auth_client,

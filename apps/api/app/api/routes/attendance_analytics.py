@@ -12,6 +12,8 @@ from app.services.attendance_analytics import (
     AnalyticsError,
     load_charts,
     load_rankings,
+    load_records,
+    load_student,
     load_summary,
     scope_department_ids,
 )
@@ -119,6 +121,68 @@ def charts_route(
             start=start,
             end=end,
             breakdown_by_department=payload.active_department_id is None,
+        )
+    except AnalyticsError as exc:
+        _raise_analytics(exc)
+    except SQLAlchemyError as exc:
+        raise _unavailable() from exc
+
+
+@router.get("/records")
+def records_route(
+    user: AnalyticsUser,
+    db: DbSession,
+    preset: Annotated[str, Query()] = "today",
+    start: Annotated[str | None, Query()] = None,
+    end: Annotated[str | None, Query()] = None,
+    location: Annotated[str | None, Query()] = None,
+    status: Annotated[str | None, Query()] = None,
+    q: Annotated[str | None, Query()] = None,
+    page: Annotated[int, Query()] = 1,
+) -> dict:
+    payload, _session_row = user
+    _require_records_view(payload, db)
+    try:
+        return load_records(
+            db,
+            department_ids=scope_department_ids(payload),
+            location=location,
+            preset=preset,
+            start=start,
+            end=end,
+            status=status,
+            q=q,
+            page=page,
+        )
+    except AnalyticsError as exc:
+        _raise_analytics(exc)
+    except SQLAlchemyError as exc:
+        raise _unavailable() from exc
+
+
+@router.get("/students/{koha_patron_id}")
+def student_route(
+    user: AnalyticsUser,
+    db: DbSession,
+    koha_patron_id: str,
+    preset: Annotated[str, Query()] = "today",
+    start: Annotated[str | None, Query()] = None,
+    end: Annotated[str | None, Query()] = None,
+    location: Annotated[str | None, Query()] = None,
+    status: Annotated[str | None, Query()] = None,
+) -> dict:
+    payload, _session_row = user
+    _require_records_view(payload, db)
+    try:
+        return load_student(
+            db,
+            department_ids=scope_department_ids(payload),
+            location=location,
+            preset=preset,
+            start=start,
+            end=end,
+            status=status,
+            koha_patron_id=koha_patron_id,
         )
     except AnalyticsError as exc:
         _raise_analytics(exc)
