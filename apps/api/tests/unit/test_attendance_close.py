@@ -2,10 +2,14 @@ import uuid
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
+import pytest
+from sqlalchemy.orm import Session
+
 from app.models.attendance import AttendanceDevice, AttendanceEvent, AttendanceVisit
 from app.models.identity import AuditLog, LibraryDepartment
 from app.services.attendance_clock import library_is_closed, scheduled_visit_end
 from app.services.attendance_close import close_due_visits
+from app.services.attendance_scans import lock_patron
 
 MANILA = ZoneInfo("Asia/Manila")
 
@@ -223,3 +227,66 @@ def test_second_closer_does_not_write_a_second_checkout(db, monkeypatch):
     assert close_due_visits(db) == 1
     assert close_due_visits(db) == 0
     assert db.query(AttendanceEvent).filter_by(visit_id=visit.id, event_type="check_out").count() == 1
+
+
+@pytest.mark.parametrize("other_status", ["completed", "corrected"])
+def test_overlapping_session_does_not_rewrite_closed_visit(db, monkeypatch, other_status):
+    device = _device(db)
+    visit = _visit(
+        db,
+        device,
+        check_in_at=datetime(2026, 12, 12, 10, 0, tzinfo=MANILA),
+        patron=f"overlap-{other_status}",
+    )
+    visit_id = visit.id
+    device_id = device.id
+    department_id = device.department_id
+    patron_id = visit.koha_patron_id
+    other_checkout = datetime(2026, 12, 12, 11, 30, tzinfo=MANILA)
+    monkeypatch.setattr(
+        "app.services.attendance_close.attendance_now",
+        lambda _db: datetime(2026, 12, 12, 17, 1, tzinfo=MANILA),
+    )
+
+    def lock_then_close_on_other_session(session, koha_patron_id):
+        lock_patron(session, koha_patron_id)
+        other = Session(
+            bind=session.connection(),
+            autoflush=False,
+            join_transaction_mode="create_savepoint",
+        )
+        try:
+            other_visit = other.query(AttendanceVisit).filter_by(id=visit_id).one()
+            other_visit.visit_status = other_status
+            other_visit.check_out_at = other_checkout
+            other.add(
+                AttendanceEvent(
+                    visit_id=visit_id,
+                    koha_patron_id=patron_id,
+                    device_id=device_id,
+                    department_id=department_id,
+                    event_type="check_out",
+                    event_at=other_checkout,
+                )
+            )
+            other.commit()
+        finally:
+            other.close()
+
+    monkeypatch.setattr(
+        "app.services.attendance_close.lock_patron",
+        lock_then_close_on_other_session,
+    )
+    closed = close_due_visits(db)
+    db.expire_all()
+    stored = db.query(AttendanceVisit).filter_by(id=visit_id).one()
+    events = (
+        db.query(AttendanceEvent)
+        .filter_by(visit_id=visit_id, event_type="check_out")
+        .all()
+    )
+    assert closed == 0
+    assert stored.visit_status == other_status
+    assert stored.check_out_at == other_checkout
+    assert len(events) == 1
+    assert events[0].event_at == other_checkout

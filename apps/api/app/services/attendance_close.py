@@ -23,6 +23,7 @@ def close_due_visits(db: Session) -> int:
         visit = (
             db.query(AttendanceVisit)
             .filter_by(id=visit_id)
+            .populate_existing()
             .with_for_update()
             .one()
         )
