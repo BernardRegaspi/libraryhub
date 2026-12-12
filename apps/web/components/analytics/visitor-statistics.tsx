@@ -146,7 +146,7 @@ function visitDurationLabel(
   ) {
     return formatDurationSeconds(item.duration_seconds);
   }
-  return "—";
+  return "None";
 }
 
 function StaleBadge() {
@@ -448,9 +448,13 @@ export function VisitorStatistics({ permissions }: VisitorStatisticsProps) {
 
   const sheetTitle = selectedPatronId
     ? visitDisplayName(
-        student?.patron_label ?? rankings?.most_visits.find(
-          (row) => row.koha_patron_id === selectedPatronId,
-        )?.patron_label ??
+        student?.patron_label ??
+          rankings?.most_visits.find(
+            (row) => row.koha_patron_id === selectedPatronId,
+          )?.patron_label ??
+          rankings?.most_hours.find(
+            (row) => row.koha_patron_id === selectedPatronId,
+          )?.patron_label ??
           records?.items.find(
             (row) => row.koha_patron_id === selectedPatronId,
           )?.patron_label,
