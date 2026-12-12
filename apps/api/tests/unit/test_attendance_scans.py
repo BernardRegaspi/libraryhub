@@ -360,6 +360,42 @@ def test_submit_scan_relocks_after_close_due_visits(db, monkeypatch):
     assert ("lock", f"scan:{key}") in events[close_at + 1 :]
 
 
+def test_closed_library_relocks_patron_after_second_closer(db, monkeypatch):
+    device = _device(db, device_code="college-closed-relock")
+    monkeypatch.setattr(
+        "app.services.attendance_scans.attendance_now",
+        lambda _db: datetime(2026, 12, 12, 17, 0, tzinfo=MANILA),
+    )
+    monkeypatch.setattr(
+        "app.services.attendance_close.attendance_now",
+        lambda _db: datetime(2026, 12, 12, 17, 0, tzinfo=MANILA),
+    )
+    events = []
+    real_lock = attendance_scans._lock
+    real_close = attendance_scans._close_due_visits
+
+    def lock(session, name):
+        events.append(("lock", name))
+        return real_lock(session, name)
+
+    def close(session):
+        events.append(("close",))
+        return real_close(session)
+
+    monkeypatch.setattr(attendance_scans, "_lock", lock)
+    monkeypatch.setattr(attendance_scans, "_close_due_visits", close)
+    result = submit_scan(
+        db,
+        device=device,
+        cardnumber="S-100",
+        idempotency_key=uuid.uuid4(),
+        client=FakeKoha([{"patron_id": 8, "firstname": "Ada", "surname": "Cruz"}]),
+    )
+    assert result == "library_closed"
+    second_close_at = [i for i, event in enumerate(events) if event == ("close",)][1]
+    assert ("lock", "patron:8") in events[second_close_at + 1 :]
+
+
 def test_receipt_written_while_closer_runs_is_returned(db, monkeypatch):
     device = _device(db, device_code="college-closer-receipt")
     key = uuid.uuid4()

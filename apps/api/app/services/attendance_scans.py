@@ -335,10 +335,21 @@ def submit_scan(
     if library_is_closed(now):
         _close_due_visits(db)
         _lock(db, f"scan:{idempotency_key}")
+        lock_patron(db, patron.koha_patron_id)
         existing = _receipt_for(db, idempotency_key)
         if existing is not None:
             return existing.result
         now = attendance_now(db)
+        prior = _debounced_receipt(db, koha_patron_id=patron.koha_patron_id, now=now)
+        if prior is not None:
+            return _copy_receipt(
+                db,
+                device=device,
+                idempotency_key=idempotency_key,
+                prior=prior,
+                koha_patron_id=patron.koha_patron_id,
+                now=now,
+            )
         visit = _open_visit(db, patron.koha_patron_id)
         db.add(
             AttendanceScanReceipt(
