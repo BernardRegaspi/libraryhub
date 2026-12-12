@@ -205,6 +205,7 @@ test("session limits tab is absent without manage permission", async ({
   page,
 }) => {
   await openDesk(page, ["attendance.records.view"]);
+  await expect(page.getByRole("button", { name: "Active" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Session limits" })).toHaveCount(
     0,
   );
