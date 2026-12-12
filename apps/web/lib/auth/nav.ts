@@ -97,6 +97,13 @@ export const STAFF_NAV: StaffNavItem[] = [
   },
   {
     group: "Insights",
+    label: "Visitor statistics",
+    href: "/analytics",
+    permission: "attendance.analytics.view",
+    icon: Chart01Icon,
+  },
+  {
+    group: "Insights",
     label: "Reports",
     href: "/reports",
     permission: "reports.view",
