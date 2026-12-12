@@ -1,6 +1,9 @@
 export const instant = false;
 
-import { AccessDenied, ModuleFrame } from "@/components/layout/module-frame";
+import { Suspense } from "react";
+
+import { VisitorStatistics } from "@/components/analytics/visitor-statistics";
+import { AccessDenied } from "@/components/layout/module-frame";
 import { gatePage } from "@/lib/auth/session";
 
 export default async function AnalyticsPage() {
@@ -10,10 +13,8 @@ export default async function AnalyticsPage() {
   }
 
   return (
-    <ModuleFrame
-      eyebrow="Insights"
-      title="Visitor statistics"
-      description="Visit counts, open visits, and completed hours from attendance records."
-    />
+    <Suspense fallback={null}>
+      <VisitorStatistics permissions={gate.me.permissions} />
+    </Suspense>
   );
 }
