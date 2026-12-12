@@ -1,5 +1,6 @@
 import uuid
 from datetime import UTC, datetime, timedelta
+from zoneinfo import ZoneInfo
 
 import pytest
 from sqlalchemy import text
@@ -9,6 +10,25 @@ from app.models.identity import AppUser, AuditLog, LibraryDepartment
 from app.services.attendance_admin import AdminError, correct_visit, exception_view, export_csv
 from app.services.attendance_scans import submit_scan
 from tests.api.test_auth import add_user
+
+MANILA = ZoneInfo("Asia/Manila")
+OPEN_AT = datetime(2026, 12, 12, 10, 0, tzinfo=MANILA)
+
+
+class _MorningClock:
+    def __init__(self, start):
+        self._start = start
+        self._wall = datetime.now(MANILA)
+
+    def __call__(self, _db):
+        return self._start + (datetime.now(MANILA) - self._wall)
+
+
+@pytest.fixture(autouse=True)
+def _open_library_clock(monkeypatch):
+    clock = _MorningClock(OPEN_AT)
+    monkeypatch.setattr("app.services.attendance_scans.attendance_now", clock)
+    monkeypatch.setattr("app.services.attendance_close.attendance_now", clock)
 
 
 class FakeKoha:
