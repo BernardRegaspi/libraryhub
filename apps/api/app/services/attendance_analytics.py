@@ -417,6 +417,14 @@ class KohaRankingsError(Exception):
     pass
 
 
+class _CachedPatronCategoriesClient:
+    def __init__(self, categories: list):
+        self._categories = categories
+
+    def list_patron_categories(self):
+        return self._categories
+
+
 def classify_visit_group(visit, client, categories: list | None) -> str | None:
     if visit.patron_group in ("student", "faculty_staff"):
         return visit.patron_group
@@ -433,9 +441,10 @@ def classify_visit_group(visit, client, categories: list | None) -> str | None:
     except Exception as exc:
         raise KohaRankingsError() from exc
     category_id = patron.get("category_id")
+    category_client = _CachedPatronCategoriesClient(categories)
     if category_id is None:
-        return patron_group_for(client, None)
-    return patron_group_for(client, str(category_id))
+        return patron_group_for(category_client, None)
+    return patron_group_for(category_client, str(category_id))
 
 
 def _invalid_group() -> AnalyticsError:

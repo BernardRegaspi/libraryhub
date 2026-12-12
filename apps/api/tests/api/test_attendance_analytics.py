@@ -150,6 +150,7 @@ class FakeKoha:
         self.categories = categories
         self.error = error
         self.patron_calls = 0
+        self.category_calls = 0
 
     def get_patron(self, patron_id, *, embed=None):
         self.patron_calls += 1
@@ -158,6 +159,7 @@ class FakeKoha:
         return self.patrons[patron_id]
 
     def list_patron_categories(self):
+        self.category_calls += 1
         if self.error:
             raise self.error
         return self.categories
@@ -215,6 +217,35 @@ def test_ranking_classifies_null_group_from_koha(auth_client, db, monkeypatch):
     )
     assert response.status_code == 200
     assert response.json()["most_visits"][0]["koha_patron_id"] == "9"
+
+
+def test_ranking_lists_patron_categories_once_for_null_group(
+    auth_client, db, monkeypatch
+):
+    college = _device(db, "COLLEGE", "Entrance")
+    _visit(db, college, patron_group=None)
+    db.commit()
+    client = FakeKoha(
+        {9: {"patron_id": 9, "category_id": "ST"}},
+        [{"patron_category_id": "ST", "name": "College Student"}],
+    )
+    monkeypatch.setattr(
+        "app.api.routes.attendance_analytics.get_koha_client",
+        lambda: client,
+    )
+    _login(
+        auth_client,
+        db,
+        username="head",
+        role_name="Department Head",
+        department_code="COLLEGE",
+    )
+    response = auth_client.get(
+        "/api/v1/attendance/analytics/rankings",
+        params={"preset": "today", "group": "student"},
+    )
+    assert response.status_code == 200
+    assert client.category_calls == 1
 
 
 def test_ranking_leaves_guest_out_of_both_groups(auth_client, db, monkeypatch):

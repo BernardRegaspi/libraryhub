@@ -106,6 +106,7 @@ class FakeKoha:
         self.categories = categories
         self.error = error
         self.patron_calls = 0
+        self.category_calls = 0
 
     def get_patron(self, patron_id, *, embed=None):
         self.patron_calls += 1
@@ -114,6 +115,7 @@ class FakeKoha:
         return self.patrons[patron_id]
 
     def list_patron_categories(self):
+        self.category_calls += 1
         if self.error:
             raise self.error
         return self.categories
@@ -133,6 +135,21 @@ def test_ranking_classify_null_group_reads_koha_category():
         [{"patron_category_id": "ST", "name": "College Student"}],
     )
     assert classify_visit_group(visit, client, client.categories) == "student"
+    assert client.category_calls == 0
+
+
+def test_ranking_classify_does_not_relist_patron_categories():
+    visit = _visit(patron_group=None)
+    categories = [{"patron_category_id": "ST", "name": "College Student"}]
+
+    class KohaReader:
+        def get_patron(self, patron_id, *, embed=None):
+            return {9: {"patron_id": 9, "category_id": "ST"}}[patron_id]
+
+        def list_patron_categories(self):
+            raise AssertionError("list_patron_categories should not run again")
+
+    assert classify_visit_group(visit, KohaReader(), categories) == "student"
 
 
 def test_exact_duration_boundaries_use_the_higher_band():
