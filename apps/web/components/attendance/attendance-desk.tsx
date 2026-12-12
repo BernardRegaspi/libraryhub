@@ -1134,6 +1134,7 @@ function SessionLimitsPanel() {
     useState<SessionLimitSelectValue>("none");
   const [updatedAt, setUpdatedAt] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [limitsLoaded, setLimitsLoaded] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
@@ -1145,6 +1146,7 @@ function SessionLimitsPanel() {
       setStudentLimit(sessionLimitFromHours(body.student_limit_hours));
       setFacultyLimit(sessionLimitFromHours(body.faculty_limit_hours));
       setUpdatedAt(body.updated_at);
+      setLimitsLoaded(true);
     } catch (err) {
       setError(apiErrorMessage(err));
     } finally {
@@ -1157,7 +1159,7 @@ function SessionLimitsPanel() {
   }, [load]);
 
   const save = async () => {
-    if (submitting) {
+    if (submitting || !limitsLoaded) {
       return;
     }
     setSubmitting(true);
@@ -1187,62 +1189,68 @@ function SessionLimitsPanel() {
 
   return (
     <div className="space-y-4 rounded-xl border border-border bg-card p-4">
-      <p className="text-sm text-muted-foreground">{updatedLine}</p>
+      {limitsLoaded ? (
+        <p className="text-sm text-muted-foreground">{updatedLine}</p>
+      ) : null}
       {error ? <ErrorAlert message={error} /> : null}
-      <div className="grid gap-4 sm:grid-cols-2">
-        <label className="space-y-1 text-sm">
-          <span className="text-muted-foreground">Students</span>
-          <Select
-            value={studentLimit}
-            onValueChange={(value) => {
-              if (value === "none" || value === "4" || value === "5") {
-                setStudentLimit(value);
-              }
-            }}
+      {limitsLoaded ? (
+        <>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <label className="space-y-1 text-sm">
+              <span className="text-muted-foreground">Students</span>
+              <Select
+                value={studentLimit}
+                onValueChange={(value) => {
+                  if (value === "none" || value === "4" || value === "5") {
+                    setStudentLimit(value);
+                  }
+                }}
+              >
+                <SelectTrigger className="w-full" aria-label="Students">
+                  <SelectValue>
+                    {(value: string | null) => sessionLimitLabel(value)}
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="none">No limit</SelectItem>
+                  <SelectItem value="4">4 hours</SelectItem>
+                  <SelectItem value="5">5 hours</SelectItem>
+                </SelectContent>
+              </Select>
+            </label>
+            <label className="space-y-1 text-sm">
+              <span className="text-muted-foreground">Faculty / staff</span>
+              <Select
+                value={facultyLimit}
+                onValueChange={(value) => {
+                  if (value === "none" || value === "4" || value === "5") {
+                    setFacultyLimit(value);
+                  }
+                }}
+              >
+                <SelectTrigger className="w-full" aria-label="Faculty / staff">
+                  <SelectValue>
+                    {(value: string | null) => sessionLimitLabel(value)}
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="none">No limit</SelectItem>
+                  <SelectItem value="4">4 hours</SelectItem>
+                  <SelectItem value="5">5 hours</SelectItem>
+                </SelectContent>
+              </Select>
+            </label>
+          </div>
+          <Button
+            type="button"
+            className="sm:max-w-xs"
+            disabled={submitting}
+            onClick={() => void save()}
           >
-            <SelectTrigger className="w-full" aria-label="Students">
-              <SelectValue>
-                {(value: string | null) => sessionLimitLabel(value)}
-              </SelectValue>
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="none">No limit</SelectItem>
-              <SelectItem value="4">4 hours</SelectItem>
-              <SelectItem value="5">5 hours</SelectItem>
-            </SelectContent>
-          </Select>
-        </label>
-        <label className="space-y-1 text-sm">
-          <span className="text-muted-foreground">Faculty / staff</span>
-          <Select
-            value={facultyLimit}
-            onValueChange={(value) => {
-              if (value === "none" || value === "4" || value === "5") {
-                setFacultyLimit(value);
-              }
-            }}
-          >
-            <SelectTrigger className="w-full" aria-label="Faculty / staff">
-              <SelectValue>
-                {(value: string | null) => sessionLimitLabel(value)}
-              </SelectValue>
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="none">No limit</SelectItem>
-              <SelectItem value="4">4 hours</SelectItem>
-              <SelectItem value="5">5 hours</SelectItem>
-            </SelectContent>
-          </Select>
-        </label>
-      </div>
-      <Button
-        type="button"
-        className="sm:max-w-xs"
-        disabled={submitting}
-        onClick={() => void save()}
-      >
-        Save
-      </Button>
+            Save
+          </Button>
+        </>
+      ) : null}
     </div>
   );
 }

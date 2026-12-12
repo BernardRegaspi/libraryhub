@@ -41,6 +41,7 @@ let savedBody: {
   student_limit_hours: number | null;
   faculty_limit_hours: number | null;
 } | null = null;
+let sessionLimitsGetFails = false;
 
 function attendanceUser(permissions: string[]): CurrentUser {
   return {
@@ -112,6 +113,11 @@ test.beforeAll(async () => {
         url === "/api/v1/attendance/session-limits" &&
         request.method === "GET"
       ) {
+        if (sessionLimitsGetFails) {
+          response.writeHead(500, { "Content-Type": "application/json" });
+          response.end(JSON.stringify({ detail: "Session limits unavailable" }));
+          return;
+        }
         response.writeHead(200, { "Content-Type": "application/json" });
         response.end(JSON.stringify(SESSION_LIMITS_DEFAULT));
         return;
@@ -163,6 +169,7 @@ test.afterAll(async () => {
 test.beforeEach(async ({ page }) => {
   authMeUser = null;
   savedBody = null;
+  sessionLimitsGetFails = false;
   await page.context().addCookies([SESSION_COOKIE, CSRF_COOKIE]);
   await page.route(/\/api\/v1\/attendance\//, async (route) => {
     const incoming = route.request();
@@ -203,12 +210,31 @@ test("session limits tab is absent without manage permission", async ({
   );
 });
 
+test("failed session limits load does not offer save", async ({ page }) => {
+  sessionLimitsGetFails = true;
+  await openDesk(page, [
+    "attendance.records.view",
+    "attendance.session_limits.manage",
+  ]);
+  await page.getByRole("button", { name: "Session limits" }).click();
+  await expect(page).toHaveURL(/tab=limits/);
+  await expect(page.getByRole("alert")).toBeVisible();
+  await expect(page.getByText("Not saved yet.")).toHaveCount(0);
+  await expect(page.getByLabel("Students")).toHaveCount(0);
+  await expect(page.getByLabel("Faculty / staff")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Save", exact: true })).toHaveCount(
+    0,
+  );
+  expect(savedBody).toBeNull();
+});
+
 test("save sends both selected session limits", async ({ page }) => {
   await openDesk(page, [
     "attendance.records.view",
     "attendance.session_limits.manage",
   ]);
   await page.getByRole("button", { name: "Session limits" }).click();
+  await expect(page).toHaveURL(/tab=limits/);
   await expect(page.getByText("Not saved yet.")).toBeVisible();
   await expect(page.getByLabel("Students")).toContainText("No limit");
   await expect(page.getByLabel("Faculty / staff")).toContainText("No limit");
