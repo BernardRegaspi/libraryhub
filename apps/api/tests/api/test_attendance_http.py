@@ -366,3 +366,28 @@ def test_duplicate_device_code_returns_409(auth_client, db):
     assert duplicate.status_code == 409
     assert duplicate.json()["detail"]["code"] == "device_code_taken"
     assert db.query(AttendanceDevice).filter_by(device_code=code).count() == 1
+
+
+def test_heartbeat_closes_a_due_visit(auth_client, db, monkeypatch):
+    headers = _kiosk(auth_client, db)
+    device = db.query(AttendanceDevice).one()
+    visit = AttendanceVisit(
+        koha_patron_id="8",
+        patron_label="Ada Cruz",
+        department_id=device.department_id,
+        location=device.location,
+        check_in_device_id=device.id,
+        check_in_at=datetime(2026, 12, 12, 10, 0, tzinfo=MANILA),
+        visit_status="active",
+    )
+    db.add(visit)
+    db.commit()
+    monkeypatch.setattr(
+        "app.services.attendance_close.attendance_now",
+        lambda _db: datetime(2026, 12, 12, 17, 1, tzinfo=MANILA),
+    )
+    response = auth_client.post("/api/v1/attendance/kiosk/heartbeat", headers=headers)
+    db.refresh(visit)
+    assert response.status_code == 204
+    assert visit.visit_status == "completed"
+    assert visit.check_out_at == datetime(2026, 12, 12, 17, 0, tzinfo=MANILA)

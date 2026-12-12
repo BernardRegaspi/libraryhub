@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import uuid
 from collections.abc import Callable
 from datetime import datetime, timedelta
@@ -63,6 +64,7 @@ from app.services.auth import (
 )
 
 router = APIRouter(prefix="/attendance", tags=["attendance"])
+logger = logging.getLogger(__name__)
 
 DbSession = Annotated[Session, Depends(get_db_session)]
 
@@ -375,6 +377,10 @@ def kiosk_session_route(request: Request, db: DbSession) -> dict:
 @router.post("/kiosk/heartbeat", status_code=204)
 def kiosk_heartbeat_route(request: Request, db: DbSession) -> None:
     kiosk = _load_kiosk_session(request, db)
+    try:
+        close_due_visits(db)
+    except Exception:
+        logger.exception("attendance closer failed during heartbeat")
     heartbeat(db, kiosk)
 
 
