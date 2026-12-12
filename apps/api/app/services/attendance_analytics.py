@@ -1,7 +1,11 @@
+import csv
+import io
 import uuid
 from collections import defaultdict
 from datetime import date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
+
+from openpyxl import Workbook
 
 from sqlalchemy import or_
 from sqlalchemy.orm import Session
@@ -43,6 +47,30 @@ _PRESET_LABELS = {
 _RECORDS_PER_PAGE = 20
 _VISIT_STATUSES = frozenset({"active", "completed", "needs_review", "corrected"})
 _STUDENT_NOT_FOUND = "That student was not found."
+_REPORT_NOT_FOUND = "That report was not found."
+_INCLUSION_IN_RANGE = (
+    "Visits whose Manila check-in date is in the selected range."
+)
+_INCLUSION_OPEN_NOW = (
+    "Visits that are open now in the current scope. "
+    "The selected date range is ignored."
+)
+
+REPORTS: dict[str, str] = {
+    "daily": "Daily attendance",
+    "monthly": "Monthly attendance",
+    "peak_hours": "Peak visiting hours",
+    "breakdown": "Department or location attendance",
+    "active": "Active visits",
+    "stale": "Stale and unclosed visits",
+    "student_history": "Student attendance history",
+    "library_hours": "Total library hours",
+    "duration": "Average and median duration",
+}
+
+REPORTS_WITH_NAMES = frozenset(
+    {"active", "stale", "student_history"},
+)
 
 
 class AnalyticsError(Exception):
@@ -63,6 +91,10 @@ def _invalid_search() -> AnalyticsError:
 
 def _student_not_found() -> AnalyticsError:
     return AnalyticsError(404, "not_found", _STUDENT_NOT_FOUND)
+
+
+def _report_not_found() -> AnalyticsError:
+    return AnalyticsError(404, "not_found", _REPORT_NOT_FOUND)
 
 
 def _manila_midnight(d: date) -> datetime:
@@ -877,3 +909,453 @@ def load_rankings(
         "most_visits": _format_ranking_rows(aggregates, primary="visits"),
         "most_hours": _format_ranking_rows(aggregates, primary="hours"),
     }
+
+
+def report_requires_names(report_id: str) -> bool:
+    return report_id in REPORTS_WITH_NAMES
+
+
+def _report_filters(
+    preset: str,
+    start: str | None,
+    end: str | None,
+    location: str | None,
+) -> dict:
+    filters: dict = {"preset": preset, "location": location}
+    if start is not None:
+        filters["start"] = start
+    if end is not None:
+        filters["end"] = end
+    return filters
+
+
+def _report_shell(
+    *,
+    report_id: str,
+    title: str,
+    inclusion: str,
+    preset: str,
+    start: str | None,
+    end: str | None,
+    location: str | None,
+    columns: list[str],
+    rows: list[dict],
+    summary: dict,
+    generated_at: str,
+) -> dict:
+    return {
+        "report_id": report_id,
+        "title": title,
+        "source": "attendance_visits",
+        "generated_at": generated_at,
+        "timezone": "Asia/Manila",
+        "filters": _report_filters(preset, start, end, location),
+        "inclusion": inclusion,
+        "freshness": "computed_at_generation",
+        "columns": columns,
+        "rows": rows,
+        "summary": summary,
+    }
+
+
+def _manila_check_in_date(visit: AttendanceVisit) -> date:
+    return visit.check_in_at.astimezone(MANILA).date()
+
+
+def _inclusive_end_date(range_end: datetime) -> date:
+    return (range_end - timedelta(seconds=1)).astimezone(MANILA).date()
+
+
+def _date_span(range_start: datetime, range_end: datetime) -> list[date]:
+    start_date = range_start.astimezone(MANILA).date()
+    end_date = _inclusive_end_date(range_end)
+    days: list[date] = []
+    current = start_date
+    while current <= end_date:
+        days.append(current)
+        current += timedelta(days=1)
+    return days
+
+
+def _visits_for_day(visits: list[AttendanceVisit], day: date) -> list[AttendanceVisit]:
+    return [visit for visit in visits if _manila_check_in_date(visit) == day]
+
+
+def _day_metrics(visits: list[AttendanceVisit], *, now: datetime) -> dict:
+    summary = summarize_visits(visits, as_of=now, stale_after_hours=12)
+    return {
+        "visits": summary["total_visits"],
+        "unique_visitors": summary["unique_visitors"],
+        "completed_hours": hours_from_seconds(summary["completed_seconds"]),
+    }
+
+
+def _month_key(day: date) -> str:
+    return f"{day.year:04d}-{day.month:02d}"
+
+
+def _month_span(range_start: datetime, range_end: datetime) -> list[str]:
+    months: list[str] = []
+    for day in _date_span(range_start, range_end):
+        key = _month_key(day)
+        if not months or months[-1] != key:
+            months.append(key)
+    return months
+
+
+def _peak_hour(hour_counts: list[int]) -> int | None:
+    if not hour_counts or sum(hour_counts) == 0:
+        return None
+    peak = max(hour_counts)
+    for hour, count in enumerate(hour_counts):
+        if count == peak:
+            return hour
+    return None
+
+
+def _peak_date(visits: list[AttendanceVisit]) -> str | None:
+    counts: defaultdict[date, int] = defaultdict(int)
+    for visit in visits:
+        counts[_manila_check_in_date(visit)] += 1
+    if not counts:
+        return None
+    peak = max(counts.values())
+    earliest = min(day for day, count in counts.items() if count == peak)
+    return earliest.isoformat()
+
+
+def _peak_weekday(visits: list[AttendanceVisit]) -> str | None:
+    counts = [0] * 7
+    for visit in visits:
+        counts[visit.check_in_at.astimezone(MANILA).weekday()] += 1
+    if sum(counts) == 0:
+        return None
+    peak = max(counts)
+    for index, count in enumerate(counts):
+        if count == peak:
+            return _WEEKDAYS[index]
+    return None
+
+
+def _open_visit_rows(
+    db: Session,
+    *,
+    department_ids: list[uuid.UUID],
+    location: str | None,
+    stale_only: bool,
+) -> list[dict]:
+    now = attendance_now(db)
+    stale_after_hours = get_settings().attendance_stale_after_hours
+    open_visits = _visit_rows(
+        db,
+        department_ids=department_ids,
+        location=location,
+        open_only=True,
+    ).order_by(
+        AttendanceVisit.check_in_at.desc(),
+        AttendanceVisit.koha_patron_id.asc(),
+    ).all()
+    rows: list[dict] = []
+    for visit in open_visits:
+        stale = _is_stale(visit, now, stale_after_hours)
+        if stale_only and not stale:
+            continue
+        rows.append(
+            {
+                "patron_label": visit.patron_label,
+                "koha_patron_id": visit.koha_patron_id,
+                "location": visit.location,
+                "check_in_at": _format_instant(visit.check_in_at),
+                "elapsed_seconds": _duration_seconds(visit, now),
+                "visit_status": visit.visit_status,
+                "stale": stale,
+            },
+        )
+    return rows
+
+
+def _student_history_rows(
+    visits: list[AttendanceVisit],
+) -> list[dict]:
+    return [
+        {
+            "patron_label": visit.patron_label,
+            "koha_patron_id": visit.koha_patron_id,
+            "location": visit.location,
+            "check_in_at": _format_instant(visit.check_in_at),
+            "check_out_at": (
+                _format_instant(visit.check_out_at)
+                if visit.check_out_at
+                else None
+            ),
+            "duration_seconds": completed_seconds(visit),
+            "visit_status": visit.visit_status,
+        }
+        for visit in visits
+    ]
+
+
+def _export_cell(value: object) -> str:
+    if value is None:
+        return ""
+    return str(value)
+
+
+def export_report(report: dict, *, format: str) -> tuple[bytes, str, str]:
+    report_id = report["report_id"]
+    columns: list[str] = report["columns"]
+    rows: list[dict] = report["rows"]
+    extension = "csv" if format == "csv" else "xlsx"
+    filename = f"attendance-{report_id}.{extension}"
+
+    if format == "csv":
+        buffer = io.StringIO()
+        writer = csv.writer(buffer)
+        writer.writerow(columns)
+        for row in rows:
+            writer.writerow([_export_cell(row.get(column)) for column in columns])
+        return buffer.getvalue().encode("utf-8"), "text/csv", filename
+
+    if format == "xlsx":
+        workbook = Workbook()
+        sheet = workbook.active
+        if sheet is None:
+            sheet = workbook.create_sheet("Attendance")
+        else:
+            sheet.title = "Attendance"
+        sheet.append(columns)
+        for row in rows:
+            sheet.append([_export_cell(row.get(column)) for column in columns])
+        out = io.BytesIO()
+        workbook.save(out)
+        media_type = (
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        )
+        return out.getvalue(), media_type, filename
+
+    raise AnalyticsError(422, "invalid_format", "Choose CSV or Excel.")
+
+
+def load_report(
+    db: Session,
+    *,
+    report_id: str,
+    department_ids: list[uuid.UUID],
+    location: str | None,
+    preset: str,
+    start: str | None,
+    end: str | None,
+    breakdown_by_department: bool = False,
+) -> dict:
+    title = REPORTS.get(report_id)
+    if title is None:
+        raise _report_not_found()
+
+    now = attendance_now(db)
+    generated_at = _format_as_of(now)
+    columns: list[str]
+    rows: list[dict]
+    summary: dict
+    inclusion = _INCLUSION_IN_RANGE
+
+    if report_id in {"active", "stale"}:
+        inclusion = _INCLUSION_OPEN_NOW
+        columns = [
+            "patron_label",
+            "koha_patron_id",
+            "location",
+            "check_in_at",
+            "elapsed_seconds",
+            "visit_status",
+            "stale",
+        ]
+        rows = _open_visit_rows(
+            db,
+            department_ids=department_ids,
+            location=location,
+            stale_only=report_id == "stale",
+        )
+        summary = {"open_count": len(rows)}
+        return _report_shell(
+            report_id=report_id,
+            title=title,
+            inclusion=inclusion,
+            preset=preset,
+            start=start,
+            end=end,
+            location=location,
+            columns=columns,
+            rows=rows,
+            summary=summary,
+            generated_at=generated_at,
+        )
+
+    range_start, range_end = resolve_range(preset, start, end, now)
+    visits = []
+    if department_ids:
+        visits = _visit_rows(
+            db,
+            department_ids=department_ids,
+            location=location,
+            range_start=range_start,
+            range_end=range_end,
+        ).all()
+
+    if report_id == "daily":
+        columns = ["date", "visits", "unique_visitors", "completed_hours"]
+        rows = []
+        for day in _date_span(range_start, range_end):
+            day_visits = _visits_for_day(visits, day)
+            metrics = _day_metrics(day_visits, now=now)
+            rows.append(
+                {
+                    "date": day.isoformat(),
+                    "visits": metrics["visits"],
+                    "unique_visitors": metrics["unique_visitors"],
+                    "completed_hours": metrics["completed_hours"],
+                },
+            )
+        summary = {}
+
+    elif report_id == "monthly":
+        columns = ["month", "visits", "unique_visitors", "completed_hours"]
+        by_month: dict[str, list[AttendanceVisit]] = defaultdict(list)
+        for visit in visits:
+            by_month[_month_key(_manila_check_in_date(visit))].append(visit)
+        rows = []
+        for month in _month_span(range_start, range_end):
+            month_visits = by_month.get(month, [])
+            metrics = _day_metrics(month_visits, now=now)
+            rows.append(
+                {
+                    "month": month,
+                    "visits": metrics["visits"],
+                    "unique_visitors": metrics["unique_visitors"],
+                    "completed_hours": metrics["completed_hours"],
+                },
+            )
+        summary = {}
+
+    elif report_id == "peak_hours":
+        columns = ["hour", "check_ins"]
+        hour_counts = [0] * 24
+        for visit in visits:
+            hour_counts[visit.check_in_at.astimezone(MANILA).hour] += 1
+        rows = [
+            {"hour": hour, "check_ins": hour_counts[hour]}
+            for hour in range(24)
+        ]
+        summary = {
+            "peak_hour": _peak_hour(hour_counts),
+            "peak_date": _peak_date(visits),
+            "peak_weekday": _peak_weekday(visits),
+        }
+
+    elif report_id == "breakdown":
+        columns = ["label", "visits", "active_open"]
+        breakdown_grouping = "department" if breakdown_by_department else "location"
+        breakdown = _breakdown_rows(
+            db,
+            department_ids=department_ids,
+            location=location,
+            range_start=range_start,
+            range_end=range_end,
+            breakdown_grouping=breakdown_grouping,
+        )
+        rows = [
+            {
+                "label": row["label"],
+                "visits": row["visits"],
+                "active_open": row["active_open"],
+            }
+            for row in breakdown
+        ]
+        summary = {"breakdown_grouping": breakdown_grouping}
+
+    elif report_id == "student_history":
+        columns = [
+            "patron_label",
+            "koha_patron_id",
+            "location",
+            "check_in_at",
+            "check_out_at",
+            "duration_seconds",
+            "visit_status",
+        ]
+        ordered = _filtered_in_range_visits(
+            db,
+            department_ids=department_ids,
+            location=location,
+            range_start=range_start,
+            range_end=range_end,
+            status=None,
+            q=None,
+        )
+        rows = _student_history_rows(ordered)
+        summary = {}
+
+    elif report_id == "library_hours":
+        columns = ["date", "completed_hours"]
+        rows = []
+        total_seconds = 0
+        for day in _date_span(range_start, range_end):
+            day_visits = _visits_for_day(visits, day)
+            metrics = _day_metrics(day_visits, now=now)
+            day_seconds = sum(
+                completed_seconds(visit) or 0 for visit in day_visits
+            )
+            total_seconds += day_seconds
+            rows.append(
+                {
+                    "date": day.isoformat(),
+                    "completed_hours": metrics["completed_hours"],
+                },
+            )
+        summary = {"completed_hours": hours_from_seconds(total_seconds)}
+
+    elif report_id == "duration":
+        columns = ["band", "label", "visits"]
+        band_counts = {band: 0 for band, _label in _DURATION_BANDS}
+        for visit in visits:
+            seconds = completed_seconds(visit)
+            if seconds is not None:
+                band_counts[duration_band(seconds)] += 1
+        rows = [
+            {"band": band, "label": label, "visits": band_counts[band]}
+            for band, label in _DURATION_BANDS
+        ]
+        visit_summary = summarize_visits(
+            visits,
+            as_of=now,
+            stale_after_hours=get_settings().attendance_stale_after_hours,
+        )
+        if visit_summary["average_seconds"] is None:
+            summary = {"average_hours": None, "median_hours": None}
+        else:
+            summary = {
+                "average_hours": round(
+                    visit_summary["average_seconds"] / 3600,
+                    2,
+                ),
+                "median_hours": round(
+                    float(visit_summary["median_seconds"]) / 3600,
+                    2,
+                ),
+            }
+
+    else:
+        raise _report_not_found()
+
+    return _report_shell(
+        report_id=report_id,
+        title=title,
+        inclusion=inclusion,
+        preset=preset,
+        start=start,
+        end=end,
+        location=location,
+        columns=columns,
+        rows=rows,
+        summary=summary,
+        generated_at=generated_at,
+    )

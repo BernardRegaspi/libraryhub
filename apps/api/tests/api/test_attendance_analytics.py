@@ -554,3 +554,117 @@ def test_empty_charts_do_not_draw_a_series(auth_client, db):
     assert body["weekdays"] == []
     assert body["duration_bands"] == []
     assert body["breakdown"] == []
+
+
+def test_daily_report_preview_has_metadata(auth_client, db):
+    college = _device(db, "COLLEGE", "Entrance")
+    _visit(db, college)
+    db.commit()
+    _login(
+        auth_client,
+        db,
+        username="head",
+        role_name="Department Head",
+        department_code="COLLEGE",
+    )
+    response = auth_client.get(
+        "/api/v1/attendance/analytics/reports/daily",
+        params={"preset": "today"},
+    )
+    body = response.json()
+    assert response.status_code == 200
+    assert body["title"] == "Daily attendance"
+    assert body["source"] == "attendance_visits"
+    assert body["timezone"] == "Asia/Manila"
+    assert body["freshness"] == "computed_at_generation"
+    assert body["rows"]
+
+
+def test_auditor_can_preview_student_history_and_cannot_export(auth_client, db):
+    from tests.api.test_auth import csrf_headers
+
+    _login(
+        auth_client,
+        db,
+        username="auditor",
+        role_name="Auditor",
+        department_code=None,
+    )
+    preview = auth_client.get(
+        "/api/v1/attendance/analytics/reports/student_history",
+        params={"preset": "today"},
+    )
+    export = auth_client.post(
+        "/api/v1/attendance/analytics/exports",
+        json={"report_id": "daily", "format": "csv", "preset": "today"},
+        headers=csrf_headers(auth_client),
+    )
+    assert preview.status_code == 200
+    assert export.status_code == 403
+
+
+def test_csv_and_excel_match_preview_and_audit_has_no_card(auth_client, db):
+    from io import BytesIO
+
+    from openpyxl import load_workbook
+
+    from app.models.identity import AuditLog
+    from tests.api.test_auth import csrf_headers
+
+    college = _device(db, "COLLEGE", "Entrance")
+    _visit(db, college)
+    db.commit()
+    _login(
+        auth_client,
+        db,
+        username="head",
+        role_name="Department Head",
+        department_code="COLLEGE",
+    )
+    preview = auth_client.get(
+        "/api/v1/attendance/analytics/reports/daily",
+        params={"preset": "today"},
+    )
+    csv_response = auth_client.post(
+        "/api/v1/attendance/analytics/exports",
+        json={"report_id": "daily", "format": "csv", "preset": "today"},
+        headers=csrf_headers(auth_client),
+    )
+    excel_response = auth_client.post(
+        "/api/v1/attendance/analytics/exports",
+        json={"report_id": "daily", "format": "xlsx", "preset": "today"},
+        headers=csrf_headers(auth_client),
+    )
+    preview_rows = len(preview.json()["rows"])
+    csv_rows = len(csv_response.text.strip().splitlines()) - 1
+    workbook = load_workbook(BytesIO(excel_response.content))
+    excel_rows = workbook.active.max_row - 1
+    assert csv_response.status_code == 200
+    assert excel_response.status_code == 200
+    assert csv_rows == preview_rows
+    assert excel_rows == preview_rows
+    audit = (
+        db.query(AuditLog)
+        .filter_by(action="attendance.export")
+        .order_by(AuditLog.created_at.desc())
+        .first()
+    )
+    assert audit is not None
+    assert audit.details["row_count"] == preview_rows
+    assert all("card" not in key for key in audit.details)
+
+
+def test_unknown_report_returns_404(auth_client, db):
+    _login(
+        auth_client,
+        db,
+        username="head",
+        role_name="Department Head",
+        department_code="COLLEGE",
+    )
+    response = auth_client.get(
+        "/api/v1/attendance/analytics/reports/term",
+        params={"preset": "today"},
+    )
+    assert response.status_code == 404
+    assert response.json()["detail"]["message"] == "That report was not found."

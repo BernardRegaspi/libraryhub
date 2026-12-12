@@ -1,20 +1,29 @@
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
-from app.api.routes.attendance import get_koha_client, require_attendance_permission
+from app.api.routes.attendance import (
+    _assert_staff_csrf,
+    get_koha_client,
+    require_attendance_permission,
+)
 from app.database.session import get_db_session
 from app.models.identity import AuditLog, UserSession
+from app.schemas.attendance_analytics import AnalyticsExportIn
 from app.schemas.auth import CurrentUserOut
 from app.services.attendance_analytics import (
     AnalyticsError,
+    REPORTS,
+    export_report,
     load_charts,
     load_rankings,
     load_records,
+    load_report,
     load_student,
     load_summary,
+    report_requires_names,
     scope_department_ids,
 )
 
@@ -217,3 +226,97 @@ def rankings_route(
         _raise_analytics(exc)
     except SQLAlchemyError as exc:
         raise _unavailable() from exc
+
+
+@router.get("/reports/{report_id}")
+def report_route(
+    user: AnalyticsUser,
+    db: DbSession,
+    report_id: str,
+    preset: Annotated[str, Query()] = "today",
+    start: Annotated[str | None, Query()] = None,
+    end: Annotated[str | None, Query()] = None,
+    location: Annotated[str | None, Query()] = None,
+) -> dict:
+    payload, _session_row = user
+    if report_id not in REPORTS:
+        _raise_analytics(
+            AnalyticsError(404, "not_found", "That report was not found."),
+        )
+    if report_requires_names(report_id):
+        _require_records_view(payload, db)
+    try:
+        return load_report(
+            db,
+            report_id=report_id,
+            department_ids=scope_department_ids(payload),
+            location=location,
+            preset=preset,
+            start=start,
+            end=end,
+            breakdown_by_department=payload.active_department_id is None,
+        )
+    except AnalyticsError as exc:
+        _raise_analytics(exc)
+    except SQLAlchemyError as exc:
+        raise _unavailable() from exc
+
+
+ExportUser = Annotated[
+    tuple[CurrentUserOut, UserSession],
+    Depends(require_attendance_permission("attendance.records.export")),
+]
+
+
+@router.post("/exports")
+def export_route(
+    request: Request,
+    user: ExportUser,
+    db: DbSession,
+    body: AnalyticsExportIn,
+) -> Response:
+    payload, session_row = user
+    if "attendance.analytics.view" not in payload.permissions:
+        raise _permission_denied()
+    _assert_staff_csrf(request, session_row)
+    if report_requires_names(body.report_id):
+        _require_records_view(payload, db)
+    try:
+        report = load_report(
+            db,
+            report_id=body.report_id,
+            department_ids=scope_department_ids(payload),
+            location=body.location,
+            preset=body.preset,
+            start=body.start,
+            end=body.end,
+            breakdown_by_department=payload.active_department_id is None,
+        )
+        content, media_type, filename = export_report(report, format=body.format)
+    except AnalyticsError as exc:
+        _raise_analytics(exc)
+    except SQLAlchemyError as exc:
+        raise _unavailable() from exc
+
+    db.add(
+        AuditLog(
+            user_id=payload.user.id,
+            action="attendance.export",
+            module="attendance",
+            details={
+                "report_id": body.report_id,
+                "format": body.format,
+                "preset": body.preset,
+                "start": body.start,
+                "end": body.end,
+                "location": body.location,
+                "row_count": len(report["rows"]),
+            },
+        ),
+    )
+    db.commit()
+    return Response(
+        content=content,
+        media_type=media_type,
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
