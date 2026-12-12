@@ -212,15 +212,19 @@ export function VisitorStatistics({ permissions: _permissions }: VisitorStatisti
     retry: false,
   });
 
-  const summary = summaryQuery.data;
-  const charts = chartsQuery.data;
+  const summary = summaryQuery.isPlaceholderData
+    ? undefined
+    : summaryQuery.data;
+  const charts = chartsQuery.isPlaceholderData ? undefined : chartsQuery.data;
   const locations = summary?.locations ?? [];
   const summaryEmpty =
     summary !== undefined && summary.total_visits === 0;
 
-  const summaryLoading = summaryQuery.isPending && summary === undefined;
+  const summaryLoading =
+    summaryQuery.isPending || summaryQuery.isPlaceholderData;
   const summaryError = summaryQuery.isError ? summaryQuery.error : null;
-  const chartsLoading = chartsQuery.isPending && charts === undefined;
+  const chartsLoading =
+    chartsQuery.isPending || chartsQuery.isPlaceholderData;
   const chartsError = chartsQuery.isError ? chartsQuery.error : null;
   const chartsEmpty = charts?.empty ?? false;
 
