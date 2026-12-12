@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 from app.models.attendance import AttendanceVisit
 from app.models.identity import LibraryDepartment
 from app.services.attendance_clock import attendance_now
+from app.services.attendance_groups import patron_group_for
 
 MANILA = ZoneInfo("Asia/Manila")
 _INVALID_RANGE = "Choose a start date and an end date within 366 days."
@@ -409,4 +410,155 @@ def load_charts(
             range_end=range_end,
             breakdown_grouping=breakdown_grouping,
         ),
+    }
+
+
+class KohaRankingsError(Exception):
+    pass
+
+
+def classify_visit_group(visit, client, categories: list | None) -> str | None:
+    if visit.patron_group in ("student", "faculty_staff"):
+        return visit.patron_group
+    if visit.patron_group is not None:
+        return None
+    if categories is None:
+        return None
+    try:
+        patron_id = int(visit.koha_patron_id)
+    except (TypeError, ValueError):
+        return None
+    try:
+        patron = client.get_patron(patron_id)
+    except Exception as exc:
+        raise KohaRankingsError() from exc
+    category_id = patron.get("category_id")
+    if category_id is None:
+        return patron_group_for(client, None)
+    return patron_group_for(client, str(category_id))
+
+
+def _invalid_group() -> AnalyticsError:
+    return AnalyticsError(
+        422,
+        "invalid_group",
+        "Choose students or faculty and staff.",
+    )
+
+
+def _aggregate_patrons(visits) -> dict[str, dict]:
+    aggregates: dict[str, dict] = {}
+    for visit in visits:
+        patron_id = visit.koha_patron_id
+        row = aggregates.get(patron_id)
+        if row is None:
+            row = {
+                "koha_patron_id": patron_id,
+                "patron_label": visit.patron_label,
+                "visit_count": 0,
+                "completed_seconds": 0,
+            }
+            aggregates[patron_id] = row
+        row["visit_count"] += 1
+        seconds = completed_seconds(visit)
+        if seconds is not None:
+            row["completed_seconds"] += seconds
+    return aggregates
+
+
+def _format_ranking_rows(
+    aggregates: dict[str, dict],
+    *,
+    primary: str,
+) -> list[dict]:
+    rows = list(aggregates.values())
+
+    def sort_key(row: dict) -> tuple:
+        visits = row["visit_count"]
+        seconds = row["completed_seconds"]
+        patron_id = row["koha_patron_id"]
+        if primary == "visits":
+            return (-visits, -seconds, patron_id)
+        return (-seconds, -visits, patron_id)
+
+    rows.sort(key=sort_key)
+    limited = rows[:10]
+    return [
+        {
+            "rank": index + 1,
+            "patron_label": row["patron_label"],
+            "koha_patron_id": row["koha_patron_id"],
+            "visit_count": row["visit_count"],
+            "completed_hours": hours_from_seconds(row["completed_seconds"]),
+        }
+        for index, row in enumerate(limited)
+    ]
+
+
+def load_rankings(
+    db: Session,
+    *,
+    department_ids: list[uuid.UUID],
+    location: str | None,
+    preset: str,
+    start: str | None,
+    end: str | None,
+    group: str,
+    client,
+) -> dict:
+    if group not in ("student", "faculty_staff"):
+        raise _invalid_group()
+
+    if not department_ids:
+        return {
+            "group": group,
+            "omitted_older_visits": False,
+            "most_visits": [],
+            "most_hours": [],
+        }
+
+    now = attendance_now(db)
+    range_start, range_end = resolve_range(preset, start, end, now)
+    visits = _visit_rows(
+        db,
+        department_ids=department_ids,
+        location=location,
+        range_start=range_start,
+        range_end=range_end,
+    ).all()
+
+    omitted = False
+    needs_koha = any(visit.patron_group is None for visit in visits)
+    categories: list | None = []
+    if needs_koha:
+        try:
+            categories = client.list_patron_categories()
+        except Exception:
+            omitted = True
+            categories = None
+
+    grouped_visits = []
+    for visit in visits:
+        if visit.patron_group in ("student", "faculty_staff"):
+            visit_group = visit.patron_group
+        elif visit.patron_group is None:
+            if categories is None:
+                continue
+            try:
+                visit_group = classify_visit_group(visit, client, categories)
+            except KohaRankingsError:
+                omitted = True
+                continue
+        else:
+            continue
+        if visit_group != group:
+            continue
+        grouped_visits.append(visit)
+
+    aggregates = _aggregate_patrons(grouped_visits)
+    return {
+        "group": group,
+        "omitted_older_visits": omitted,
+        "most_visits": _format_ranking_rows(aggregates, primary="visits"),
+        "most_hours": _format_ranking_rows(aggregates, primary="hours"),
     }

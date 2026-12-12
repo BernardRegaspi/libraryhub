@@ -6,6 +6,7 @@ import pytest
 
 from app.services.attendance_analytics import (
     AnalyticsError,
+    classify_visit_group,
     completed_seconds,
     duration_band,
     resolve_range,
@@ -97,6 +98,41 @@ def test_kiosk_checkout_counts_as_completed_hours():
         visit_status="completed",
     )
     assert completed_seconds(visit) == 4 * 60 * 60
+
+
+class FakeKoha:
+    def __init__(self, patrons, categories, error=None):
+        self.patrons = patrons
+        self.categories = categories
+        self.error = error
+        self.patron_calls = 0
+
+    def get_patron(self, patron_id, *, embed=None):
+        self.patron_calls += 1
+        if self.error:
+            raise self.error
+        return self.patrons[patron_id]
+
+    def list_patron_categories(self):
+        if self.error:
+            raise self.error
+        return self.categories
+
+
+def test_ranking_classify_uses_stored_student_group():
+    visit = _visit(patron_group="student")
+    client = FakeKoha({}, [], error=RuntimeError("koha down"))
+    assert classify_visit_group(visit, client, []) == "student"
+    assert client.patron_calls == 0
+
+
+def test_ranking_classify_null_group_reads_koha_category():
+    visit = _visit(patron_group=None)
+    client = FakeKoha(
+        {9: {"patron_id": 9, "category_id": "ST"}},
+        [{"patron_category_id": "ST", "name": "College Student"}],
+    )
+    assert classify_visit_group(visit, client, client.categories) == "student"
 
 
 def test_exact_duration_boundaries_use_the_higher_band():

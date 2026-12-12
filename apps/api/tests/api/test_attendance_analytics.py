@@ -144,6 +144,233 @@ def test_invalid_custom_range_returns_422(auth_client, db):
     )
 
 
+class FakeKoha:
+    def __init__(self, patrons, categories, error=None):
+        self.patrons = patrons
+        self.categories = categories
+        self.error = error
+        self.patron_calls = 0
+
+    def get_patron(self, patron_id, *, embed=None):
+        self.patron_calls += 1
+        if self.error:
+            raise self.error
+        return self.patrons[patron_id]
+
+    def list_patron_categories(self):
+        if self.error:
+            raise self.error
+        return self.categories
+
+
+def test_ranking_uses_stored_group_without_koha(auth_client, db, monkeypatch):
+    college = _device(db, "COLLEGE", "Entrance")
+    _visit(db, college, patron_group="student")
+    db.commit()
+    client = FakeKoha({}, [], error=RuntimeError("koha down"))
+    monkeypatch.setattr(
+        "app.api.routes.attendance_analytics.get_koha_client",
+        lambda: client,
+    )
+    _login(
+        auth_client,
+        db,
+        username="head",
+        role_name="Department Head",
+        department_code="COLLEGE",
+    )
+    response = auth_client.get(
+        "/api/v1/attendance/analytics/rankings",
+        params={"preset": "today", "group": "student"},
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["omitted_older_visits"] is False
+    assert body["most_visits"][0]["koha_patron_id"] == "9"
+    assert client.patron_calls == 0
+
+
+def test_ranking_classifies_null_group_from_koha(auth_client, db, monkeypatch):
+    college = _device(db, "COLLEGE", "Entrance")
+    _visit(db, college, patron_group=None)
+    db.commit()
+    client = FakeKoha(
+        {9: {"patron_id": 9, "category_id": "ST"}},
+        [{"patron_category_id": "ST", "name": "College Student"}],
+    )
+    monkeypatch.setattr(
+        "app.api.routes.attendance_analytics.get_koha_client",
+        lambda: client,
+    )
+    _login(
+        auth_client,
+        db,
+        username="head",
+        role_name="Department Head",
+        department_code="COLLEGE",
+    )
+    response = auth_client.get(
+        "/api/v1/attendance/analytics/rankings",
+        params={"preset": "today", "group": "student"},
+    )
+    assert response.status_code == 200
+    assert response.json()["most_visits"][0]["koha_patron_id"] == "9"
+
+
+def test_ranking_leaves_guest_out_of_both_groups(auth_client, db, monkeypatch):
+    college = _device(db, "COLLEGE", "Entrance")
+    _visit(db, college, patron_group=None)
+    db.commit()
+    client = FakeKoha(
+        {9: {"patron_id": 9, "category_id": "G"}},
+        [{"patron_category_id": "G", "name": "Guest"}],
+    )
+    monkeypatch.setattr(
+        "app.api.routes.attendance_analytics.get_koha_client",
+        lambda: client,
+    )
+    _login(
+        auth_client,
+        db,
+        username="head",
+        role_name="Department Head",
+        department_code="COLLEGE",
+    )
+    students = auth_client.get(
+        "/api/v1/attendance/analytics/rankings",
+        params={"preset": "today", "group": "student"},
+    )
+    faculty = auth_client.get(
+        "/api/v1/attendance/analytics/rankings",
+        params={"preset": "today", "group": "faculty_staff"},
+    )
+    assert students.json()["most_visits"] == []
+    assert faculty.json()["most_visits"] == []
+
+
+def test_ranking_keeps_stored_rows_when_koha_fails(auth_client, db, monkeypatch):
+    college = _device(db, "COLLEGE", "Entrance")
+    _visit(db, college, koha_patron_id="9", patron_group="student")
+    _visit(db, college, koha_patron_id="12", patron_label="Older", patron_group=None)
+    db.commit()
+    client = FakeKoha({}, [], error=RuntimeError("koha down"))
+    monkeypatch.setattr(
+        "app.api.routes.attendance_analytics.get_koha_client",
+        lambda: client,
+    )
+    _login(
+        auth_client,
+        db,
+        username="head",
+        role_name="Department Head",
+        department_code="COLLEGE",
+    )
+    response = auth_client.get(
+        "/api/v1/attendance/analytics/rankings",
+        params={"preset": "today", "group": "student"},
+    )
+    body = response.json()
+    assert response.status_code == 200
+    assert body["omitted_older_visits"] is True
+    assert [row["koha_patron_id"] for row in body["most_visits"]] == ["9"]
+
+
+def test_ranking_returns_at_most_ten_rows(auth_client, db, monkeypatch):
+    college = _device(db, "COLLEGE", "Entrance")
+    for index in range(11):
+        _visit(
+            db,
+            college,
+            koha_patron_id=str(index + 1),
+            patron_label=f"Student {index + 1}",
+            patron_group="student",
+        )
+    db.commit()
+    monkeypatch.setattr(
+        "app.api.routes.attendance_analytics.get_koha_client",
+        lambda: FakeKoha({}, []),
+    )
+    _login(
+        auth_client,
+        db,
+        username="head",
+        role_name="Department Head",
+        department_code="COLLEGE",
+    )
+    response = auth_client.get(
+        "/api/v1/attendance/analytics/rankings",
+        params={"preset": "today", "group": "student"},
+    )
+    assert len(response.json()["most_visits"]) == 10
+
+
+def test_ranking_tie_uses_hours_then_patron_id(auth_client, db, monkeypatch):
+    college = _device(db, "COLLEGE", "Entrance")
+    _visit(
+        db,
+        college,
+        koha_patron_id="20",
+        patron_group="student",
+        check_out_at=datetime(2026, 12, 12, 10, 0, tzinfo=MANILA),
+    )
+    _visit(
+        db,
+        college,
+        koha_patron_id="10",
+        patron_group="student",
+        check_out_at=datetime(2026, 12, 12, 11, 0, tzinfo=MANILA),
+    )
+    db.commit()
+    monkeypatch.setattr(
+        "app.api.routes.attendance_analytics.get_koha_client",
+        lambda: FakeKoha({}, []),
+    )
+    _login(
+        auth_client,
+        db,
+        username="head",
+        role_name="Department Head",
+        department_code="COLLEGE",
+    )
+    response = auth_client.get(
+        "/api/v1/attendance/analytics/rankings",
+        params={"preset": "today", "group": "student"},
+    )
+    assert [row["koha_patron_id"] for row in response.json()["most_visits"]] == [
+        "10",
+        "20",
+    ]
+
+
+def test_auditor_can_read_rankings_and_librarian_cannot(auth_client, db):
+    _login(
+        auth_client,
+        db,
+        username="auditor",
+        role_name="Auditor",
+        department_code=None,
+    )
+    allowed = auth_client.get(
+        "/api/v1/attendance/analytics/rankings",
+        params={"preset": "today", "group": "student"},
+    )
+    assert allowed.status_code == 200
+
+    auth_client.cookies.clear()
+    _login(
+        auth_client,
+        db,
+        username="ada",
+        role_name="Librarian",
+        department_code="COLLEGE",
+    )
+    denied = auth_client.get(
+        "/api/v1/attendance/analytics/rankings",
+        params={"preset": "today", "group": "student"},
+    )
+    assert denied.status_code == 403
+
+
 def test_empty_charts_do_not_draw_a_series(auth_client, db):
     _login(
         auth_client,
