@@ -18,6 +18,7 @@ from app.api.routes import (
     patrons_router,
     staff_router,
 )
+from app.api.routes.attendance_analytics import router as attendance_analytics_router
 from app.core.config import get_settings
 from app.core.logging import configure_logging
 from app.database.session import get_session_factory
@@ -109,6 +110,7 @@ def create_app() -> FastAPI:
     app.include_router(circulation_router, prefix=settings.api_v1_prefix)
     app.include_router(dashboard_router, prefix=settings.api_v1_prefix)
     app.include_router(attendance_router, prefix=settings.api_v1_prefix)
+    app.include_router(attendance_analytics_router, prefix=settings.api_v1_prefix)
     app.include_router(inventory_router, prefix=settings.api_v1_prefix)
     app.include_router(staff_router, prefix=settings.api_v1_prefix)
     return app
