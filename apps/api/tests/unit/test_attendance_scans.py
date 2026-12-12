@@ -3,7 +3,6 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 
 import pytest
-from sqlalchemy import text
 
 from app.core.config import get_settings
 from app.integrations.koha.exceptions import KohaError
@@ -16,11 +15,31 @@ from app.models.attendance import (
     AttendanceVisit,
 )
 from app.models.identity import AuditLog, LibraryDepartment
+from app.services import attendance_scans
 from app.services.attendance_scans import (
     AttendanceUnavailable,
     ScanRateLimited,
     submit_scan,
 )
+
+MANILA = ZoneInfo("Asia/Manila")
+OPEN_AT = datetime(2026, 12, 12, 10, 0, tzinfo=MANILA)
+
+
+class _MorningClock:
+    def __init__(self, start):
+        self._start = start
+        self._wall = datetime.now(MANILA)
+
+    def __call__(self, _db):
+        return self._start + (datetime.now(MANILA) - self._wall)
+
+
+@pytest.fixture(autouse=True)
+def _open_library_clock(monkeypatch):
+    clock = _MorningClock(OPEN_AT)
+    monkeypatch.setattr("app.services.attendance_scans.attendance_now", clock)
+    monkeypatch.setattr("app.services.attendance_close.attendance_now", clock)
 
 
 class FakeKoha:
@@ -211,7 +230,7 @@ def test_expired_patron_can_check_out_but_cannot_check_in(db, monkeypatch):
 
 def test_one_hundred_twenty_first_scan_does_not_call_koha(db):
     device = _device(db)
-    now = db.execute(text("SELECT clock_timestamp()")).scalar_one()
+    now = OPEN_AT
     for index in range(120):
         db.add(
             AttendanceScanReceipt(
@@ -230,9 +249,6 @@ def test_one_hundred_twenty_first_scan_does_not_call_koha(db):
     with pytest.raises(ScanRateLimited):
         submit_scan(db, device=device, cardnumber="S-100", idempotency_key=uuid.uuid4(), client=Boom())
     assert db.query(AttendanceVisit).count() == 0
-
-
-MANILA = ZoneInfo("Asia/Manila")
 
 
 def test_scan_at_five_pm_returns_library_closed(db, monkeypatch):
@@ -313,3 +329,63 @@ def test_library_closed_debounce_and_replay_write_no_visit(db, monkeypatch):
     assert first == replay == second == "library_closed"
     assert db.query(AttendanceVisit).count() == 0
     assert db.query(AttendanceScanReceipt).count() == 2
+
+
+def test_submit_scan_relocks_after_close_due_visits(db, monkeypatch):
+    device = _device(db, device_code="college-relock")
+    events = []
+    real_lock = attendance_scans._lock
+    real_close = attendance_scans._close_due_visits
+
+    def lock(session, name):
+        events.append(("lock", name))
+        return real_lock(session, name)
+
+    def close(session):
+        events.append(("close",))
+        return real_close(session)
+
+    monkeypatch.setattr(attendance_scans, "_lock", lock)
+    monkeypatch.setattr(attendance_scans, "_close_due_visits", close)
+    key = uuid.uuid4()
+    result = submit_scan(
+        db,
+        device=device,
+        cardnumber="S-100",
+        idempotency_key=key,
+        client=FakeKoha([{"patron_id": 8, "firstname": "Ada", "surname": "Cruz"}]),
+    )
+    assert result == "checked_in"
+    close_at = events.index(("close",))
+    assert ("lock", f"scan:{key}") in events[close_at + 1 :]
+
+
+def test_receipt_written_while_closer_runs_is_returned(db, monkeypatch):
+    device = _device(db, device_code="college-closer-receipt")
+    key = uuid.uuid4()
+    real_close = attendance_scans._close_due_visits
+
+    def close_then_receipt(session):
+        real_close(session)
+        session.add(
+            AttendanceScanReceipt(
+                idempotency_key=key,
+                device_id=device.id,
+                result="unable",
+                koha_patron_id="8",
+                created_at=OPEN_AT,
+            )
+        )
+        session.commit()
+
+    monkeypatch.setattr(attendance_scans, "_close_due_visits", close_then_receipt)
+    result = submit_scan(
+        db,
+        device=device,
+        cardnumber="S-100",
+        idempotency_key=key,
+        client=FakeKoha([{"patron_id": 8, "firstname": "Ada", "surname": "Cruz"}]),
+    )
+    assert result == "unable"
+    assert db.query(AttendanceVisit).count() == 0
+    assert db.query(AttendanceScanReceipt).count() == 1

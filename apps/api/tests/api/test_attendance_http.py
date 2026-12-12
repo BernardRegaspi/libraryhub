@@ -2,6 +2,8 @@ import uuid
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
+import pytest
+
 from app.core.config import get_settings
 from app.integrations.koha.exceptions import KohaError
 from app.models.attendance import AttendanceDevice, AttendanceVisit
@@ -11,6 +13,24 @@ from app.services.attendance_scans import submit_scan
 from tests.api.test_auth import add_user, csrf_headers, establish_session
 
 PASSWORD = "local-secret"
+MANILA = ZoneInfo("Asia/Manila")
+OPEN_AT = datetime(2026, 12, 12, 10, 0, tzinfo=MANILA)
+
+
+class _MorningClock:
+    def __init__(self, start):
+        self._start = start
+        self._wall = datetime.now(MANILA)
+
+    def __call__(self, _db):
+        return self._start + (datetime.now(MANILA) - self._wall)
+
+
+@pytest.fixture(autouse=True)
+def _open_library_clock(monkeypatch):
+    clock = _MorningClock(OPEN_AT)
+    monkeypatch.setattr("app.services.attendance_scans.attendance_now", clock)
+    monkeypatch.setattr("app.services.attendance_close.attendance_now", clock)
 
 
 class FakeKoha:
@@ -211,7 +231,7 @@ def test_unable_scan_omits_patron_label(auth_client, db, monkeypatch):
 
 def test_scan_at_five_pm_returns_library_closed_and_keeps_kiosk(auth_client, db, monkeypatch):
     headers = _kiosk(auth_client, db)
-    now = datetime(2026, 12, 12, 17, 0, tzinfo=ZoneInfo("Asia/Manila"))
+    now = datetime(2026, 12, 12, 17, 0, tzinfo=MANILA)
     monkeypatch.setattr("app.services.attendance_scans.attendance_now", lambda _db: now)
     monkeypatch.setattr("app.services.attendance_close.attendance_now", lambda _db: now)
     monkeypatch.setattr(

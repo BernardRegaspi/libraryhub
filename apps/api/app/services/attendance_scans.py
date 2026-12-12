@@ -299,6 +299,10 @@ def submit_scan(
         return existing.result
 
     _close_due_visits(db)
+    _lock(db, f"scan:{idempotency_key}")
+    existing = _receipt_for(db, idempotency_key)
+    if existing is not None:
+        return existing.result
     now = attendance_now(db)
 
     try:
@@ -330,6 +334,11 @@ def submit_scan(
 
     if library_is_closed(now):
         _close_due_visits(db)
+        _lock(db, f"scan:{idempotency_key}")
+        existing = _receipt_for(db, idempotency_key)
+        if existing is not None:
+            return existing.result
+        now = attendance_now(db)
         visit = _open_visit(db, patron.koha_patron_id)
         db.add(
             AttendanceScanReceipt(
