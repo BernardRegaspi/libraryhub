@@ -210,11 +210,28 @@ test("an ID typed during a scan is sent when the response arrives", async ({ pag
   expect(bodies[0]?.idempotency_key).not.toBe(bodies[1]?.idempotency_key);
 });
 
+test("a closed library scan shows the automatic logout sentences", async ({ page }) => {
+  await activeStation(page);
+  await page.route("**/api/v1/attendance/scans", (route) =>
+    route.fulfill({ json: { result: "library_closed" } }),
+  );
+  await page.goto("/attendance/station");
+  await page.getByLabel("Card number").fill("S-100");
+  await page.getByRole("button", { name: "Record my visit" }).click();
+  await expect(page.getByText("The library is closed.", { exact: true })).toBeVisible();
+  await expect(
+    page.getByText(
+      "Students and faculty were logged out automatically. Please see library staff if you need help.",
+    ),
+  ).toBeVisible();
+  await expect(page.getByRole("button", { name: "Staff" })).toBeVisible();
+});
+
 test("the clock shows local hours, minutes, and seconds", async ({ page }) => {
   await activeStation(page);
   await page.goto("/attendance/station");
   const clock = page.getByTestId("station-clock");
-  await expect(clock).toHaveText(/^\d{2}:\d{2}:\d{2}$/);
+  await expect(clock).toHaveText(/^\d{1,2}:\d{2}:\d{2} (AM|PM)$/);
   const first = (await clock.textContent()) ?? "";
   await expect(clock).not.toHaveText(first, { timeout: 2500 });
 });
