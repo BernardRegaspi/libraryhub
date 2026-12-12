@@ -10,6 +10,7 @@ from app.models.attendance import (
     AttendanceEvent,
     AttendanceException,
     AttendanceScanReceipt,
+    AttendanceSessionLimit,
     AttendanceVisit,
 )
 from app.models.identity import AuditLog, LibraryDepartment
@@ -31,6 +32,11 @@ class FakeKoha:
         return self._rows
 
 
+class GroupKoha(FakeKoha):
+    def list_patron_categories(self):
+        return [{"patron_category_id": "ST", "name": "Student"}]
+
+
 def _device(db, code="COLLEGE", device_code="college-front"):
     department = db.query(LibraryDepartment).filter_by(code=code).one()
     device = AttendanceDevice(
@@ -43,6 +49,36 @@ def _device(db, code="COLLEGE", device_code="college-front"):
     db.add(device)
     db.commit()
     return device
+
+
+def test_check_in_stores_the_student_limit(db):
+    device = _device(db, device_code="college-limit")
+    row = db.query(AttendanceSessionLimit).filter_by(group_key="student").one()
+    row.limit_hours = 4
+    db.commit()
+    submit_scan(
+        db,
+        device=device,
+        cardnumber="S-100",
+        idempotency_key=uuid.uuid4(),
+        client=GroupKoha(
+            [
+                {
+                    "patron_id": 8,
+                    "firstname": "Ada",
+                    "surname": "Cruz",
+                    "category_id": "ST",
+                }
+            ]
+        ),
+    )
+    visit = db.query(AttendanceVisit).one()
+    assert visit.patron_group == "student"
+    assert visit.session_limit_hours == 4
+    row.limit_hours = 5
+    db.commit()
+    db.refresh(visit)
+    assert visit.session_limit_hours == 4
 
 
 def test_first_submit_checks_in_once(db):

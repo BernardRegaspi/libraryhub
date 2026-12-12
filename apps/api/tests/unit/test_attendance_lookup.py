@@ -25,6 +25,7 @@ def test_one_active_patron_hides_the_card_number():
                     "firstname": "Ada",
                     "surname": "Cruz",
                     "cardnumber": "S-100",
+                    "category_id": "ST",
                     "expired": False,
                     "restricted": False,
                 }
@@ -35,6 +36,7 @@ def test_one_active_patron_hides_the_card_number():
     assert patron.koha_patron_id == "8"
     assert patron.patron_label == "Ada Cruz"
     assert patron.status == "active"
+    assert patron.category_id == "ST"
     assert "S-100" not in repr(patron)
 
 

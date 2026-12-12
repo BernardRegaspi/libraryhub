@@ -17,6 +17,7 @@ from app.models.attendance import (
     AttendanceVisit,
 )
 from app.models.identity import AuditLog
+from app.services.attendance_groups import limit_hours_for, patron_group_for
 from app.services.attendance_lookup import (
     AttendanceLookupError,
     ResolvedPatron,
@@ -156,7 +157,10 @@ def _check_in(
     patron: ResolvedPatron,
     idempotency_key: uuid.UUID,
     now: datetime,
+    client,
 ) -> None:
+    group = patron_group_for(client, patron.category_id)
+    limit = limit_hours_for(db, group)
     visit = AttendanceVisit(
         koha_patron_id=patron.koha_patron_id,
         patron_label=patron.patron_label,
@@ -165,6 +169,8 @@ def _check_in(
         check_in_device_id=device.id,
         check_in_at=now,
         visit_status="active",
+        patron_group=group,
+        session_limit_hours=limit,
     )
     db.add(visit)
     db.flush()
@@ -326,6 +332,7 @@ def submit_scan(
                 patron=patron,
                 idempotency_key=idempotency_key,
                 now=now,
+                client=client,
             )
         except IntegrityError as exc:
             db.rollback()

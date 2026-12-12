@@ -19,6 +19,7 @@ class ResolvedPatron:
     koha_patron_id: str
     patron_label: str | None
     status: str
+    category_id: str | None
 
 
 def _patron_label(row: dict) -> str | None:
@@ -64,8 +65,11 @@ def resolve_cardnumber(client, cardnumber: str) -> ResolvedPatron:
         raise AttendanceLookupError("ambiguous")
 
     row = rows[0]
+    category = row.get("category_id")
+    category_id = str(category).strip() if category is not None and str(category).strip() else None
     return ResolvedPatron(
         koha_patron_id=str(row["patron_id"]),
         patron_label=_patron_label(row),
         status=_patron_status(row),
+        category_id=category_id,
     )
