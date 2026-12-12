@@ -1,6 +1,13 @@
 "use client";
 
-import { type ReactNode, useMemo, useState } from "react";
+import Link from "next/link";
+import {
+  type KeyboardEvent,
+  type ReactNode,
+  useEffect,
+  useMemo,
+  useState,
+} from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Bar, BarChart, XAxis, YAxis } from "recharts";
 
@@ -29,6 +36,12 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetTitle,
+} from "@/components/ui/sheet";
+import {
   Table,
   TableBody,
   TableCell,
@@ -38,19 +51,121 @@ import {
 } from "@/components/ui/table";
 import {
   fetchAnalyticsCharts,
+  fetchAnalyticsRankings,
+  fetchAnalyticsRecords,
+  fetchAnalyticsStudent,
   fetchAnalyticsSummary,
   type AnalyticsCharts,
+  type AnalyticsRankingRow,
+  type AnalyticsRecordItem,
+  type AnalyticsStudent,
 } from "@/lib/attendance/analytics-api";
 import {
   ANALYTICS_PRESET_OPTIONS,
   analyticsQuery,
   type AnalyticsPreset,
 } from "@/lib/attendance/analytics-range";
-import { formatAttendanceTimestamp } from "@/lib/attendance/format";
+import {
+  formatAttendanceTimestamp,
+  formatElapsed,
+  visitDisplayName,
+} from "@/lib/attendance/format";
 
 type VisitorStatisticsProps = {
   permissions: string[];
 };
+
+const RECORDS_VIEW_PERMISSION = "attendance.records.view";
+
+type RankingGroup = "student" | "faculty_staff";
+
+type RecordsStatus =
+  | "all"
+  | "active"
+  | "completed"
+  | "needs_review"
+  | "corrected";
+
+const GROUP_OPTIONS: { value: RankingGroup; label: string }[] = [
+  { value: "student", label: "Students" },
+  { value: "faculty_staff", label: "Faculty / staff" },
+];
+
+const STATUS_OPTIONS: { value: RecordsStatus; label: string }[] = [
+  { value: "all", label: "All statuses" },
+  { value: "active", label: "Active" },
+  { value: "completed", label: "Completed" },
+  { value: "needs_review", label: "Needs review" },
+  { value: "corrected", label: "Corrected" },
+];
+
+const VISIT_STATUS_LABELS: Record<string, string> = {
+  active: "Active",
+  completed: "Completed",
+  needs_review: "Needs review",
+  corrected: "Corrected",
+};
+
+function formatHoursValue(value: number): string {
+  return value.toLocaleString(undefined, { maximumFractionDigits: 2 });
+}
+
+function appendAnalyticsParams(
+  baseQuery: string,
+  extra: Record<string, string | undefined>,
+): string {
+  const params = new URLSearchParams(baseQuery);
+  for (const [key, raw] of Object.entries(extra)) {
+    const value = raw?.trim();
+    if (value) {
+      params.set(key, value);
+    }
+  }
+  return params.toString();
+}
+
+function formatDurationSeconds(seconds: number): string {
+  const hours = Math.floor(seconds / 3_600);
+  const minutes = Math.floor((seconds % 3_600) / 60);
+  if (hours > 0) {
+    return `${hours}h ${minutes}m`;
+  }
+  return `${minutes}m`;
+}
+
+function visitDurationLabel(
+  item: AnalyticsRecordItem,
+  nowMs: number,
+): string {
+  if (item.duration_kind === "open") {
+    return `${formatElapsed(item.check_in_at, nowMs)} Open`;
+  }
+  if (
+    item.duration_kind === "completed" &&
+    item.duration_seconds !== null
+  ) {
+    return formatDurationSeconds(item.duration_seconds);
+  }
+  return "—";
+}
+
+function StaleBadge() {
+  return (
+    <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-xs font-medium text-amber-800 dark:text-amber-300">
+      Stale
+    </span>
+  );
+}
+
+function activateRowKeyboard(
+  event: KeyboardEvent<HTMLTableRowElement>,
+  action: () => void,
+) {
+  if (event.key === "Enter" || event.key === " ") {
+    event.preventDefault();
+    action();
+  }
+}
 
 const HOUR_CHART_CONFIG = {
   check_ins: { label: "Check-ins", color: "var(--chart-1)" },
@@ -179,13 +294,32 @@ function ChartSection({
   );
 }
 
-export function VisitorStatistics({ permissions: _permissions }: VisitorStatisticsProps) {
-  void _permissions;
+export function VisitorStatistics({ permissions }: VisitorStatisticsProps) {
+  const canViewRecords = permissions.includes(RECORDS_VIEW_PERMISSION);
 
   const [preset, setPreset] = useState<AnalyticsPreset>("today");
   const [customStart, setCustomStart] = useState("");
   const [customEnd, setCustomEnd] = useState("");
   const [location, setLocation] = useState("all");
+  const [rankingGroup, setRankingGroup] = useState<RankingGroup>("student");
+  const [recordsStatus, setRecordsStatus] = useState<RecordsStatus>("all");
+  const [recordsSearch, setRecordsSearch] = useState("");
+  const [recordsPage, setRecordsPage] = useState(1);
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const [selectedPatronId, setSelectedPatronId] = useState<string | null>(null);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  useEffect(() => {
+    if (!canViewRecords) {
+      return;
+    }
+    const timer = window.setInterval(() => setNowMs(Date.now()), 60_000);
+    return () => window.clearInterval(timer);
+  }, [canViewRecords]);
+
+  useEffect(() => {
+    setRecordsPage(1);
+  }, [preset, customStart, customEnd, location]);
 
   const queryString = useMemo(
     () =>
@@ -196,6 +330,32 @@ export function VisitorStatistics({ permissions: _permissions }: VisitorStatisti
         location,
       }),
     [preset, customStart, customEnd, location],
+  );
+
+  const rankingsQueryString = useMemo(
+    () =>
+      appendAnalyticsParams(queryString, {
+        group: rankingGroup,
+      }),
+    [queryString, rankingGroup],
+  );
+
+  const recordsQueryString = useMemo(
+    () =>
+      appendAnalyticsParams(queryString, {
+        status: recordsStatus === "all" ? undefined : recordsStatus,
+        q: recordsSearch.trim() || undefined,
+        page: String(recordsPage),
+      }),
+    [queryString, recordsStatus, recordsSearch, recordsPage],
+  );
+
+  const studentQueryString = useMemo(
+    () =>
+      appendAnalyticsParams(queryString, {
+        status: recordsStatus === "all" ? undefined : recordsStatus,
+      }),
+    [queryString, recordsStatus],
   );
 
   const summaryQuery = useQuery({
@@ -209,6 +369,36 @@ export function VisitorStatistics({ permissions: _permissions }: VisitorStatisti
     queryKey: ["attendance", "analytics", "charts", queryString],
     queryFn: () => fetchAnalyticsCharts(queryString),
     placeholderData: (previous) => previous,
+    retry: false,
+  });
+
+  const rankingsQuery = useQuery({
+    queryKey: ["attendance", "analytics", "rankings", rankingsQueryString],
+    queryFn: () => fetchAnalyticsRankings(rankingsQueryString),
+    enabled: canViewRecords,
+    placeholderData: (previous) => previous,
+    retry: false,
+  });
+
+  const recordsQuery = useQuery({
+    queryKey: ["attendance", "analytics", "records", recordsQueryString],
+    queryFn: () => fetchAnalyticsRecords(recordsQueryString),
+    enabled: canViewRecords,
+    placeholderData: (previous) => previous,
+    retry: false,
+  });
+
+  const studentQuery = useQuery({
+    queryKey: [
+      "attendance",
+      "analytics",
+      "student",
+      selectedPatronId,
+      studentQueryString,
+    ],
+    queryFn: () =>
+      fetchAnalyticsStudent(selectedPatronId!, studentQueryString),
+    enabled: canViewRecords && sheetOpen && selectedPatronId !== null,
     retry: false,
   });
 
@@ -227,6 +417,46 @@ export function VisitorStatistics({ permissions: _permissions }: VisitorStatisti
     chartsQuery.isPending || chartsQuery.isPlaceholderData;
   const chartsError = chartsQuery.isError ? chartsQuery.error : null;
   const chartsEmpty = charts?.empty ?? false;
+
+  const rankings = rankingsQuery.isPlaceholderData
+    ? undefined
+    : rankingsQuery.data;
+  const rankingsLoading =
+    rankingsQuery.isPending || rankingsQuery.isPlaceholderData;
+  const rankingsError = rankingsQuery.isError ? rankingsQuery.error : null;
+
+  const records = recordsQuery.isPlaceholderData ? undefined : recordsQuery.data;
+  const recordsLoading =
+    recordsQuery.isPending || recordsQuery.isPlaceholderData;
+  const recordsError = recordsQuery.isError ? recordsQuery.error : null;
+  const recordsEmpty =
+    records !== undefined && records.total === 0 && !recordsLoading;
+
+  const student = studentQuery.data;
+  const studentLoading = studentQuery.isPending;
+  const studentError = studentQuery.isError ? studentQuery.error : null;
+
+  const openStudentSheet = (patronId: string) => {
+    setSelectedPatronId(patronId);
+    setSheetOpen(true);
+  };
+
+  const recordsTotalPages =
+    records && records.per_page > 0
+      ? Math.max(1, Math.ceil(records.total / records.per_page))
+      : 1;
+
+  const sheetTitle = selectedPatronId
+    ? visitDisplayName(
+        student?.patron_label ?? rankings?.most_visits.find(
+          (row) => row.koha_patron_id === selectedPatronId,
+        )?.patron_label ??
+          records?.items.find(
+            (row) => row.koha_patron_id === selectedPatronId,
+          )?.patron_label,
+        selectedPatronId,
+      )
+    : "";
 
   return (
     <>
@@ -548,6 +778,231 @@ export function VisitorStatistics({ permissions: _permissions }: VisitorStatisti
             }
           />
         </div>
+
+        {canViewRecords ? (
+          <>
+            <Card>
+              <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+                <div className="flex min-w-0 flex-col gap-1">
+                  <label
+                    htmlFor="analytics-ranking-group"
+                    className="text-xs font-medium text-muted-foreground"
+                  >
+                    Group
+                  </label>
+                  <Select
+                    value={rankingGroup}
+                    onValueChange={(value) => {
+                      if (value == null) {
+                        return;
+                      }
+                      setRankingGroup(value as RankingGroup);
+                    }}
+                  >
+                    <SelectTrigger
+                      id="analytics-ranking-group"
+                      className="h-9 w-full min-w-0 text-sm sm:w-52"
+                    >
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {GROUP_OPTIONS.map((option) => (
+                        <SelectItem key={option.value} value={option.value}>
+                          {option.label}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+              </CardHeader>
+              <CardContent className="flex flex-col gap-4">
+                {rankings?.omitted_older_visits ? (
+                  <p className="text-sm text-muted-foreground">
+                    Older visits were left out because Koha could not classify
+                    them.
+                  </p>
+                ) : null}
+                {rankingsError && !rankings ? (
+                  <ErrorRetry
+                    error={rankingsError}
+                    onRetry={() => void rankingsQuery.refetch()}
+                  />
+                ) : (
+                  <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+                    <RankingsTable
+                      title="Most visits"
+                      loading={rankingsLoading}
+                      empty={
+                        rankings !== undefined &&
+                        rankings.most_visits.length === 0
+                      }
+                      rows={rankings?.most_visits ?? []}
+                      columns="visits_first"
+                      onSelectRow={(row) =>
+                        openStudentSheet(row.koha_patron_id)
+                      }
+                    />
+                    <RankingsTable
+                      title="Most completed hours"
+                      loading={rankingsLoading}
+                      empty={
+                        rankings !== undefined &&
+                        rankings.most_hours.length === 0
+                      }
+                      rows={rankings?.most_hours ?? []}
+                      columns="hours_first"
+                      onSelectRow={(row) =>
+                        openStudentSheet(row.koha_patron_id)
+                      }
+                    />
+                  </div>
+                )}
+                {rankingsError && rankings ? (
+                  <ErrorRetry
+                    error={rankingsError}
+                    onRetry={() => void rankingsQuery.refetch()}
+                  />
+                ) : null}
+              </CardContent>
+            </Card>
+
+            <Card>
+              <CardHeader>
+                <CardTitle>Records</CardTitle>
+              </CardHeader>
+              <CardContent className="flex flex-col gap-4">
+                <div className="flex min-w-0 flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-end">
+                  <div className="flex min-w-0 flex-col gap-1">
+                    <label
+                      htmlFor="analytics-records-status"
+                      className="text-xs font-medium text-muted-foreground"
+                    >
+                      Status
+                    </label>
+                    <Select
+                      value={recordsStatus}
+                      onValueChange={(value) => {
+                        if (value == null) {
+                          return;
+                        }
+                        setRecordsStatus(value as RecordsStatus);
+                        setRecordsPage(1);
+                      }}
+                    >
+                      <SelectTrigger
+                        id="analytics-records-status"
+                        className="h-9 w-full min-w-0 text-sm sm:w-44"
+                      >
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {STATUS_OPTIONS.map((option) => (
+                          <SelectItem key={option.value} value={option.value}>
+                            {option.label}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <div className="flex min-w-0 flex-col gap-1 sm:min-w-[12rem] sm:flex-1">
+                    <label
+                      htmlFor="analytics-records-search"
+                      className="text-xs font-medium text-muted-foreground"
+                    >
+                      Student
+                    </label>
+                    <Input
+                      id="analytics-records-search"
+                      className="h-9 w-full"
+                      value={recordsSearch}
+                      onChange={(event) => {
+                        setRecordsSearch(event.target.value);
+                        setRecordsPage(1);
+                      }}
+                    />
+                  </div>
+                </div>
+
+                {records?.as_of ? (
+                  <p className="text-xs text-muted-foreground">
+                    As of {formatAttendanceTimestamp(records.as_of)}
+                  </p>
+                ) : null}
+
+                {recordsLoading && !records ? (
+                  <LoadingText />
+                ) : recordsError && !records ? (
+                  <ErrorRetry
+                    error={recordsError}
+                    onRetry={() => void recordsQuery.refetch()}
+                  />
+                ) : recordsEmpty ? (
+                  <EmptyText />
+                ) : (
+                  <RecordsTable
+                    items={records?.items ?? []}
+                    nowMs={nowMs}
+                    onSelectRow={(item) => openStudentSheet(item.koha_patron_id)}
+                  />
+                )}
+
+                {recordsError && records ? (
+                  <ErrorRetry
+                    error={recordsError}
+                    onRetry={() => void recordsQuery.refetch()}
+                  />
+                ) : null}
+
+                {records && records.total > 0 ? (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={records.page <= 1 || recordsLoading}
+                      onClick={() =>
+                        setRecordsPage((page) => Math.max(1, page - 1))
+                      }
+                    >
+                      Previous
+                    </Button>
+                    <span className="text-sm text-muted-foreground">
+                      Page {records.page} of {recordsTotalPages}
+                    </span>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={
+                        records.page >= recordsTotalPages || recordsLoading
+                      }
+                      onClick={() => setRecordsPage((page) => page + 1)}
+                    >
+                      Next
+                    </Button>
+                  </div>
+                ) : null}
+              </CardContent>
+            </Card>
+
+            <StudentDetailSheet
+              open={sheetOpen}
+              onOpenChange={(open) => {
+                setSheetOpen(open);
+                if (!open) {
+                  setSelectedPatronId(null);
+                }
+              }}
+              title={sheetTitle}
+              patronId={selectedPatronId}
+              student={student}
+              loading={studentLoading}
+              error={studentError}
+              onRetry={() => void studentQuery.refetch()}
+              nowMs={nowMs}
+            />
+          </>
+        ) : null}
       </div>
     </>
   );
@@ -579,5 +1034,258 @@ function BucketTable({
         ))}
       </TableBody>
     </Table>
+  );
+}
+
+type RankingsTableProps = {
+  title: string;
+  loading: boolean;
+  empty: boolean;
+  rows: AnalyticsRankingRow[];
+  columns: "visits_first" | "hours_first";
+  onSelectRow: (row: AnalyticsRankingRow) => void;
+};
+
+function RankingsTable({
+  title,
+  loading,
+  empty,
+  rows,
+  columns,
+  onSelectRow,
+}: RankingsTableProps) {
+  return (
+    <div className="flex flex-col gap-3">
+      <h3 className="text-sm font-medium text-foreground">{title}</h3>
+      {loading ? (
+        <LoadingText />
+      ) : empty ? (
+        <EmptyText />
+      ) : (
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead>Rank</TableHead>
+              <TableHead>Name</TableHead>
+              <TableHead>Patron id</TableHead>
+              {columns === "visits_first" ? (
+                <>
+                  <TableHead>Visits</TableHead>
+                  <TableHead>Completed hours</TableHead>
+                </>
+              ) : (
+                <>
+                  <TableHead>Completed hours</TableHead>
+                  <TableHead>Visits</TableHead>
+                </>
+              )}
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {rows.map((row) => (
+              <TableRow
+                key={row.koha_patron_id}
+                tabIndex={0}
+                className="cursor-pointer hover:bg-muted/50 focus-visible:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+                onClick={() => onSelectRow(row)}
+                onKeyDown={(event) =>
+                  activateRowKeyboard(event, () => onSelectRow(row))
+                }
+              >
+                <TableCell>{row.rank}</TableCell>
+                <TableCell>
+                  {visitDisplayName(row.patron_label, row.koha_patron_id)}
+                </TableCell>
+                <TableCell>{row.koha_patron_id}</TableCell>
+                {columns === "visits_first" ? (
+                  <>
+                    <TableCell>{row.visit_count}</TableCell>
+                    <TableCell>{formatHoursValue(row.completed_hours)}</TableCell>
+                  </>
+                ) : (
+                  <>
+                    <TableCell>{formatHoursValue(row.completed_hours)}</TableCell>
+                    <TableCell>{row.visit_count}</TableCell>
+                  </>
+                )}
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      )}
+    </div>
+  );
+}
+
+type RecordsTableProps = {
+  items: AnalyticsRecordItem[];
+  nowMs: number;
+  onSelectRow?: (item: AnalyticsRecordItem) => void;
+};
+
+function RecordsTable({ items, nowMs, onSelectRow }: RecordsTableProps) {
+  const interactive = Boolean(onSelectRow);
+  return (
+    <div className="overflow-x-auto rounded-md border border-border">
+      <Table>
+        <TableHeader>
+          <TableRow>
+            <TableHead>Student</TableHead>
+            <TableHead>Patron id</TableHead>
+            <TableHead>Location</TableHead>
+            <TableHead>Check-in</TableHead>
+            <TableHead>Check-out</TableHead>
+            <TableHead>Duration</TableHead>
+            <TableHead>Status</TableHead>
+            <TableHead>Visits</TableHead>
+            <TableHead>Completed hours</TableHead>
+            <TableHead> </TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {items.map((item) => (
+            <TableRow
+              key={item.visit_id}
+              tabIndex={interactive ? 0 : undefined}
+              className={
+                interactive
+                  ? "cursor-pointer hover:bg-muted/50 focus-visible:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+                  : undefined
+              }
+              onClick={
+                interactive && onSelectRow
+                  ? () => onSelectRow(item)
+                  : undefined
+              }
+              onKeyDown={
+                interactive && onSelectRow
+                  ? (event) =>
+                      activateRowKeyboard(event, () => onSelectRow(item))
+                  : undefined
+              }
+            >
+              <TableCell className="font-medium">
+                {visitDisplayName(item.patron_label, item.koha_patron_id)}
+              </TableCell>
+              <TableCell>{item.koha_patron_id}</TableCell>
+              <TableCell>{item.location}</TableCell>
+              <TableCell>
+                {formatAttendanceTimestamp(item.check_in_at)}
+              </TableCell>
+              <TableCell>
+                {formatAttendanceTimestamp(item.check_out_at)}
+              </TableCell>
+              <TableCell>{visitDurationLabel(item, nowMs)}</TableCell>
+              <TableCell>
+                <span className="inline-flex flex-wrap items-center gap-2">
+                  {VISIT_STATUS_LABELS[item.visit_status] ?? item.visit_status}
+                  {item.stale ? <StaleBadge /> : null}
+                </span>
+              </TableCell>
+              <TableCell>{item.period_visit_count}</TableCell>
+              <TableCell>
+                {formatHoursValue(item.period_completed_hours)}
+              </TableCell>
+              <TableCell>
+                {item.stale ? (
+                  <Link
+                    href="/attendance?tab=exceptions"
+                    className="text-sm font-medium text-primary underline-offset-4 hover:underline"
+                    onClick={(event) => event.stopPropagation()}
+                  >
+                    Review on Attendance
+                  </Link>
+                ) : null}
+              </TableCell>
+            </TableRow>
+          ))}
+        </TableBody>
+      </Table>
+    </div>
+  );
+}
+
+type StudentDetailSheetProps = {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  title: string;
+  patronId: string | null;
+  student: AnalyticsStudent | undefined;
+  loading: boolean;
+  error: unknown;
+  onRetry: () => void;
+  nowMs: number;
+};
+
+function StudentDetailSheet({
+  open,
+  onOpenChange,
+  title,
+  patronId,
+  student,
+  loading,
+  error,
+  onRetry,
+  nowMs,
+}: StudentDetailSheetProps) {
+  return (
+    <Sheet open={open} onOpenChange={onOpenChange}>
+      <SheetContent className="w-full gap-0 overflow-y-auto sm:max-w-lg">
+        <div className="flex flex-col gap-1 pr-8">
+          <SheetTitle className="text-base">{title}</SheetTitle>
+          <SheetDescription>
+            Visit history for the selected filters.
+          </SheetDescription>
+        </div>
+        <div className="mt-6 flex flex-col gap-4">
+          {loading && !student ? (
+            <LoadingText />
+          ) : error && !student ? (
+            <ErrorRetry error={error} onRetry={onRetry} />
+          ) : student ? (
+            <>
+              <dl className="grid grid-cols-1 gap-3 text-sm sm:grid-cols-2">
+                <div>
+                  <dt className="text-muted-foreground">Patron id</dt>
+                  <dd className="font-medium tabular-nums text-foreground">
+                    {student.koha_patron_id}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-muted-foreground">Visits in range</dt>
+                  <dd className="font-medium tabular-nums text-foreground">
+                    {student.period_visit_count}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-muted-foreground">Completed hours</dt>
+                  <dd className="font-medium tabular-nums text-foreground">
+                    {formatHoursValue(student.period_completed_hours)}
+                  </dd>
+                </div>
+                {student.as_of ? (
+                  <div>
+                    <dt className="text-muted-foreground">As of</dt>
+                    <dd className="text-foreground">
+                      {formatAttendanceTimestamp(student.as_of)}
+                    </dd>
+                  </div>
+                ) : null}
+              </dl>
+              {student.visits.length === 0 ? (
+                <EmptyText />
+              ) : (
+                <RecordsTable items={student.visits} nowMs={nowMs} />
+              )}
+            </>
+          ) : patronId ? (
+            <LoadingText />
+          ) : null}
+          {error && student ? (
+            <ErrorRetry error={error} onRetry={onRetry} />
+          ) : null}
+        </div>
+      </SheetContent>
+    </Sheet>
   );
 }
