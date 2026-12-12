@@ -144,6 +144,25 @@ def test_invalid_custom_range_returns_422(auth_client, db):
     )
 
 
+def test_active_report_rejects_invalid_custom_range(auth_client, db):
+    _login(
+        auth_client,
+        db,
+        username="head",
+        role_name="Department Head",
+        department_code="COLLEGE",
+    )
+    response = auth_client.get(
+        "/api/v1/attendance/analytics/reports/active",
+        params={"preset": "custom", "start": "2026-12-12", "end": "2026-12-01"},
+    )
+    assert response.status_code == 422
+    assert response.json()["detail"]["code"] == "invalid_range"
+    assert response.json()["detail"]["message"] == (
+        "Choose a start date and an end date within 366 days."
+    )
+
+
 class FakeKoha:
     def __init__(self, patrons, categories, error=None):
         self.patrons = patrons

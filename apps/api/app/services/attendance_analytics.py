@@ -1158,6 +1158,8 @@ def load_report(
     summary: dict
     inclusion = _INCLUSION_IN_RANGE
 
+    range_start, range_end = resolve_range(preset, start, end, now)
+
     if report_id in {"active", "stale"}:
         inclusion = _INCLUSION_OPEN_NOW
         columns = [
@@ -1189,8 +1191,6 @@ def load_report(
             summary=summary,
             generated_at=generated_at,
         )
-
-    range_start, range_end = resolve_range(preset, start, end, now)
     visits = []
     if department_ids:
         visits = _visit_rows(
