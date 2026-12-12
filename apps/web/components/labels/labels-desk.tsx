@@ -5,11 +5,11 @@ import "@/app/(app)/labels/labels.css";
 
 import {
   useCallback,
-  useEffect,
   useLayoutEffect,
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react";
 import { createPortal } from "react-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -72,6 +72,18 @@ function copyTemplate(template: LabelTemplate): LabelTemplate {
   return { ...template };
 }
 
+function subscribePrintHost(): () => void {
+  return () => {};
+}
+
+function getPrintHostSnapshot(): HTMLElement | null {
+  return document.body;
+}
+
+function getPrintHostServerSnapshot(): null {
+  return null;
+}
+
 export function LabelsDesk({
   permissions,
   departmentId,
@@ -92,11 +104,11 @@ export function LabelsDesk({
   const [legendRules, setLegendRules] = useState<LabelRule[] | null>(null);
   const [legendPage, setLegendPage] = useState(false);
   const [printRoot, setPrintRoot] = useState<React.ReactNode>(null);
-  const [printHost, setPrintHost] = useState<HTMLElement | null>(null);
-
-  useEffect(() => {
-    setPrintHost(document.body);
-  }, []);
+  const printHost = useSyncExternalStore(
+    subscribePrintHost,
+    getPrintHostSnapshot,
+    getPrintHostServerSnapshot,
+  );
   const printRootReadyRef = useRef<null | (() => void)>(null);
   const [saveTemplateBusy, setSaveTemplateBusy] = useState(false);
   const [itemsQueryParams, setItemsQueryParams] =
