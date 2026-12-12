@@ -228,7 +228,7 @@ def test_labels_items_search_calls_koha_and_normalizes(auth_client, db, monkeypa
                         "item_id": 42,
                         "external_id": "COL-42",
                         "itemcallnumber": "CIR 570.72 R165 2025",
-                        "home_library_id": "UCL",
+                        "home_library_id": "COLLEGE",
                         "item_type_id": "BK",
                         "biblio": {
                             "title": "Research Methods",
@@ -261,7 +261,7 @@ def test_labels_items_search_calls_koha_and_normalizes(auth_client, db, monkeypa
     query = json.loads(captured["params"]["q"])
     assert query == {
         "-and": [
-            {"home_library_id": "UCL"},
+            {"home_library_id": "COLLEGE"},
             {
                 "-or": [
                     {"barcode": {"-like": "%COL%"}},
@@ -292,7 +292,7 @@ def test_labels_resolve_missing_ids(auth_client, db, monkeypatch):
                     {
                         "item_id": 1,
                         "external_id": "B-1",
-                        "home_library_id": "UCL",
+                        "home_library_id": "COLLEGE",
                         "item_type_id": "BK",
                         "biblio": {"title": "One"},
                     },
