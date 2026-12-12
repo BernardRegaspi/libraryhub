@@ -7,6 +7,7 @@ from sqlalchemy import (
     DateTime,
     ForeignKey,
     Index,
+    Integer,
     String,
     Text,
     func,
@@ -138,6 +139,14 @@ class AttendanceVisit(Base):
         ),
         Index("ix_attendance_visits_department_check_in", "department_id", "check_in_at"),
         Index("ix_attendance_visits_status_check_in", "visit_status", "check_in_at"),
+        CheckConstraint(
+            "patron_group is null or patron_group in ('student', 'faculty_staff')",
+            name="ck_attendance_visits_patron_group",
+        ),
+        CheckConstraint(
+            "session_limit_hours is null or session_limit_hours in (4, 5)",
+            name="ck_attendance_visits_session_limit_hours",
+        ),
         {"schema": _SCHEMA},
     )
 
@@ -166,6 +175,8 @@ class AttendanceVisit(Base):
     )
     check_in_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     check_out_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    patron_group: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    session_limit_hours: Mapped[int | None] = mapped_column(Integer, nullable=True)
     visit_status: Mapped[str] = mapped_column(String(32), nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
@@ -224,7 +235,7 @@ class AttendanceScanReceipt(Base):
     __tablename__ = "attendance_scan_receipts"
     __table_args__ = (
         CheckConstraint(
-            "result in ('checked_in', 'checked_out', 'unable')",
+            "result in ('checked_in', 'checked_out', 'unable', 'library_closed')",
             name="ck_attendance_scan_receipts_result",
         ),
         Index("ix_attendance_scan_receipts_device_created", "device_id", "created_at"),
@@ -253,6 +264,33 @@ class AttendanceScanReceipt(Base):
         DateTime(timezone=True),
         nullable=False,
         server_default=text("now()"),
+    )
+
+
+class AttendanceSessionLimit(Base):
+    __tablename__ = "attendance_session_limits"
+    __table_args__ = (
+        CheckConstraint(
+            "group_key in ('student', 'faculty_staff')",
+            name="ck_attendance_session_limits_group_key",
+        ),
+        CheckConstraint(
+            "limit_hours is null or limit_hours in (4, 5)",
+            name="ck_attendance_session_limits_limit_hours",
+        ),
+        {"schema": _SCHEMA},
+    )
+
+    group_key: Mapped[str] = mapped_column(String(32), primary_key=True)
+    limit_hours: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    updated_by: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey(f"{_SCHEMA}.app_users.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    updated_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
     )
 
 

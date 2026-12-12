@@ -43,6 +43,7 @@ def test_attendance_tables_and_open_visit_index(db):
         "attendance_scan_receipts",
         "attendance_exceptions",
         "attendance_corrections",
+        "attendance_session_limits",
     }
     index = db.execute(
         text("SELECT indexdef FROM pg_indexes WHERE indexname = 'uq_attendance_visits_one_open'")
@@ -72,3 +73,61 @@ def test_attendance_permission_grants(db):
     assert super_admin == CODES
     assert auditor == {"attendance.records.view"}
     assert student == set()
+
+
+def test_session_limit_rows_start_with_no_limit(db):
+    rows = {
+        row[0]: row[1]
+        for row in db.execute(
+            text(
+                "SELECT group_key, limit_hours FROM libraryhub.attendance_session_limits"
+            )
+        )
+    }
+    assert rows == {"student": None, "faculty_staff": None}
+
+
+def test_visit_limit_columns_exist(db):
+    columns = {
+        row[0]
+        for row in db.execute(
+            text(
+                "SELECT column_name FROM information_schema.columns "
+                "WHERE table_schema = 'libraryhub' AND table_name = 'attendance_visits'"
+            )
+        )
+    }
+    assert "patron_group" in columns
+    assert "session_limit_hours" in columns
+
+
+def test_scan_receipt_allows_library_closed(db):
+    check = db.execute(
+        text(
+            "SELECT pg_get_constraintdef(oid) FROM pg_constraint "
+            "WHERE conname = 'ck_attendance_scan_receipts_result'"
+        )
+    ).scalar_one()
+    assert "library_closed" in check
+
+
+def test_session_limit_permission_grants(db):
+    def granted(role_name: str) -> bool:
+        row = (
+            db.query(Permission.code)
+            .join(RolePermission, RolePermission.permission_id == Permission.id)
+            .join(Role, Role.id == RolePermission.role_id)
+            .filter(
+                Role.name == role_name,
+                Permission.code == "attendance.session_limits.manage",
+            )
+            .one_or_none()
+        )
+        return row is not None
+
+    assert granted("Library Administrator")
+    assert granted("Super Administrator")
+    assert not granted("Librarian")
+    assert not granted("Department Head")
+    assert not granted("Auditor")
+    assert not granted("Student")
