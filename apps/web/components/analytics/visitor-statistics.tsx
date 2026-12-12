@@ -217,7 +217,7 @@ export function VisitorStatistics({ permissions: _permissions }: VisitorStatisti
     : summaryQuery.data;
   const charts = chartsQuery.isPlaceholderData ? undefined : chartsQuery.data;
   const locations = summary?.locations ?? [];
-  const summaryEmpty =
+  const rangeSummaryEmpty =
     summary !== undefined && summary.total_visits === 0;
 
   const summaryLoading =
@@ -348,6 +348,8 @@ export function VisitorStatistics({ permissions: _permissions }: VisitorStatisti
           {SUMMARY_CARDS.map((card) => {
             const value = summary?.[card.key];
             const showValue = value !== undefined && !summaryLoading;
+            const showEmptyText =
+              card.key !== "active_students" && showValue && rangeSummaryEmpty;
             return (
               <Card key={card.key} className="p-4">
                 <p className="text-sm font-medium text-foreground">{card.title}</p>
@@ -367,7 +369,7 @@ export function VisitorStatistics({ permissions: _permissions }: VisitorStatisti
                       <p className="font-display text-3xl font-semibold tabular-nums tracking-tight text-foreground">
                         {card.format(value)}
                       </p>
-                      {summaryEmpty ? <EmptyText /> : null}
+                      {showEmptyText ? <EmptyText /> : null}
                     </div>
                   ) : (
                     <LoadingText />
