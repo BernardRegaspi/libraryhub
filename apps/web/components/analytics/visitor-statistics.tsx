@@ -61,6 +61,8 @@ import {
   type AnalyticsExportFormat,
   type AnalyticsRankingRow,
   type AnalyticsRecordItem,
+  analyticsReportSummaryEntries,
+  isAnalyticsReportPreviewEmpty,
   type AnalyticsReport,
   type AnalyticsStudent,
 } from "@/lib/attendance/analytics-api";
@@ -576,7 +578,9 @@ export function VisitorStatistics({ permissions }: VisitorStatisticsProps) {
     reportQuery.isPending || reportQuery.isPlaceholderData;
   const reportError = reportQuery.isError ? reportQuery.error : null;
   const reportEmpty =
-    report !== undefined && report.rows.length === 0 && !reportLoading;
+    report !== undefined &&
+    isAnalyticsReportPreviewEmpty(report) &&
+    !reportLoading;
 
   const reportOptions = useMemo(
     () => visibleReportOptions(canViewRecords),
@@ -1030,6 +1034,9 @@ export function VisitorStatistics({ permissions }: VisitorStatisticsProps) {
                 {reportMetadataLine(report)}
               </p>
             ) : null}
+            {report && !reportEmpty ? (
+              <ReportSummaryDetails report={report} />
+            ) : null}
             {reportLoading && !report ? (
               <LoadingText />
             ) : reportError && !report ? (
@@ -1280,6 +1287,25 @@ export function VisitorStatistics({ permissions }: VisitorStatisticsProps) {
         ) : null}
       </div>
     </>
+  );
+}
+
+function ReportSummaryDetails({ report }: { report: AnalyticsReport }) {
+  const entries = analyticsReportSummaryEntries(report);
+  if (entries.length === 0) {
+    return null;
+  }
+  return (
+    <dl className="grid grid-cols-1 gap-3 text-sm sm:grid-cols-2 lg:grid-cols-3">
+      {entries.map((entry) => (
+        <div key={entry.label}>
+          <dt className="text-muted-foreground">{entry.label}</dt>
+          <dd className="font-medium tabular-nums text-foreground">
+            {entry.value}
+          </dd>
+        </div>
+      ))}
+    </dl>
   );
 }
 

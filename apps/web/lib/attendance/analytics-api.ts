@@ -120,6 +120,17 @@ export function fetchAnalyticsStudent(
   );
 }
 
+export type AnalyticsPeakHoursReportSummary = {
+  peak_hour: number | null;
+  peak_date: string | null;
+  peak_weekday: string | null;
+};
+
+export type AnalyticsDurationReportSummary = {
+  average_hours: number | null;
+  median_hours: number | null;
+};
+
 export type AnalyticsReport = {
   report_id: string;
   title: string;
@@ -138,6 +149,116 @@ export type AnalyticsReport = {
   rows: Record<string, unknown>[];
   summary: Record<string, unknown>;
 };
+
+export type AnalyticsReportSummaryEntry = {
+  label: string;
+  value: string;
+};
+
+function readFiniteNumberOrNull(value: unknown): number | null {
+  if (value === null) {
+    return null;
+  }
+  if (typeof value === "number" && Number.isFinite(value)) {
+    return value;
+  }
+  return null;
+}
+
+function readStringOrNull(value: unknown): string | null {
+  if (value === null) {
+    return null;
+  }
+  if (typeof value === "string") {
+    return value;
+  }
+  return null;
+}
+
+function formatReportHoursValue(value: number): string {
+  return value.toLocaleString(undefined, { maximumFractionDigits: 2 });
+}
+
+export function peakHoursReportSummary(
+  summary: Record<string, unknown>,
+): AnalyticsPeakHoursReportSummary {
+  return {
+    peak_hour: readFiniteNumberOrNull(summary.peak_hour),
+    peak_date: readStringOrNull(summary.peak_date),
+    peak_weekday: readStringOrNull(summary.peak_weekday),
+  };
+}
+
+export function durationReportSummary(
+  summary: Record<string, unknown>,
+): AnalyticsDurationReportSummary {
+  return {
+    average_hours: readFiniteNumberOrNull(summary.average_hours),
+    median_hours: readFiniteNumberOrNull(summary.median_hours),
+  };
+}
+
+export function isDurationReportPreviewEmpty(report: AnalyticsReport): boolean {
+  if (report.report_id !== "duration") {
+    return false;
+  }
+  const summary = durationReportSummary(report.summary);
+  return summary.average_hours === null && summary.median_hours === null;
+}
+
+export function isAnalyticsReportPreviewEmpty(report: AnalyticsReport): boolean {
+  if (isDurationReportPreviewEmpty(report)) {
+    return true;
+  }
+  return report.rows.length === 0;
+}
+
+export function analyticsReportSummaryEntries(
+  report: AnalyticsReport,
+): AnalyticsReportSummaryEntry[] {
+  if (report.report_id === "peak_hours") {
+    const summary = peakHoursReportSummary(report.summary);
+    const entries: AnalyticsReportSummaryEntry[] = [];
+    if (summary.peak_hour !== null) {
+      entries.push({
+        label: "Peak hour",
+        value: String(summary.peak_hour),
+      });
+    }
+    if (summary.peak_date !== null) {
+      entries.push({
+        label: "Peak visiting day",
+        value: summary.peak_date,
+      });
+    }
+    if (summary.peak_weekday !== null) {
+      entries.push({
+        label: "Peak weekday",
+        value: summary.peak_weekday,
+      });
+    }
+    return entries;
+  }
+
+  if (report.report_id === "duration") {
+    const summary = durationReportSummary(report.summary);
+    if (summary.average_hours === null || summary.median_hours === null) {
+      return [];
+    }
+    return [
+      {
+        label: "Average duration",
+        value: `${formatReportHoursValue(summary.average_hours)} hours`,
+      },
+      {
+        label: "Median duration",
+        value: `${formatReportHoursValue(summary.median_hours)} hours`,
+      },
+    ];
+  }
+
+  return [];
+}
 
 export type AnalyticsExportFormat = "csv" | "xlsx";
 
