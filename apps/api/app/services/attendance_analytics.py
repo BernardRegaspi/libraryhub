@@ -6,6 +6,7 @@ from collections import defaultdict
 from datetime import date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
+import httpx
 from openpyxl import Workbook
 from sqlalchemy import or_
 from sqlalchemy.orm import Session
@@ -561,6 +562,7 @@ class KohaRankingsError(Exception):
 
 _KOHA_CANNOT_ANSWER: tuple[type[BaseException], ...] = (
     KohaError,
+    httpx.RequestError,
     json.JSONDecodeError,
     ValueError,
     TypeError,

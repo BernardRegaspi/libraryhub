@@ -3,6 +3,7 @@ import uuid
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
+import httpx
 import pytest
 
 from app.integrations.koha.exceptions import KohaError
@@ -340,6 +341,40 @@ def test_ranking_keeps_stored_rows_when_koha_categories_json_invalid(
             raise json.JSONDecodeError("Expecting value", "", 0)
 
     client = JsonBrokenCategories({}, [])
+    monkeypatch.setattr(
+        "app.api.routes.attendance_analytics.get_koha_client",
+        lambda: client,
+    )
+    _login(
+        auth_client,
+        db,
+        username="head",
+        role_name="Department Head",
+        department_code="COLLEGE",
+    )
+    response = auth_client.get(
+        "/api/v1/attendance/analytics/rankings",
+        params={"preset": "today", "group": "student"},
+    )
+    body = response.json()
+    assert response.status_code == 200
+    assert body["omitted_older_visits"] is True
+    assert [row["koha_patron_id"] for row in body["most_visits"]] == ["9"]
+
+
+def test_ranking_keeps_stored_rows_when_koha_categories_content_undecodable(
+    auth_client, db, monkeypatch
+):
+    college = _device(db, "COLLEGE", "Entrance")
+    _visit(db, college, koha_patron_id="9", patron_group="student")
+    _visit(db, college, koha_patron_id="12", patron_label="Older", patron_group=None)
+    db.commit()
+
+    class UndecodableCategories(FakeKoha):
+        def list_patron_categories(self):
+            raise httpx.DecodingError("Content decoding failed")
+
+    client = UndecodableCategories({}, [])
     monkeypatch.setattr(
         "app.api.routes.attendance_analytics.get_koha_client",
         lambda: client,
