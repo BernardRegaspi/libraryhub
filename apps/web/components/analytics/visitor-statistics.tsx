@@ -1234,14 +1234,15 @@ function StudentDetailSheet({
 }: StudentDetailSheetProps) {
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
-      <SheetContent className="w-full gap-0 overflow-y-auto sm:max-w-lg">
-        <div className="flex flex-col gap-1 pr-8">
-          <SheetTitle className="text-base">{title}</SheetTitle>
-          <SheetDescription>
-            Visit history for the selected filters.
-          </SheetDescription>
-        </div>
-        <div className="mt-6 flex flex-col gap-4">
+      <SheetContent className="w-full gap-0 overflow-y-auto p-5 sm:max-w-lg">
+        <div className="space-y-5">
+          <div className="flex flex-col gap-1 pr-8">
+            <SheetTitle className="text-base">{title}</SheetTitle>
+            <SheetDescription>
+              Visit history for the selected filters.
+            </SheetDescription>
+          </div>
+          <div className="flex flex-col gap-4">
           {loading && !student ? (
             <LoadingText />
           ) : error && !student ? (
@@ -1288,6 +1289,7 @@ function StudentDetailSheet({
           {error && student ? (
             <ErrorRetry error={error} onRetry={onRetry} />
           ) : null}
+          </div>
         </div>
       </SheetContent>
     </Sheet>
