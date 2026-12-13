@@ -518,7 +518,7 @@ test("empty charts keep the visitor chart titles", async ({ page }) => {
     page.getByText("Monthly visitors (12 months)", { exact: true }),
   ).toBeVisible();
   await expect(
-    page.getByText("Peak hours (weekday profile)", { exact: true }),
+    page.getByText("Peak hours", { exact: true }),
   ).toBeVisible();
   await expect(
     page.getByText("Visitors by department", { exact: true }),
@@ -529,7 +529,7 @@ test("empty charts keep the visitor chart titles", async ({ page }) => {
   const chartCards = page.locator('[data-slot="card"]').filter({
     has: page.locator('[data-slot="card-title"]').filter({
       hasText:
-        /^(Daily visitors \(last 30 days\)|Monthly visitors \(12 months\)|Peak hours \(weekday profile\)|Visitors by department)$/,
+        /^(Daily visitors \(last 30 days\)|Monthly visitors \(12 months\)|Peak hours|Visitors by department)$/,
     }),
   });
   await expect(chartCards.locator("table")).toHaveCount(0);

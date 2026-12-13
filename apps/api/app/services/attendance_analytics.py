@@ -564,11 +564,7 @@ def visitor_chart_payload(
         month_key = visit_date.replace(day=1)
         if month_key in monthly_counts:
             monthly_counts[month_key] += 1
-        if (
-            daily_start <= visit_date <= as_of
-            and check_in.weekday() < 5
-            and check_in.hour in peak_counts
-        ):
+        if daily_start <= visit_date <= as_of and check_in.hour in peak_counts:
             peak_counts[check_in.hour] += 1
         if daily_start <= visit_date <= as_of:
             department_id = visit.department_id

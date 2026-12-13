@@ -988,7 +988,7 @@ export function VisitorStatistics({ permissions }: VisitorStatisticsProps) {
           />
 
           <ChartSection
-            title="Peak hours (weekday profile)"
+            title="Peak hours"
             loading={chartsLoading}
             error={chartsError}
             empty={false}

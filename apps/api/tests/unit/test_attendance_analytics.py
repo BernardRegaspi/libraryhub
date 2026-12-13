@@ -174,7 +174,7 @@ def test_department_shares_sum_to_one_hundred():
     assert share_percents([0, 0]) == [0, 0]
 
 
-def test_visitor_charts_use_fixed_windows_and_weekday_peak_hours():
+def test_visitor_charts_use_fixed_windows_and_include_weekend_peak_hours():
     college = SimpleNamespace(
         id="college",
         code="COLLEGE",
@@ -216,7 +216,7 @@ def test_visitor_charts_use_fixed_windows_and_weekday_peak_hours():
     ]
     peak = {row["hour"]: row["visits"] for row in payload["peak_hours"]}
     assert peak[9] == 1
-    assert peak[15] == 0
+    assert peak[15] == 1
     assert payload["departments"] == [
         {
             "code": "COLLEGE",

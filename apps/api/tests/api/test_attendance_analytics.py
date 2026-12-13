@@ -692,7 +692,7 @@ def test_charts_count_a_visit_on_the_daily_and_department_series(auth_client, db
     assert body["departments"][0]["label"] == "College Library"
     assert body["departments"][0]["share"] == 100
     peak = {row["hour"]: row["visits"] for row in body["peak_hours"]}
-    assert peak[9] == 0
+    assert peak[9] == 1
 
 
 def test_department_pie_splits_college_visits_by_patron_library(
