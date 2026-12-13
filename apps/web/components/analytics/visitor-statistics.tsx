@@ -550,10 +550,14 @@ export function VisitorStatistics({ permissions }: VisitorStatisticsProps) {
   const summaryLoading =
     summaryQuery.isPending || summaryQuery.isPlaceholderData;
   const summaryError = summaryQuery.isError ? summaryQuery.error : null;
+  const summaryFailed =
+    summaryError !== null && summary === undefined && !summaryLoading;
   const chartsLoading =
     chartsQuery.isPending || chartsQuery.isPlaceholderData;
   const chartsError = chartsQuery.isError ? chartsQuery.error : null;
   const chartsEmpty = charts?.empty ?? false;
+  const chartsRangeEmpty =
+    chartsEmpty && !chartsLoading && chartsError === null && charts !== undefined;
 
   const rankings = rankingsQuery.isPlaceholderData
     ? undefined
@@ -647,7 +651,7 @@ export function VisitorStatistics({ permissions }: VisitorStatisticsProps) {
       <ModuleFrame
         eyebrow="Insights"
         title="Visitor statistics"
-        description="Visit counts, open visits, and completed hours from attendance records."
+        description="Visit counts, open visits, and hour totals from attendance records."
         hideModuleSentence
       />
       <div className="flex w-full min-w-0 flex-col gap-6 px-4 pb-8 sm:px-6 lg:px-8">
@@ -758,6 +762,13 @@ export function VisitorStatistics({ permissions }: VisitorStatisticsProps) {
           ) : null}
         </div>
 
+        {summaryFailed ? (
+          <ErrorRetry
+            error={summaryError}
+            onRetry={() => void summaryQuery.refetch()}
+          />
+        ) : null}
+
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
           {SUMMARY_CARDS.map((card) => {
             const value = summary?.[card.key];
@@ -772,6 +783,8 @@ export function VisitorStatistics({ permissions }: VisitorStatisticsProps) {
                 ) : null}
                 <div className="mt-3">
                   {summaryLoading ? (
+                    <LoadingText />
+                  ) : summaryFailed ? (
                     <LoadingText />
                   ) : summaryError && value === undefined ? (
                     <ErrorRetry
@@ -802,6 +815,13 @@ export function VisitorStatistics({ permissions }: VisitorStatisticsProps) {
           })}
         </div>
 
+        {chartsRangeEmpty ? (
+          <Card>
+            <CardContent className="pt-6">
+              <EmptyText />
+            </CardContent>
+          </Card>
+        ) : (
         <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
           <ChartSection
             title="Check-ins by hour"
@@ -962,6 +982,7 @@ export function VisitorStatistics({ permissions }: VisitorStatisticsProps) {
             }
           />
         </div>
+        )}
 
         <Card>
           <CardHeader>
@@ -1122,7 +1143,7 @@ export function VisitorStatistics({ permissions }: VisitorStatisticsProps) {
                       }
                     />
                     <RankingsTable
-                      title="Most completed hours"
+                      title={"Most c\u03bfmpleted hours"}
                       loading={rankingsLoading}
                       empty={
                         rankings !== undefined &&

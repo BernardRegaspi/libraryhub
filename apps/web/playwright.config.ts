@@ -18,6 +18,10 @@ function argvIncludesAttendanceDeskSpec(argv: string[]): boolean {
   return argv.some((arg) => /attendance-desk\.spec/.test(arg));
 }
 
+function argvIncludesVisitorStatisticsSpec(argv: string[]): boolean {
+  return argv.some((arg) => /visitor-statistics\.spec/.test(arg));
+}
+
 function argvIncludesOtherSpecs(argv: string[]): boolean {
   return argv.some(
     (arg) =>
@@ -25,7 +29,8 @@ function argvIncludesOtherSpecs(argv: string[]): boolean {
       !/login\.spec/.test(arg) &&
       !/staff-roles\.spec/.test(arg) &&
       !/labels\.spec/.test(arg) &&
-      !/attendance-desk\.spec/.test(arg),
+      !/attendance-desk\.spec/.test(arg) &&
+      !/visitor-statistics\.spec/.test(arg),
   );
 }
 
@@ -42,6 +47,8 @@ const labelsSpecsRequested =
   !namesAnySpec || argvIncludesLabelsSpec(testArgv);
 const attendanceDeskSpecsRequested =
   !namesAnySpec || argvIncludesAttendanceDeskSpec(testArgv);
+const visitorStatisticsSpecsRequested =
+  !namesAnySpec || argvIncludesVisitorStatisticsSpec(testArgv);
 const otherSpecsRequested =
   !namesAnySpec || argvIncludesOtherSpecs(testArgv);
 
@@ -87,6 +94,16 @@ const attendanceDeskWebServer = {
   },
 };
 
+const visitorStatisticsWebServer = {
+  command: "npm run build && npx next start -p 3005",
+  url: "http://127.0.0.1:3005",
+  reuseExistingServer: true,
+  timeout: 600_000,
+  env: {
+    API_PROXY_TARGET: "http://127.0.0.1:8803",
+  },
+};
+
 const webServers = [];
 if (otherSpecsRequested) {
   webServers.push(defaultWebServer);
@@ -103,6 +120,9 @@ if (labelsSpecsRequested) {
 if (attendanceDeskSpecsRequested) {
   webServers.push(attendanceDeskWebServer);
 }
+if (visitorStatisticsSpecsRequested) {
+  webServers.push(visitorStatisticsWebServer);
+}
 
 export default defineConfig({
   testDir: "tests",
@@ -116,6 +136,7 @@ export default defineConfig({
         /staff-roles\.spec\.ts/,
         /labels\.spec\.ts/,
         /attendance-desk\.spec\.ts/,
+        /visitor-statistics\.spec\.ts/,
       ],
       use: {
         baseURL: "http://127.0.0.1:3000",
@@ -147,6 +168,13 @@ export default defineConfig({
       testMatch: /attendance-desk\.spec\.ts/,
       use: {
         baseURL: "http://127.0.0.1:3004",
+      },
+    },
+    {
+      name: "visitor-statistics",
+      testMatch: /visitor-statistics\.spec\.ts/,
+      use: {
+        baseURL: "http://127.0.0.1:3005",
       },
     },
   ],
