@@ -375,6 +375,18 @@ test("visitor statistics link is hidden without analytics permission", async ({
   );
 });
 
+function summaryCardsSection(page: Page) {
+  return page.locator("div.grid").filter({
+    has: page.getByText("Active students", { exact: true }),
+  });
+}
+
+function reportsCard(page: Page) {
+  return page.locator('[data-slot="card"]').filter({
+    has: page.locator('[data-slot="card-title"]').filter({ hasText: /^Reports$/ }),
+  });
+}
+
 test("visitor statistics page shows the heading and four cards", async ({
   page,
 }) => {
@@ -383,34 +395,44 @@ test("visitor statistics page shows the heading and four cards", async ({
   await expect(
     page.getByRole("heading", { name: "Visitor statistics" }),
   ).toBeVisible();
-  await expect(page.getByText("Active students")).toBeVisible();
-  await expect(page.getByText("Total visits")).toBeVisible();
-  await expect(page.getByText("Unique visitors")).toBeVisible();
-  await expect(page.getByText("Completed hours")).toBeVisible();
+  const summaryCards = summaryCardsSection(page);
+  await expect(summaryCards.getByText("Active students")).toBeVisible();
+  await expect(summaryCards.getByText("Total visits")).toBeVisible();
+  await expect(summaryCards.getByText("Unique visitors")).toBeVisible();
+  await expect(summaryCards.getByText("Completed hours", { exact: true })).toBeVisible();
 });
 
 test("failed summary shows the attendance error and retry", async ({ page }) => {
   await setMode(page, "summary-fail");
   await page.goto("/analytics");
+  const summaryCards = summaryCardsSection(page);
+  const errorAlert = summaryCards.getByRole("alert").first();
+  await expect(errorAlert).toContainText("Attendance is unavailable. Try again.");
   await expect(
-    page.getByText("Attendance is unavailable. Try again."),
+    summaryCards.getByRole("button", { name: "Try again" }).first(),
   ).toBeVisible();
-  await expect(page.getByRole("button", { name: "Try again" })).toBeVisible();
+  await expect(page.getByText("Check-ins by hour", { exact: true })).toBeVisible();
 });
 
 test("empty charts show the empty range sentence", async ({ page }) => {
   await setMode(page, "charts-empty");
   await page.goto("/analytics");
-  await expect(page.getByText("No visits in this range.")).toBeVisible();
+  await expect(page.getByText("Check-ins by hour", { exact: true })).toBeVisible();
+  await expect(page.getByText("Visits by weekday", { exact: true })).toBeVisible();
+  await expect(
+    page.getByText("No visits in this range.", { exact: true }),
+  ).toHaveCount(4);
 });
 
 test("auditor preview hides download buttons", async ({ page }) => {
   await setMode(page, "auditor");
   await page.goto("/analytics");
-  await expect(page.getByRole("button", { name: "Download CSV" })).toHaveCount(
+  const reports = reportsCard(page);
+  await reports.scrollIntoViewIfNeeded();
+  await expect(reports.getByRole("button", { name: "Download CSV" })).toHaveCount(
     0,
   );
-  await expect(page.getByRole("button", { name: "Download Excel" })).toHaveCount(
+  await expect(reports.getByRole("button", { name: "Download Excel" })).toHaveCount(
     0,
   );
 });
