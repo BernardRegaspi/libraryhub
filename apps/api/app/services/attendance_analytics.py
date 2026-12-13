@@ -1,5 +1,6 @@
 import csv
 import io
+import json
 import uuid
 from collections import defaultdict
 from datetime import date, datetime, time, timedelta
@@ -558,6 +559,16 @@ class KohaRankingsError(Exception):
     pass
 
 
+_KOHA_CANNOT_ANSWER: tuple[type[BaseException], ...] = (
+    KohaError,
+    json.JSONDecodeError,
+    ValueError,
+    TypeError,
+    KeyError,
+    AttributeError,
+)
+
+
 class _CachedPatronCategoriesClient:
     def __init__(self, categories: list):
         self._categories = categories
@@ -880,7 +891,7 @@ def load_rankings(
     if needs_koha:
         try:
             categories = client.list_patron_categories()
-        except KohaError:
+        except _KOHA_CANNOT_ANSWER:
             omitted = True
             categories = None
 
