@@ -1,4 +1,6 @@
-import { fetchApi } from "@/lib/api";
+import { ApiError, fetchApi } from "@/lib/api";
+
+import type { AnalyticsPreset } from "./analytics-range";
 
 export type AnalyticsSummary = {
   as_of: string;
@@ -116,4 +118,125 @@ export function fetchAnalyticsStudent(
   return fetchApi<AnalyticsStudent>(
     `/attendance/analytics/students/${encodeURIComponent(patronId)}?${query}`,
   );
+}
+
+export type AnalyticsReport = {
+  report_id: string;
+  title: string;
+  source: string;
+  generated_at: string;
+  timezone: string;
+  filters: {
+    preset: string;
+    location: string | null;
+    start?: string;
+    end?: string;
+  };
+  inclusion: string;
+  freshness: string;
+  columns: string[];
+  rows: Record<string, unknown>[];
+  summary: Record<string, unknown>;
+};
+
+export type AnalyticsExportFormat = "csv" | "xlsx";
+
+export function fetchAnalyticsReport(
+  reportId: string,
+  query: string,
+): Promise<AnalyticsReport> {
+  return fetchApi<AnalyticsReport>(
+    `/attendance/analytics/reports/${encodeURIComponent(reportId)}?${query}`,
+  );
+}
+
+const CSRF_COOKIE = "libraryhub_csrf";
+
+function readCsrfCookie(): string | undefined {
+  if (typeof document === "undefined") {
+    return undefined;
+  }
+  const match = document.cookie.match(
+    new RegExp(`(?:^|; )${CSRF_COOKIE}=([^;]*)`),
+  );
+  if (!match) {
+    return undefined;
+  }
+  return decodeURIComponent(match[1]);
+}
+
+function parseContentDispositionFilename(disposition: string): string | undefined {
+  const match = disposition.match(/filename="([^"]+)"/);
+  return match?.[1];
+}
+
+export type AnalyticsExportInput = {
+  report_id: string;
+  format: AnalyticsExportFormat;
+  preset: AnalyticsPreset;
+  start?: string;
+  end?: string;
+  location?: string;
+};
+
+export async function exportAnalyticsReport(
+  input: AnalyticsExportInput,
+): Promise<{ blob: Blob; filename: string }> {
+  const body: Record<string, string> = {
+    report_id: input.report_id,
+    format: input.format,
+    preset: input.preset,
+  };
+  if (input.preset === "custom") {
+    if (input.start) {
+      body.start = input.start;
+    }
+    if (input.end) {
+      body.end = input.end;
+    }
+  }
+  const location = input.location?.trim();
+  if (location && location !== "all") {
+    body.location = location;
+  }
+
+  const accept =
+    input.format === "csv"
+      ? "text/csv"
+      : "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+
+  const csrf = readCsrfCookie();
+  const response = await fetch("/api/v1/attendance/analytics/exports", {
+    method: "POST",
+    headers: {
+      Accept: accept,
+      "Content-Type": "application/json",
+      ...(csrf ? { "X-CSRF-Token": csrf } : {}),
+    },
+    credentials: "include",
+    body: JSON.stringify(body),
+  });
+
+  if (!response.ok) {
+    let detail: { message?: string } | undefined;
+    const contentType = response.headers.get("content-type") ?? "";
+    if (contentType.includes("application/json")) {
+      try {
+        const parsed = (await response.json()) as {
+          detail?: { message?: string };
+        };
+        detail = parsed.detail;
+      } catch {
+        // Non-JSON error bodies are ignored.
+      }
+    }
+    throw new ApiError(response.status, detail);
+  }
+
+  const blob = await response.blob();
+  const disposition = response.headers.get("Content-Disposition") ?? "";
+  const filename =
+    parseContentDispositionFilename(disposition) ??
+    `attendance-${input.report_id}.${input.format}`;
+  return { blob, filename };
 }

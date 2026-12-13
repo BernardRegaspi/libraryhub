@@ -50,19 +50,24 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import {
+  exportAnalyticsReport,
   fetchAnalyticsCharts,
   fetchAnalyticsRankings,
   fetchAnalyticsRecords,
+  fetchAnalyticsReport,
   fetchAnalyticsStudent,
   fetchAnalyticsSummary,
   type AnalyticsCharts,
+  type AnalyticsExportFormat,
   type AnalyticsRankingRow,
   type AnalyticsRecordItem,
+  type AnalyticsReport,
   type AnalyticsStudent,
 } from "@/lib/attendance/analytics-api";
 import {
   ANALYTICS_PRESET_OPTIONS,
   analyticsQuery,
+  presetLabel,
   type AnalyticsPreset,
 } from "@/lib/attendance/analytics-range";
 import {
@@ -76,6 +81,116 @@ type VisitorStatisticsProps = {
 };
 
 const RECORDS_VIEW_PERMISSION = "attendance.records.view";
+const RECORDS_EXPORT_PERMISSION = "attendance.records.export";
+
+const REPORT_OPTIONS: { id: string; label: string }[] = [
+  { id: "daily", label: "Daily attendance" },
+  { id: "monthly", label: "Monthly attendance" },
+  { id: "peak_hours", label: "Peak visiting hours" },
+  { id: "breakdown", label: "Department or location attendance" },
+  { id: "active", label: "Active visits" },
+  { id: "stale", label: "Stale and unclosed visits" },
+  { id: "student_history", label: "Student attendance history" },
+  { id: "library_hours", label: "Total library hours" },
+  { id: "duration", label: "Average and median duration" },
+];
+
+const RECORDS_ONLY_REPORT_IDS = new Set([
+  "student_history",
+  "active",
+  "stale",
+]);
+
+const REPORT_COLUMN_LABELS: Record<string, string> = {
+  koha_patron_id: "Patron id",
+  patron_label: "Name",
+  unique_visitors: "Unique visitors",
+  completed_hours: "Completed hours",
+  check_ins: "Check-ins",
+  check_in_at: "Check-in",
+  check_out_at: "Check-out",
+  duration_seconds: "Duration",
+  elapsed_seconds: "Elapsed",
+  visit_status: "Status",
+  active_open: "Active open",
+};
+
+function visibleReportOptions(canViewRecords: boolean) {
+  return REPORT_OPTIONS.filter(
+    (option) =>
+      canViewRecords || !RECORDS_ONLY_REPORT_IDS.has(option.id),
+  );
+}
+
+function reportColumnLabel(key: string): string {
+  return (
+    REPORT_COLUMN_LABELS[key] ??
+    key
+      .split("_")
+      .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+      .join(" ")
+  );
+}
+
+function formatReportFilters(filters: AnalyticsReport["filters"]): string {
+  const preset =
+    filters.preset === "custom"
+      ? "Custom"
+      : presetLabel(filters.preset as AnalyticsPreset);
+  const parts = [`Preset ${preset.toLowerCase()}`];
+  if (filters.start) {
+    parts.push(`start ${filters.start}`);
+  }
+  if (filters.end) {
+    parts.push(`end ${filters.end}`);
+  }
+  parts.push(
+    filters.location ? `location ${filters.location}` : "all locations",
+  );
+  return parts.join(", ");
+}
+
+function reportMetadataLine(report: AnalyticsReport): string {
+  const segments = [
+    report.title,
+    report.source,
+    `Generated ${formatAttendanceTimestamp(report.generated_at)} ${report.timezone}`,
+    formatReportFilters(report.filters),
+    report.inclusion,
+  ];
+  if (report.freshness === "computed_at_generation") {
+    segments.push("Computed at generation time.");
+  }
+  return segments.join(". ");
+}
+
+function formatReportCell(column: string, value: unknown): string {
+  if (value === null || value === undefined) {
+    return "";
+  }
+  if (column === "check_in_at" || column === "check_out_at") {
+    return formatAttendanceTimestamp(String(value));
+  }
+  if (
+    (column === "duration_seconds" || column === "elapsed_seconds") &&
+    typeof value === "number"
+  ) {
+    return formatDurationSeconds(value);
+  }
+  if (column === "completed_hours" && typeof value === "number") {
+    return formatHoursValue(value);
+  }
+  if (column === "stale" && typeof value === "boolean") {
+    return value ? "Yes" : "No";
+  }
+  if (column === "visit_status" && typeof value === "string") {
+    return VISIT_STATUS_LABELS[value] ?? value;
+  }
+  if (typeof value === "number") {
+    return value.toLocaleString();
+  }
+  return String(value);
+}
 
 type RankingGroup = "student" | "faculty_staff";
 
@@ -296,6 +411,7 @@ function ChartSection({
 
 export function VisitorStatistics({ permissions }: VisitorStatisticsProps) {
   const canViewRecords = permissions.includes(RECORDS_VIEW_PERMISSION);
+  const canExportReports = permissions.includes(RECORDS_EXPORT_PERMISSION);
 
   const [preset, setPreset] = useState<AnalyticsPreset>("today");
   const [customStart, setCustomStart] = useState("");
@@ -309,6 +425,16 @@ export function VisitorStatistics({ permissions }: VisitorStatisticsProps) {
   const [selectedPatronId, setSelectedPatronId] = useState<string | null>(null);
   const [studentSheetFromRecords, setStudentSheetFromRecords] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const [reportId, setReportId] = useState("daily");
+  const [downloadError, setDownloadError] = useState<string | null>(null);
+  const [exportingFormat, setExportingFormat] =
+    useState<AnalyticsExportFormat | null>(null);
+
+  useEffect(() => {
+    if (!canViewRecords && RECORDS_ONLY_REPORT_IDS.has(reportId)) {
+      setReportId("daily");
+    }
+  }, [canViewRecords, reportId]);
 
   useEffect(() => {
     if (!canViewRecords) {
@@ -404,6 +530,13 @@ export function VisitorStatistics({ permissions }: VisitorStatisticsProps) {
     retry: false,
   });
 
+  const reportQuery = useQuery({
+    queryKey: ["attendance", "analytics", "report", reportId, queryString],
+    queryFn: () => fetchAnalyticsReport(reportId, queryString),
+    placeholderData: (previous) => previous,
+    retry: false,
+  });
+
   const summary = summaryQuery.isPlaceholderData
     ? undefined
     : summaryQuery.data;
@@ -437,6 +570,46 @@ export function VisitorStatistics({ permissions }: VisitorStatisticsProps) {
   const student = studentQuery.data;
   const studentLoading = studentQuery.isPending;
   const studentError = studentQuery.isError ? studentQuery.error : null;
+
+  const report = reportQuery.isPlaceholderData ? undefined : reportQuery.data;
+  const reportLoading =
+    reportQuery.isPending || reportQuery.isPlaceholderData;
+  const reportError = reportQuery.isError ? reportQuery.error : null;
+  const reportEmpty =
+    report !== undefined && report.rows.length === 0 && !reportLoading;
+
+  const reportOptions = useMemo(
+    () => visibleReportOptions(canViewRecords),
+    [canViewRecords],
+  );
+
+  const runReportExport = async (format: AnalyticsExportFormat) => {
+    if (!canExportReports || exportingFormat) {
+      return;
+    }
+    setExportingFormat(format);
+    setDownloadError(null);
+    try {
+      const { blob, filename } = await exportAnalyticsReport({
+        report_id: reportId,
+        format,
+        preset,
+        start: preset === "custom" ? customStart || undefined : undefined,
+        end: preset === "custom" ? customEnd || undefined : undefined,
+        location,
+      });
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = filename;
+      anchor.click();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      setDownloadError(apiErrorMessage(err));
+    } finally {
+      setExportingFormat(null);
+    }
+  };
 
   const openStudentSheet = (patronId: string, fromRecords: boolean) => {
     setStudentSheetFromRecords(fromRecords);
@@ -786,6 +959,98 @@ export function VisitorStatistics({ permissions }: VisitorStatisticsProps) {
           />
         </div>
 
+        <Card>
+          <CardHeader>
+            <CardTitle>Reports</CardTitle>
+          </CardHeader>
+          <CardContent className="flex flex-col gap-4">
+            <div className="flex min-w-0 flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-end">
+              <div className="flex min-w-0 flex-col gap-1 sm:min-w-[14rem] sm:flex-1">
+                <label
+                  htmlFor="analytics-report"
+                  className="text-xs font-medium text-muted-foreground"
+                >
+                  Report
+                </label>
+                <Select
+                  value={reportId}
+                  onValueChange={(value) => {
+                    if (value == null) {
+                      return;
+                    }
+                    setReportId(value);
+                    setDownloadError(null);
+                  }}
+                >
+                  <SelectTrigger
+                    id="analytics-report"
+                    className="h-9 w-full min-w-0 text-sm"
+                  >
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {reportOptions.map((option) => (
+                      <SelectItem key={option.id} value={option.id}>
+                        {option.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              {canExportReports ? (
+                <div className="flex flex-wrap gap-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={exportingFormat !== null}
+                    onClick={() => void runReportExport("csv")}
+                  >
+                    Download CSV
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={exportingFormat !== null}
+                    onClick={() => void runReportExport("xlsx")}
+                  >
+                    Download Excel
+                  </Button>
+                </div>
+              ) : null}
+            </div>
+            {downloadError ? (
+              <p className="text-sm text-destructive" role="alert">
+                {downloadError}
+              </p>
+            ) : null}
+            {report ? (
+              <p className="text-sm text-muted-foreground">
+                {reportMetadataLine(report)}
+              </p>
+            ) : null}
+            {reportLoading && !report ? (
+              <LoadingText />
+            ) : reportError && !report ? (
+              <ErrorRetry
+                error={reportError}
+                onRetry={() => void reportQuery.refetch()}
+              />
+            ) : reportEmpty ? (
+              <EmptyText />
+            ) : report ? (
+              <ReportPreviewTable report={report} />
+            ) : null}
+            {reportError && report ? (
+              <ErrorRetry
+                error={reportError}
+                onRetry={() => void reportQuery.refetch()}
+              />
+            ) : null}
+          </CardContent>
+        </Card>
+
         {canViewRecords ? (
           <>
             <Card>
@@ -1015,6 +1280,33 @@ export function VisitorStatistics({ permissions }: VisitorStatisticsProps) {
         ) : null}
       </div>
     </>
+  );
+}
+
+function ReportPreviewTable({ report }: { report: AnalyticsReport }) {
+  return (
+    <div className="overflow-x-auto rounded-md border border-border">
+      <Table>
+        <TableHeader>
+          <TableRow>
+            {report.columns.map((column) => (
+              <TableHead key={column}>{reportColumnLabel(column)}</TableHead>
+            ))}
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {report.rows.map((row, index) => (
+            <TableRow key={index}>
+              {report.columns.map((column) => (
+                <TableCell key={column}>
+                  {formatReportCell(column, row[column])}
+                </TableCell>
+              ))}
+            </TableRow>
+          ))}
+        </TableBody>
+      </Table>
+    </div>
   );
 }
 
