@@ -422,7 +422,27 @@ export function VisitorStatistics({ permissions }: VisitorStatisticsProps) {
   const [rankingGroup, setRankingGroup] = useState<RankingGroup>("student");
   const [recordsStatus, setRecordsStatus] = useState<RecordsStatus>("all");
   const [recordsSearch, setRecordsSearch] = useState("");
-  const [recordsPage, setRecordsPage] = useState(1);
+  const recordsFilterKey = useMemo(
+    () => `${preset}|${customStart}|${customEnd}|${location}`,
+    [preset, customStart, customEnd, location],
+  );
+  const [recordsPageByFilter, setRecordsPageByFilter] = useState({
+    key: recordsFilterKey,
+    page: 1,
+  });
+  const recordsPage =
+    recordsPageByFilter.key === recordsFilterKey
+      ? recordsPageByFilter.page
+      : 1;
+  const setRecordsPage = (page: number | ((current: number) => number)) => {
+    setRecordsPageByFilter((current) => {
+      const nextPage =
+        typeof page === "function"
+          ? page(current.key === recordsFilterKey ? current.page : 1)
+          : page;
+      return { key: recordsFilterKey, page: nextPage };
+    });
+  };
   const [sheetOpen, setSheetOpen] = useState(false);
   const [selectedPatronId, setSelectedPatronId] = useState<string | null>(null);
   const [studentSheetFromRecords, setStudentSheetFromRecords] = useState(false);
@@ -432,11 +452,10 @@ export function VisitorStatistics({ permissions }: VisitorStatisticsProps) {
   const [exportingFormat, setExportingFormat] =
     useState<AnalyticsExportFormat | null>(null);
 
-  useEffect(() => {
-    if (!canViewRecords && RECORDS_ONLY_REPORT_IDS.has(reportId)) {
-      setReportId("daily");
-    }
-  }, [canViewRecords, reportId]);
+  const activeReportId =
+    !canViewRecords && RECORDS_ONLY_REPORT_IDS.has(reportId)
+      ? "daily"
+      : reportId;
 
   useEffect(() => {
     if (!canViewRecords) {
@@ -445,10 +464,6 @@ export function VisitorStatistics({ permissions }: VisitorStatisticsProps) {
     const timer = window.setInterval(() => setNowMs(Date.now()), 60_000);
     return () => window.clearInterval(timer);
   }, [canViewRecords]);
-
-  useEffect(() => {
-    setRecordsPage(1);
-  }, [preset, customStart, customEnd, location]);
 
   const queryString = useMemo(
     () =>
@@ -533,8 +548,8 @@ export function VisitorStatistics({ permissions }: VisitorStatisticsProps) {
   });
 
   const reportQuery = useQuery({
-    queryKey: ["attendance", "analytics", "report", reportId, queryString],
-    queryFn: () => fetchAnalyticsReport(reportId, queryString),
+    queryKey: ["attendance", "analytics", "report", activeReportId, queryString],
+    queryFn: () => fetchAnalyticsReport(activeReportId, queryString),
     placeholderData: (previous) => previous,
     retry: false,
   });
@@ -597,7 +612,7 @@ export function VisitorStatistics({ permissions }: VisitorStatisticsProps) {
     setDownloadError(null);
     try {
       const { blob, filename } = await exportAnalyticsReport({
-        report_id: reportId,
+        report_id: activeReportId,
         format,
         preset,
         start: preset === "custom" ? customStart || undefined : undefined,
@@ -979,7 +994,7 @@ export function VisitorStatistics({ permissions }: VisitorStatisticsProps) {
                   Report
                 </label>
                 <Select
-                  value={reportId}
+                  value={activeReportId}
                   onValueChange={(value) => {
                     if (value == null) {
                       return;

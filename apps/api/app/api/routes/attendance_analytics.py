@@ -14,8 +14,8 @@ from app.models.identity import AuditLog, UserSession
 from app.schemas.attendance_analytics import AnalyticsExportIn
 from app.schemas.auth import CurrentUserOut
 from app.services.attendance_analytics import (
-    AnalyticsError,
     REPORTS,
+    AnalyticsError,
     export_report,
     load_charts,
     load_rankings,

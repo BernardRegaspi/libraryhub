@@ -6,11 +6,11 @@ from datetime import date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
 from openpyxl import Workbook
-
 from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
+from app.integrations.koha.exceptions import KohaError
 from app.models.attendance import AttendanceVisit
 from app.models.identity import LibraryDepartment
 from app.services.attendance_clock import attendance_now
@@ -880,7 +880,7 @@ def load_rankings(
     if needs_koha:
         try:
             categories = client.list_patron_categories()
-        except Exception:
+        except KohaError:
             omitted = True
             categories = None
 

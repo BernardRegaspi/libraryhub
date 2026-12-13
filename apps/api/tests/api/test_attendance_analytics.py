@@ -4,6 +4,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
+from app.integrations.koha.exceptions import KohaError
 from app.models.attendance import AttendanceDevice, AttendanceVisit
 from app.models.identity import LibraryDepartment
 from tests.api.test_auth import add_user, establish_session
@@ -188,7 +189,7 @@ def test_ranking_uses_stored_group_without_koha(auth_client, db, monkeypatch):
     college = _device(db, "COLLEGE", "Entrance")
     _visit(db, college, patron_group="student")
     db.commit()
-    client = FakeKoha({}, [], error=RuntimeError("koha down"))
+    client = FakeKoha({}, [], error=KohaError())
     monkeypatch.setattr(
         "app.api.routes.attendance_analytics.get_koha_client",
         lambda: client,
@@ -303,7 +304,7 @@ def test_ranking_keeps_stored_rows_when_koha_fails(auth_client, db, monkeypatch)
     _visit(db, college, koha_patron_id="9", patron_group="student")
     _visit(db, college, koha_patron_id="12", patron_label="Older", patron_group=None)
     db.commit()
-    client = FakeKoha({}, [], error=RuntimeError("koha down"))
+    client = FakeKoha({}, [], error=KohaError())
     monkeypatch.setattr(
         "app.api.routes.attendance_analytics.get_koha_client",
         lambda: client,
