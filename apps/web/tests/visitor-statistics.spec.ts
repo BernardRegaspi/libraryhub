@@ -402,16 +402,30 @@ test("visitor statistics page shows the heading and four cards", async ({
   await expect(summaryCards.getByText("Completed hours", { exact: true })).toBeVisible();
 });
 
+function checkInsByHourCard(page: Page) {
+  return page.locator('[data-slot="card"]').filter({
+    has: page
+      .locator('[data-slot="card-title"]')
+      .filter({ hasText: /^Check-ins by hour$/ }),
+  });
+}
+
 test("failed summary shows the attendance error and retry", async ({ page }) => {
   await setMode(page, "summary-fail");
   await page.goto("/analytics");
   const summaryCards = summaryCardsSection(page);
-  const errorAlert = summaryCards.getByRole("alert").first();
-  await expect(errorAlert).toContainText("Attendance is unavailable. Try again.");
+  const alerts = summaryCards.getByRole("alert");
+  await expect(alerts).toHaveCount(4);
+  for (const alert of await alerts.all()) {
+    await expect(alert).toContainText("Attendance is unavailable. Try again.");
+  }
   await expect(
-    summaryCards.getByRole("button", { name: "Try again" }).first(),
-  ).toBeVisible();
-  await expect(page.getByText("Check-ins by hour", { exact: true })).toBeVisible();
+    summaryCards.getByRole("button", { name: "Try again" }),
+  ).toHaveCount(4);
+
+  const hourChart = checkInsByHourCard(page);
+  await expect(hourChart.getByRole("cell", { name: "9", exact: true })).toBeVisible();
+  await expect(hourChart.getByRole("cell", { name: "2", exact: true })).toBeVisible();
 });
 
 test("empty charts show the empty range sentence", async ({ page }) => {
