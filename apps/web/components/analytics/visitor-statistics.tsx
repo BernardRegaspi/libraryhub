@@ -307,6 +307,7 @@ export function VisitorStatistics({ permissions }: VisitorStatisticsProps) {
   const [recordsPage, setRecordsPage] = useState(1);
   const [sheetOpen, setSheetOpen] = useState(false);
   const [selectedPatronId, setSelectedPatronId] = useState<string | null>(null);
+  const [studentSheetFromRecords, setStudentSheetFromRecords] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   useEffect(() => {
@@ -350,13 +351,14 @@ export function VisitorStatistics({ permissions }: VisitorStatisticsProps) {
     [queryString, recordsStatus, recordsSearch, recordsPage],
   );
 
-  const studentQueryString = useMemo(
-    () =>
-      appendAnalyticsParams(queryString, {
-        status: recordsStatus === "all" ? undefined : recordsStatus,
-      }),
-    [queryString, recordsStatus],
-  );
+  const studentQueryString = useMemo(() => {
+    if (!studentSheetFromRecords) {
+      return queryString;
+    }
+    return appendAnalyticsParams(queryString, {
+      status: recordsStatus === "all" ? undefined : recordsStatus,
+    });
+  }, [queryString, recordsStatus, studentSheetFromRecords]);
 
   const summaryQuery = useQuery({
     queryKey: ["attendance", "analytics", "summary", queryString],
@@ -436,7 +438,8 @@ export function VisitorStatistics({ permissions }: VisitorStatisticsProps) {
   const studentLoading = studentQuery.isPending;
   const studentError = studentQuery.isError ? studentQuery.error : null;
 
-  const openStudentSheet = (patronId: string) => {
+  const openStudentSheet = (patronId: string, fromRecords: boolean) => {
+    setStudentSheetFromRecords(fromRecords);
     setSelectedPatronId(patronId);
     setSheetOpen(true);
   };
@@ -843,7 +846,7 @@ export function VisitorStatistics({ permissions }: VisitorStatisticsProps) {
                       rows={rankings?.most_visits ?? []}
                       columns="visits_first"
                       onSelectRow={(row) =>
-                        openStudentSheet(row.koha_patron_id)
+                        openStudentSheet(row.koha_patron_id, false)
                       }
                     />
                     <RankingsTable
@@ -856,7 +859,7 @@ export function VisitorStatistics({ permissions }: VisitorStatisticsProps) {
                       rows={rankings?.most_hours ?? []}
                       columns="hours_first"
                       onSelectRow={(row) =>
-                        openStudentSheet(row.koha_patron_id)
+                        openStudentSheet(row.koha_patron_id, false)
                       }
                     />
                   </div>
@@ -946,7 +949,9 @@ export function VisitorStatistics({ permissions }: VisitorStatisticsProps) {
                   <RecordsTable
                     items={records?.items ?? []}
                     nowMs={nowMs}
-                    onSelectRow={(item) => openStudentSheet(item.koha_patron_id)}
+                    onSelectRow={(item) =>
+                      openStudentSheet(item.koha_patron_id, true)
+                    }
                   />
                 )}
 
@@ -995,6 +1000,7 @@ export function VisitorStatistics({ permissions }: VisitorStatisticsProps) {
                 setSheetOpen(open);
                 if (!open) {
                   setSelectedPatronId(null);
+                  setStudentSheetFromRecords(false);
                 }
               }}
               title={sheetTitle}
