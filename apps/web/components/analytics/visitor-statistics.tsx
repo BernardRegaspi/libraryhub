@@ -73,6 +73,17 @@ import {
   type AnalyticsPreset,
 } from "@/lib/attendance/analytics-range";
 import {
+  ANALYTICS_GROUP_OPTIONS,
+  ANALYTICS_REPORT_OPTIONS,
+  ANALYTICS_STATUS_OPTIONS,
+  analyticsGroupSelectLabel,
+  analyticsLocationSelectLabel,
+  analyticsReportSelectLabel,
+  analyticsStatusSelectLabel,
+  type AnalyticsRankingGroup,
+  type AnalyticsRecordsStatus,
+} from "@/lib/attendance/analytics-select-labels";
+import {
   formatAttendanceTimestamp,
   formatElapsed,
   visitDisplayName,
@@ -84,18 +95,6 @@ type VisitorStatisticsProps = {
 
 const RECORDS_VIEW_PERMISSION = "attendance.records.view";
 const RECORDS_EXPORT_PERMISSION = "attendance.records.export";
-
-const REPORT_OPTIONS: { id: string; label: string }[] = [
-  { id: "daily", label: "Daily attendance" },
-  { id: "monthly", label: "Monthly attendance" },
-  { id: "peak_hours", label: "Peak visiting hours" },
-  { id: "breakdown", label: "Department or location attendance" },
-  { id: "active", label: "Active visits" },
-  { id: "stale", label: "Stale and unclosed visits" },
-  { id: "student_history", label: "Student attendance history" },
-  { id: "library_hours", label: "Total library hours" },
-  { id: "duration", label: "Average and median duration" },
-];
 
 const RECORDS_ONLY_REPORT_IDS = new Set([
   "student_history",
@@ -118,7 +117,7 @@ const REPORT_COLUMN_LABELS: Record<string, string> = {
 };
 
 function visibleReportOptions(canViewRecords: boolean) {
-  return REPORT_OPTIONS.filter(
+  return ANALYTICS_REPORT_OPTIONS.filter(
     (option) =>
       canViewRecords || !RECORDS_ONLY_REPORT_IDS.has(option.id),
   );
@@ -193,28 +192,6 @@ function formatReportCell(column: string, value: unknown): string {
   }
   return String(value);
 }
-
-type RankingGroup = "student" | "faculty_staff";
-
-type RecordsStatus =
-  | "all"
-  | "active"
-  | "completed"
-  | "needs_review"
-  | "corrected";
-
-const GROUP_OPTIONS: { value: RankingGroup; label: string }[] = [
-  { value: "student", label: "Students" },
-  { value: "faculty_staff", label: "Faculty / staff" },
-];
-
-const STATUS_OPTIONS: { value: RecordsStatus; label: string }[] = [
-  { value: "all", label: "All statuses" },
-  { value: "active", label: "Active" },
-  { value: "completed", label: "Completed" },
-  { value: "needs_review", label: "Needs review" },
-  { value: "corrected", label: "Corrected" },
-];
 
 const VISIT_STATUS_LABELS: Record<string, string> = {
   active: "Active",
@@ -426,8 +403,10 @@ export function VisitorStatistics({ permissions }: VisitorStatisticsProps) {
   const [customStart, setCustomStart] = useState("");
   const [customEnd, setCustomEnd] = useState("");
   const [location, setLocation] = useState("all");
-  const [rankingGroup, setRankingGroup] = useState<RankingGroup>("student");
-  const [recordsStatus, setRecordsStatus] = useState<RecordsStatus>("all");
+  const [rankingGroup, setRankingGroup] =
+    useState<AnalyticsRankingGroup>("student");
+  const [recordsStatus, setRecordsStatus] =
+    useState<AnalyticsRecordsStatus>("all");
   const [recordsSearch, setRecordsSearch] = useState("");
   const recordsFilterKey = useMemo(
     () => `${preset}|${customStart}|${customEnd}|${location}`,
@@ -703,7 +682,11 @@ export function VisitorStatistics({ permissions }: VisitorStatisticsProps) {
                   id="analytics-date-preset"
                   className="h-9 w-full min-w-0 text-sm sm:w-44"
                 >
-                  <SelectValue />
+                  <SelectValue>
+                    {(value: string | null) =>
+                      value ? presetLabel(value as AnalyticsPreset) : ""
+                    }
+                  </SelectValue>
                 </SelectTrigger>
                 <SelectContent>
                   {ANALYTICS_PRESET_OPTIONS.map((option) => (
@@ -768,7 +751,11 @@ export function VisitorStatistics({ permissions }: VisitorStatisticsProps) {
                   id="analytics-location"
                   className="h-9 w-full min-w-0 text-sm sm:w-48"
                 >
-                  <SelectValue />
+                  <SelectValue>
+                    {(value: string | null) =>
+                      analyticsLocationSelectLabel(value)
+                    }
+                  </SelectValue>
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="all">All locations</SelectItem>
@@ -1010,17 +997,21 @@ export function VisitorStatistics({ permissions }: VisitorStatisticsProps) {
                       if (value == null) {
                         return;
                       }
-                      setRankingGroup(value as RankingGroup);
+                      setRankingGroup(value as AnalyticsRankingGroup);
                     }}
                   >
                     <SelectTrigger
                       id="analytics-ranking-group"
                       className="h-9 w-full min-w-0 text-sm sm:w-52"
                     >
-                      <SelectValue />
+                      <SelectValue>
+                        {(value: string | null) =>
+                          analyticsGroupSelectLabel(value)
+                        }
+                      </SelectValue>
                     </SelectTrigger>
                     <SelectContent>
-                      {GROUP_OPTIONS.map((option) => (
+                      {ANALYTICS_GROUP_OPTIONS.map((option) => (
                         <SelectItem key={option.value} value={option.value}>
                           {option.label}
                         </SelectItem>
@@ -1099,7 +1090,7 @@ export function VisitorStatistics({ permissions }: VisitorStatisticsProps) {
                         if (value == null) {
                           return;
                         }
-                        setRecordsStatus(value as RecordsStatus);
+                        setRecordsStatus(value as AnalyticsRecordsStatus);
                         setRecordsPage(1);
                       }}
                     >
@@ -1107,10 +1098,14 @@ export function VisitorStatistics({ permissions }: VisitorStatisticsProps) {
                         id="analytics-records-status"
                         className="h-9 w-full min-w-0 text-sm sm:w-44"
                       >
-                        <SelectValue />
+                        <SelectValue>
+                          {(value: string | null) =>
+                            analyticsStatusSelectLabel(value)
+                          }
+                        </SelectValue>
                       </SelectTrigger>
                       <SelectContent>
-                        {STATUS_OPTIONS.map((option) => (
+                        {ANALYTICS_STATUS_OPTIONS.map((option) => (
                           <SelectItem key={option.value} value={option.value}>
                             {option.label}
                           </SelectItem>
@@ -1271,7 +1266,11 @@ export function VisitorStatistics({ permissions }: VisitorStatisticsProps) {
                     id="analytics-report"
                     className="h-9 w-full min-w-0 text-sm"
                   >
-                    <SelectValue />
+                    <SelectValue>
+                      {(value: string | null) =>
+                        analyticsReportSelectLabel(value)
+                      }
+                    </SelectValue>
                   </SelectTrigger>
                   <SelectContent>
                     {reportOptions.map((option) => (
