@@ -430,6 +430,12 @@ export function VisitorStatistics({ permissions }: VisitorStatisticsProps) {
     key: recordsFilterKey,
     page: 1,
   });
+  const [prevRecordsFilterKey, setPrevRecordsFilterKey] =
+    useState(recordsFilterKey);
+  if (recordsFilterKey !== prevRecordsFilterKey) {
+    setPrevRecordsFilterKey(recordsFilterKey);
+    setRecordsPageByFilter({ key: recordsFilterKey, page: 1 });
+  }
   const recordsPage =
     recordsPageByFilter.key === recordsFilterKey
       ? recordsPageByFilter.page
