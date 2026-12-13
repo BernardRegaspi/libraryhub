@@ -250,6 +250,13 @@ function formatDurationSeconds(seconds: number): string {
   return `${minutes}m`;
 }
 
+function formatAnalyticsCheckoutAt(value: string | null | undefined): string {
+  if (!value) {
+    return "None";
+  }
+  return formatAttendanceTimestamp(value);
+}
+
 function visitDurationLabel(
   item: AnalyticsRecordItem,
   nowMs: number,
@@ -986,101 +993,6 @@ export function VisitorStatistics({ permissions }: VisitorStatisticsProps) {
           />
         </div>
 
-        <Card>
-          <CardHeader>
-            <CardTitle>Reports</CardTitle>
-          </CardHeader>
-          <CardContent className="flex flex-col gap-4">
-            <div className="flex min-w-0 flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-end">
-              <div className="flex min-w-0 flex-col gap-1 sm:min-w-[14rem] sm:flex-1">
-                <label
-                  htmlFor="analytics-report"
-                  className="text-xs font-medium text-muted-foreground"
-                >
-                  Report
-                </label>
-                <Select
-                  value={activeReportId}
-                  onValueChange={(value) => {
-                    if (value == null) {
-                      return;
-                    }
-                    setReportId(value);
-                    setDownloadError(null);
-                  }}
-                >
-                  <SelectTrigger
-                    id="analytics-report"
-                    className="h-9 w-full min-w-0 text-sm"
-                  >
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {reportOptions.map((option) => (
-                      <SelectItem key={option.id} value={option.id}>
-                        {option.label}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-              {canExportReports ? (
-                <div className="flex flex-wrap gap-2">
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    disabled={exportingFormat !== null}
-                    onClick={() => void runReportExport("csv")}
-                  >
-                    Download CSV
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    disabled={exportingFormat !== null}
-                    onClick={() => void runReportExport("xlsx")}
-                  >
-                    Download Excel
-                  </Button>
-                </div>
-              ) : null}
-            </div>
-            {downloadError ? (
-              <p className="text-sm text-destructive" role="alert">
-                {downloadError}
-              </p>
-            ) : null}
-            {report ? (
-              <p className="text-sm text-muted-foreground">
-                {reportMetadataLine(report)}
-              </p>
-            ) : null}
-            {report && !reportEmpty ? (
-              <ReportSummaryDetails report={report} />
-            ) : null}
-            {reportLoading && !report ? (
-              <LoadingText />
-            ) : reportError && !report ? (
-              <ErrorRetry
-                error={reportError}
-                onRetry={() => void reportQuery.refetch()}
-              />
-            ) : reportEmpty ? (
-              <EmptyText />
-            ) : report ? (
-              <ReportPreviewTable report={report} />
-            ) : null}
-            {reportError && report ? (
-              <ErrorRetry
-                error={reportError}
-                onRetry={() => void reportQuery.refetch()}
-              />
-            ) : null}
-          </CardContent>
-        </Card>
-
         {canViewRecords ? (
           <>
             <Card>
@@ -1225,10 +1137,33 @@ export function VisitorStatistics({ permissions }: VisitorStatisticsProps) {
                   </div>
                 </div>
 
-                {records?.as_of ? (
-                  <p className="text-xs text-muted-foreground">
-                    As of {formatAttendanceTimestamp(records.as_of)}
-                  </p>
+                {records?.as_of || records !== undefined ? (
+                  <dl className="flex flex-wrap items-baseline gap-x-4 gap-y-2 text-xs">
+                    {records?.as_of ? (
+                      <div>
+                        <dt className="sr-only">As of</dt>
+                        <dd className="text-muted-foreground">
+                          As of {formatAttendanceTimestamp(records.as_of)}
+                        </dd>
+                      </div>
+                    ) : null}
+                    {records !== undefined ? (
+                      <>
+                        <div>
+                          <dt className="text-muted-foreground">Open visits</dt>
+                          <dd className="font-medium tabular-nums text-foreground">
+                            {records.open_count.toLocaleString()}
+                          </dd>
+                        </div>
+                        <div>
+                          <dt className="text-muted-foreground">Stale visits</dt>
+                          <dd className="font-medium tabular-nums text-foreground">
+                            {records.stale_count.toLocaleString()}
+                          </dd>
+                        </div>
+                      </>
+                    ) : null}
+                  </dl>
                 ) : null}
 
                 {recordsLoading && !records ? (
@@ -1308,6 +1243,101 @@ export function VisitorStatistics({ permissions }: VisitorStatisticsProps) {
             />
           </>
         ) : null}
+
+        <Card>
+          <CardHeader>
+            <CardTitle>Reports</CardTitle>
+          </CardHeader>
+          <CardContent className="flex flex-col gap-4">
+            <div className="flex min-w-0 flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-end">
+              <div className="flex min-w-0 flex-col gap-1 sm:min-w-[14rem] sm:flex-1">
+                <label
+                  htmlFor="analytics-report"
+                  className="text-xs font-medium text-muted-foreground"
+                >
+                  Report
+                </label>
+                <Select
+                  value={activeReportId}
+                  onValueChange={(value) => {
+                    if (value == null) {
+                      return;
+                    }
+                    setReportId(value);
+                    setDownloadError(null);
+                  }}
+                >
+                  <SelectTrigger
+                    id="analytics-report"
+                    className="h-9 w-full min-w-0 text-sm"
+                  >
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {reportOptions.map((option) => (
+                      <SelectItem key={option.id} value={option.id}>
+                        {option.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              {canExportReports ? (
+                <div className="flex flex-wrap gap-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={exportingFormat !== null}
+                    onClick={() => void runReportExport("csv")}
+                  >
+                    Download CSV
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={exportingFormat !== null}
+                    onClick={() => void runReportExport("xlsx")}
+                  >
+                    Download Excel
+                  </Button>
+                </div>
+              ) : null}
+            </div>
+            {downloadError ? (
+              <p className="text-sm text-destructive" role="alert">
+                {downloadError}
+              </p>
+            ) : null}
+            {report ? (
+              <p className="text-sm text-muted-foreground">
+                {reportMetadataLine(report)}
+              </p>
+            ) : null}
+            {report && !reportEmpty ? (
+              <ReportSummaryDetails report={report} />
+            ) : null}
+            {reportLoading && !report ? (
+              <LoadingText />
+            ) : reportError && !report ? (
+              <ErrorRetry
+                error={reportError}
+                onRetry={() => void reportQuery.refetch()}
+              />
+            ) : reportEmpty ? (
+              <EmptyText />
+            ) : report ? (
+              <ReportPreviewTable report={report} />
+            ) : null}
+            {reportError && report ? (
+              <ErrorRetry
+                error={reportError}
+                onRetry={() => void reportQuery.refetch()}
+              />
+            ) : null}
+          </CardContent>
+        </Card>
       </div>
     </>
   );
@@ -1524,7 +1554,7 @@ function RecordsTable({ items, nowMs, onSelectRow }: RecordsTableProps) {
                 {formatAttendanceTimestamp(item.check_in_at)}
               </TableCell>
               <TableCell>
-                {formatAttendanceTimestamp(item.check_out_at)}
+                {formatAnalyticsCheckoutAt(item.check_out_at)}
               </TableCell>
               <TableCell>{visitDurationLabel(item, nowMs)}</TableCell>
               <TableCell>

@@ -179,12 +179,26 @@ const RECORDS_OK = {
       period_visit_count: 3,
       period_completed_hours: 4.5,
     },
+    {
+      visit_id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+      patron_label: "Cara Lim",
+      koha_patron_id: "12",
+      location: "Entrance",
+      check_in_at: "2026-12-12T11:00:00+08:00",
+      check_out_at: null,
+      duration_seconds: null,
+      duration_kind: "open",
+      visit_status: "active",
+      stale: true,
+      period_visit_count: 1,
+      period_completed_hours: 0,
+    },
   ],
   page: 1,
   per_page: 25,
-  total: 1,
-  open_count: 0,
-  stale_count: 0,
+  total: 2,
+  open_count: 2,
+  stale_count: 1,
   as_of: "2026-12-12T15:00:00+08:00",
 };
 
@@ -451,10 +465,33 @@ test("auditor preview hides download buttons", async ({ page }) => {
   );
 });
 
+function recordsCard(page: Page) {
+  return page.locator('[data-slot="card"]').filter({
+    has: page.locator('[data-slot="card-title"]').filter({ hasText: /^Records$/ }),
+  });
+}
+
 test("records viewer sees the most visits table", async ({ page }) => {
   await setMode(page, "head");
   await page.goto("/analytics");
   await expect(
     page.getByRole("heading", { name: "Most visits" }),
   ).toBeVisible();
+});
+
+test("records viewer sees open and stale visit counts", async ({ page }) => {
+  await setMode(page, "head");
+  await page.goto("/analytics");
+  const records = recordsCard(page);
+  await records.scrollIntoViewIfNeeded();
+  await expect(records.getByText("Open visits", { exact: true })).toBeVisible();
+  await expect(records.getByText("Stale visits", { exact: true })).toBeVisible();
+  await expect(records.locator("dd").filter({ hasText: /^2$/ })).toBeVisible();
+  await expect(records.locator("dd").filter({ hasText: /^1$/ })).toBeVisible();
+  await expect(
+    records.getByRole("cell", { name: "None", exact: true }),
+  ).toBeVisible();
+  await expect(records.getByRole("cell", { name: "—", exact: true })).toHaveCount(
+    0,
+  );
 });
