@@ -129,6 +129,7 @@ def charts_route(
             preset=preset,
             start=start,
             end=end,
+            client=get_koha_client(),
         )
     except AnalyticsError as exc:
         _raise_analytics(exc)

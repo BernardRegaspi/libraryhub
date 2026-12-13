@@ -540,7 +540,12 @@ def _month_starts(as_of: date) -> list[date]:
     return months
 
 
-def visitor_chart_payload(visits, departments, as_of: date) -> dict:
+def visitor_chart_payload(
+    visits,
+    departments,
+    as_of: date,
+    patron_departments: dict[str, uuid.UUID] | None = None,
+) -> dict:
     daily_start = as_of - timedelta(days=29)
     month_starts = _month_starts(as_of)
 
@@ -565,11 +570,15 @@ def visitor_chart_payload(visits, departments, as_of: date) -> dict:
             and check_in.hour in peak_counts
         ):
             peak_counts[check_in.hour] += 1
-        if (
-            daily_start <= visit_date <= as_of
-            and visit.department_id in department_counts
-        ):
-            department_counts[visit.department_id] += 1
+        if daily_start <= visit_date <= as_of:
+            department_id = visit.department_id
+            if patron_departments is not None:
+                department_id = patron_departments.get(
+                    visit.koha_patron_id,
+                    visit.department_id,
+                )
+            if department_id in department_counts:
+                department_counts[department_id] += 1
 
     ordered = sorted(
         departments,
@@ -636,6 +645,28 @@ def visitor_chart_payload(visits, departments, as_of: date) -> dict:
     }
 
 
+def _patron_library_departments(visits, departments, client) -> dict[str, uuid.UUID]:
+    by_code = {department.code: department for department in departments}
+    resolved: dict[str, uuid.UUID] = {}
+    for visit in visits:
+        patron_id = visit.koha_patron_id
+        if patron_id in resolved:
+            continue
+        department_id = visit.department_id
+        if client is not None:
+            try:
+                patron = client.get_patron(int(patron_id))
+            except _KOHA_CANNOT_ANSWER:
+                patron = None
+            if isinstance(patron, dict):
+                library_id = str(patron.get("library_id") or "").strip()
+                matched = by_code.get(library_id)
+                if matched is not None:
+                    department_id = matched.id
+        resolved[patron_id] = department_id
+    return resolved
+
+
 def load_charts(
     db: Session,
     *,
@@ -644,17 +675,12 @@ def load_charts(
     preset: str,
     start: str | None,
     end: str | None,
+    client=None,
 ) -> dict:
     del preset, start, end
     now = attendance_now(db)
     as_of = now.astimezone(MANILA).date()
-    departments = []
-    if department_ids:
-        departments = (
-            db.query(LibraryDepartment)
-            .filter(LibraryDepartment.id.in_(department_ids))
-            .all()
-        )
+    departments = db.query(LibraryDepartment).all()
     visits = []
     if department_ids:
         month_starts = _month_starts(as_of)
@@ -665,7 +691,8 @@ def load_charts(
             range_start=_manila_midnight(month_starts[0]),
             range_end=_end_after_date(as_of),
         ).all()
-    return visitor_chart_payload(visits, departments, as_of)
+    patron_departments = _patron_library_departments(visits, departments, client)
+    return visitor_chart_payload(visits, departments, as_of, patron_departments)
 
 
 class KohaRankingsError(Exception):

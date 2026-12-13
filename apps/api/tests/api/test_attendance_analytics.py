@@ -663,10 +663,14 @@ def test_charts_ignore_an_incomplete_custom_range(auth_client, db):
     assert len(response.json()["daily"]) == 30
 
 
-def test_charts_count_a_visit_on_the_daily_and_department_series(auth_client, db):
+def test_charts_count_a_visit_on_the_daily_and_department_series(auth_client, db, monkeypatch):
     college = _device(db, "COLLEGE", "Entrance")
     _visit(db, college)
     db.commit()
+    monkeypatch.setattr(
+        "app.api.routes.attendance_analytics.get_koha_client",
+        lambda: FakeKoha({}, [], error=KohaError()),
+    )
     _login(
         auth_client,
         db,
@@ -689,6 +693,40 @@ def test_charts_count_a_visit_on_the_daily_and_department_series(auth_client, db
     assert body["departments"][0]["share"] == 100
     peak = {row["hour"]: row["visits"] for row in body["peak_hours"]}
     assert peak[9] == 0
+
+
+def test_department_pie_splits_college_visits_by_patron_library(
+    auth_client, db, monkeypatch
+):
+    college = _device(db, "COLLEGE", "Entrance")
+    _visit(db, college, koha_patron_id="9")
+    _visit(db, college, koha_patron_id="11")
+    db.commit()
+    monkeypatch.setattr(
+        "app.api.routes.attendance_analytics.get_koha_client",
+        lambda: FakeKoha(
+            {
+                9: {"library_id": "COLLEGE"},
+                11: {"library_id": "SHS"},
+            },
+            [],
+        ),
+    )
+    _login(
+        auth_client,
+        db,
+        username="head",
+        role_name="Department Head",
+        department_code="COLLEGE",
+    )
+    response = auth_client.get(
+        "/api/v1/attendance/analytics/charts",
+        params={"preset": "today"},
+    )
+    assert response.status_code == 200
+    counts = {row["code"]: row["visits"] for row in response.json()["departments"]}
+    assert counts["COLLEGE"] == 1
+    assert counts["SHS"] == 1
 
 
 def test_daily_report_preview_has_metadata(auth_client, db):

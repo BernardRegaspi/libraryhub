@@ -226,3 +226,28 @@ def test_visitor_charts_use_fixed_windows_and_weekday_peak_hours():
             "share": 100,
         }
     ]
+
+
+def test_department_pie_counts_the_patrons_library():
+    college = SimpleNamespace(id="college", code="COLLEGE", name="College Library")
+    shs = SimpleNamespace(id="shs", code="SHS", name="Senior High School Library")
+    visits = [
+        SimpleNamespace(
+            department_id="college",
+            koha_patron_id="1",
+            check_in_at=datetime(2026, 12, 11, 9, 0, tzinfo=MANILA),
+        ),
+        SimpleNamespace(
+            department_id="college",
+            koha_patron_id="346",
+            check_in_at=datetime(2026, 12, 11, 10, 0, tzinfo=MANILA),
+        ),
+    ]
+    payload = visitor_chart_payload(
+        visits,
+        [college, shs],
+        AS_OF.date(),
+        patron_departments={"1": "college", "346": "shs"},
+    )
+    by_code = {row["code"]: row["visits"] for row in payload["departments"]}
+    assert by_code == {"COLLEGE": 1, "SHS": 1}
