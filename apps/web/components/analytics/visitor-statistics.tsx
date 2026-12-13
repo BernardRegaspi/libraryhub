@@ -9,7 +9,18 @@ import {
   useState,
 } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Bar, BarChart, XAxis, YAxis } from "recharts";
+import {
+  Area,
+  AreaChart,
+  Bar,
+  BarChart,
+  CartesianGrid,
+  Cell,
+  Pie,
+  PieChart,
+  XAxis,
+  YAxis,
+} from "recharts";
 
 import { apiErrorMessage } from "@/components/circulation/api-error";
 import { ModuleFrame } from "@/components/layout/module-frame";
@@ -17,7 +28,6 @@ import { Button } from "@/components/ui/button";
 import {
   Card,
   CardContent,
-  CardDescription,
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
@@ -69,6 +79,7 @@ import {
 import {
   ANALYTICS_PRESET_OPTIONS,
   analyticsQuery,
+  customRangeProblem,
   presetLabel,
   type AnalyticsPreset,
 } from "@/lib/attendance/analytics-range";
@@ -268,13 +279,32 @@ function activateRowKeyboard(
   }
 }
 
-const HOUR_CHART_CONFIG = {
-  check_ins: { label: "Check-ins", color: "var(--chart-1)" },
+const MAROON = "#7D1519";
+const GOLD = "#FAA61A";
+const PEAK_BEIGE = "#D9C9A3";
+const DEPARTMENT_COLORS: Record<string, string> = {
+  COLLEGE: "#7D1519",
+  SHS: "#FAA61A",
+  JHS: "#274E37",
+  GRADUATE: "#2E080A",
+  GRADE: "#D9C9A3",
+};
+
+const DAILY_CHART_CONFIG = {
+  visits: { label: "Visitors", color: MAROON },
 } satisfies ChartConfig;
 
-const VISITS_CHART_CONFIG = {
-  visits: { label: "Visits", color: "var(--chart-1)" },
+const MONTHLY_CHART_CONFIG = {
+  visits: { label: "Visitors", color: GOLD },
 } satisfies ChartConfig;
+
+const PEAK_CHART_CONFIG = {
+  visits: { label: "Visitors", color: PEAK_BEIGE },
+} satisfies ChartConfig;
+
+function departmentColor(code: string): string {
+  return DEPARTMENT_COLORS[code] ?? MAROON;
+}
 
 const SUMMARY_CARDS = [
   {
@@ -303,18 +333,6 @@ const SUMMARY_CARDS = [
       value.toLocaleString(undefined, { maximumFractionDigits: 2 }),
   },
 ];
-
-function breakdownChartTitle(grouping: AnalyticsCharts["breakdown_grouping"]): string {
-  return grouping === "department"
-    ? "Visits by department"
-    : "Visits by location";
-}
-
-function breakdownAxisLabel(
-  grouping: AnalyticsCharts["breakdown_grouping"],
-): string {
-  return grouping === "department" ? "Department" : "Location";
-}
 
 function LoadingText() {
   return <p className="text-sm text-muted-foreground">Loading</p>;
@@ -347,32 +365,29 @@ function ErrorRetry({
 
 type ChartSectionProps = {
   title: string;
-  rangeLabel: string | undefined;
   loading: boolean;
   error: unknown;
   empty: boolean;
+  emptyText?: string;
   hasData: boolean;
   onRetry: () => void;
   chart: ReactNode;
-  table: ReactNode;
 };
 
 function ChartSection({
   title,
-  rangeLabel,
   loading,
   error,
   empty,
+  emptyText,
   hasData,
   onRetry,
   chart,
-  table,
 }: ChartSectionProps) {
   return (
     <Card>
       <CardHeader>
         <CardTitle>{title}</CardTitle>
-        {rangeLabel ? <CardDescription>{rangeLabel}</CardDescription> : null}
       </CardHeader>
       <CardContent className="flex flex-col gap-4">
         {loading && !hasData ? (
@@ -380,18 +395,53 @@ function ChartSection({
         ) : error && !hasData ? (
           <ErrorRetry error={error} onRetry={onRetry} />
         ) : empty ? (
-          <EmptyText />
+          emptyText ? (
+            <p className="text-sm text-muted-foreground">{emptyText}</p>
+          ) : (
+            <EmptyText />
+          )
         ) : (
-          <>
-            {chart}
-            {table}
-          </>
+          chart
         )}
         {error && hasData ? (
           <ErrorRetry error={error} onRetry={onRetry} />
         ) : null}
       </CardContent>
     </Card>
+  );
+}
+
+function DepartmentLegend({
+  departments,
+}: {
+  departments: AnalyticsCharts["departments"];
+}) {
+  return (
+    <ul className="flex min-w-0 flex-1 flex-col gap-3">
+      {departments.map((department) => (
+        <li
+          key={department.code}
+          className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-x-2"
+        >
+          <span
+            className="mt-1.5 size-2.5 shrink-0 rounded-full"
+            style={{ backgroundColor: departmentColor(department.code) }}
+            aria-hidden="true"
+          />
+          <span className="min-w-0">
+            <span className="block text-sm font-medium text-foreground">
+              {department.short_label}
+            </span>
+            <span className="block text-xs text-muted-foreground">
+              {department.label}
+            </span>
+          </span>
+          <span className="text-sm font-medium tabular-nums text-foreground">
+            {department.share}%
+          </span>
+        </li>
+      ))}
+    </ul>
   );
 }
 
@@ -457,6 +507,10 @@ export function VisitorStatistics({ permissions }: VisitorStatisticsProps) {
     return () => window.clearInterval(timer);
   }, [canViewRecords]);
 
+  const customProblem =
+    preset === "custom" ? customRangeProblem(customStart, customEnd) : null;
+  const rangeReady = customProblem === null;
+
   const queryString = useMemo(
     () =>
       analyticsQuery({
@@ -466,6 +520,11 @@ export function VisitorStatistics({ permissions }: VisitorStatisticsProps) {
         location,
       }),
     [preset, customStart, customEnd, location],
+  );
+
+  const chartsQueryString = useMemo(
+    () => analyticsQuery({ preset: "today", location }),
+    [location],
   );
 
   const rankingsQueryString = useMemo(
@@ -498,13 +557,14 @@ export function VisitorStatistics({ permissions }: VisitorStatisticsProps) {
   const summaryQuery = useQuery({
     queryKey: ["attendance", "analytics", "summary", queryString],
     queryFn: () => fetchAnalyticsSummary(queryString),
+    enabled: rangeReady,
     placeholderData: (previous) => previous,
     retry: false,
   });
 
   const chartsQuery = useQuery({
-    queryKey: ["attendance", "analytics", "charts", queryString],
-    queryFn: () => fetchAnalyticsCharts(queryString),
+    queryKey: ["attendance", "analytics", "charts", chartsQueryString],
+    queryFn: () => fetchAnalyticsCharts(chartsQueryString),
     placeholderData: (previous) => previous,
     retry: false,
   });
@@ -512,7 +572,7 @@ export function VisitorStatistics({ permissions }: VisitorStatisticsProps) {
   const rankingsQuery = useQuery({
     queryKey: ["attendance", "analytics", "rankings", rankingsQueryString],
     queryFn: () => fetchAnalyticsRankings(rankingsQueryString),
-    enabled: canViewRecords,
+    enabled: rangeReady && canViewRecords,
     placeholderData: (previous) => previous,
     retry: false,
   });
@@ -520,7 +580,7 @@ export function VisitorStatistics({ permissions }: VisitorStatisticsProps) {
   const recordsQuery = useQuery({
     queryKey: ["attendance", "analytics", "records", recordsQueryString],
     queryFn: () => fetchAnalyticsRecords(recordsQueryString),
-    enabled: canViewRecords,
+    enabled: rangeReady && canViewRecords,
     placeholderData: (previous) => previous,
     retry: false,
   });
@@ -535,46 +595,64 @@ export function VisitorStatistics({ permissions }: VisitorStatisticsProps) {
     ],
     queryFn: () =>
       fetchAnalyticsStudent(selectedPatronId!, studentQueryString),
-    enabled: canViewRecords && sheetOpen && selectedPatronId !== null,
+    enabled:
+      rangeReady && canViewRecords && sheetOpen && selectedPatronId !== null,
     retry: false,
   });
 
   const reportQuery = useQuery({
     queryKey: ["attendance", "analytics", "report", activeReportId, queryString],
     queryFn: () => fetchAnalyticsReport(activeReportId, queryString),
+    enabled: rangeReady,
     placeholderData: (previous) => previous,
     retry: false,
   });
 
-  const summary = summaryQuery.isPlaceholderData
-    ? undefined
-    : summaryQuery.data;
+  const summary =
+    !rangeReady || summaryQuery.isPlaceholderData
+      ? undefined
+      : summaryQuery.data;
   const charts = chartsQuery.isPlaceholderData ? undefined : chartsQuery.data;
   const locations = summary?.locations ?? [];
   const rangeSummaryEmpty =
     summary !== undefined && summary.total_visits === 0;
 
   const summaryLoading =
-    summaryQuery.isPending || summaryQuery.isPlaceholderData;
-  const summaryError = summaryQuery.isError ? summaryQuery.error : null;
+    rangeReady &&
+    (summaryQuery.isPending || summaryQuery.isPlaceholderData);
+  const summaryError =
+    rangeReady && summaryQuery.isError ? summaryQuery.error : null;
   const summaryFailed =
     summaryError !== null && summary === undefined && !summaryLoading;
   const chartsLoading =
     chartsQuery.isPending || chartsQuery.isPlaceholderData;
   const chartsError = chartsQuery.isError ? chartsQuery.error : null;
-  const chartsEmpty = charts?.empty ?? false;
+  const dailyReady = Boolean(charts && charts.daily.length > 0);
+  const monthlyReady = Boolean(charts && charts.monthly.length > 0);
+  const peakReady = Boolean(charts && charts.peak_hours.length > 0);
+  const departmentRows = charts?.departments ?? [];
+  const departmentsEmpty = charts !== undefined && departmentRows.length === 0;
+  const peakMax = Math.max(0, ...(charts?.peak_hours.map((row) => row.visits) ?? [0]));
 
-  const rankings = rankingsQuery.isPlaceholderData
-    ? undefined
-    : rankingsQuery.data;
+  const rankings =
+    !rangeReady || rankingsQuery.isPlaceholderData
+      ? undefined
+      : rankingsQuery.data;
   const rankingsLoading =
-    rankingsQuery.isPending || rankingsQuery.isPlaceholderData;
-  const rankingsError = rankingsQuery.isError ? rankingsQuery.error : null;
+    rangeReady &&
+    (rankingsQuery.isPending || rankingsQuery.isPlaceholderData);
+  const rankingsError =
+    rangeReady && rankingsQuery.isError ? rankingsQuery.error : null;
 
-  const records = recordsQuery.isPlaceholderData ? undefined : recordsQuery.data;
+  const records =
+    !rangeReady || recordsQuery.isPlaceholderData
+      ? undefined
+      : recordsQuery.data;
   const recordsLoading =
-    recordsQuery.isPending || recordsQuery.isPlaceholderData;
-  const recordsError = recordsQuery.isError ? recordsQuery.error : null;
+    rangeReady &&
+    (recordsQuery.isPending || recordsQuery.isPlaceholderData);
+  const recordsError =
+    rangeReady && recordsQuery.isError ? recordsQuery.error : null;
   const recordsEmpty =
     records !== undefined && records.total === 0 && !recordsLoading;
 
@@ -582,10 +660,15 @@ export function VisitorStatistics({ permissions }: VisitorStatisticsProps) {
   const studentLoading = studentQuery.isPending;
   const studentError = studentQuery.isError ? studentQuery.error : null;
 
-  const report = reportQuery.isPlaceholderData ? undefined : reportQuery.data;
+  const report =
+    !rangeReady || reportQuery.isPlaceholderData
+      ? undefined
+      : reportQuery.data;
   const reportLoading =
-    reportQuery.isPending || reportQuery.isPlaceholderData;
-  const reportError = reportQuery.isError ? reportQuery.error : null;
+    rangeReady &&
+    (reportQuery.isPending || reportQuery.isPlaceholderData);
+  const reportError =
+    rangeReady && reportQuery.isError ? reportQuery.error : null;
   const reportEmpty =
     report !== undefined &&
     isAnalyticsReportPreviewEmpty(report) &&
@@ -597,7 +680,7 @@ export function VisitorStatistics({ permissions }: VisitorStatisticsProps) {
   );
 
   const runReportExport = async (format: AnalyticsExportFormat) => {
-    if (!canExportReports || exportingFormat) {
+    if (!canExportReports || !rangeReady || exportingFormat) {
       return;
     }
     setExportingFormat(format);
@@ -768,6 +851,16 @@ export function VisitorStatistics({ permissions }: VisitorStatisticsProps) {
               </Select>
             </div>
           </div>
+          {customProblem === "missing" ? (
+            <p className="text-sm text-muted-foreground">
+              Choose a start date and an end date.
+            </p>
+          ) : null}
+          {customProblem === "invalid" ? (
+            <p className="text-sm text-destructive" role="status">
+              Choose a start date and an end date within 366 days.
+            </p>
+          ) : null}
           {summary?.as_of ? (
             <p className="text-xs text-muted-foreground">
               As of {formatAttendanceTimestamp(summary.as_of)}
@@ -802,7 +895,7 @@ export function VisitorStatistics({ permissions }: VisitorStatisticsProps) {
                       </p>
                       {showEmptyText ? <EmptyText /> : null}
                     </div>
-                  ) : (
+                  ) : !rangeReady ? null : (
                     <LoadingText />
                   )}
                 </div>
@@ -821,161 +914,179 @@ export function VisitorStatistics({ permissions }: VisitorStatisticsProps) {
 
         <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
           <ChartSection
-            title="Check-ins by hour"
-            rangeLabel={charts?.range_label}
+            title="Daily visitors (last 30 days)"
             loading={chartsLoading}
             error={chartsError}
-            empty={chartsEmpty}
-            hasData={Boolean(charts && !charts.empty && charts.hours.length > 0)}
+            empty={false}
+            hasData={dailyReady}
             onRetry={() => void chartsQuery.refetch()}
             chart={
               <ChartContainer
-                config={HOUR_CHART_CONFIG}
+                config={DAILY_CHART_CONFIG}
                 className="aspect-[5/2] max-h-64 w-full"
               >
-                <BarChart data={charts?.hours ?? []} accessibilityLayer>
-                  <XAxis dataKey="hour" label={{ value: "Hour", position: "insideBottom", offset: -4 }} />
-                  <YAxis allowDecimals={false} width={32} label={{ value: "Check-ins", angle: -90, position: "insideLeft" }} />
+                <AreaChart data={charts?.daily ?? []} accessibilityLayer>
+                  <CartesianGrid vertical={false} stroke="#E7E1DC" />
+                  <XAxis
+                    dataKey="label"
+                    tickLine={false}
+                    axisLine={false}
+                    minTickGap={28}
+                  />
+                  <YAxis
+                    allowDecimals={false}
+                    width={36}
+                    tickLine={false}
+                    axisLine={false}
+                  />
                   <ChartTooltip content={<ChartTooltipContent />} />
-                  <Bar
-                    dataKey="check_ins"
-                    fill="var(--color-check_ins)"
+                  <Area
+                    type="monotone"
+                    dataKey="visits"
+                    stroke={MAROON}
+                    strokeWidth={2}
+                    fill="rgba(125, 21, 25, 0.08)"
+                    dot={false}
                     isAnimationActive={false}
                   />
-                </BarChart>
+                </AreaChart>
               </ChartContainer>
-            }
-            table={
-              <BucketTable
-                columns={[
-                  { header: "Hour", cell: (row) => String((row as { hour: number }).hour) },
-                  { header: "Check-ins", cell: (row) => String((row as { check_ins: number }).check_ins) },
-                ]}
-                rows={charts?.hours ?? []}
-              />
             }
           />
 
           <ChartSection
-            title="Visits by weekday"
-            rangeLabel={charts?.range_label}
+            title="Monthly visitors (12 months)"
             loading={chartsLoading}
             error={chartsError}
-            empty={chartsEmpty}
-            hasData={Boolean(charts && !charts.empty && charts.weekdays.length > 0)}
+            empty={false}
+            hasData={monthlyReady}
             onRetry={() => void chartsQuery.refetch()}
             chart={
               <ChartContainer
-                config={VISITS_CHART_CONFIG}
+                config={MONTHLY_CHART_CONFIG}
                 className="aspect-[5/2] max-h-64 w-full"
               >
-                <BarChart data={charts?.weekdays ?? []} accessibilityLayer>
-                  <XAxis dataKey="weekday" label={{ value: "Weekday", position: "insideBottom", offset: -4 }} />
-                  <YAxis allowDecimals={false} width={32} label={{ value: "Visits", angle: -90, position: "insideLeft" }} />
+                <BarChart data={charts?.monthly ?? []} accessibilityLayer>
+                  <CartesianGrid vertical={false} stroke="#E7E1DC" />
+                  <XAxis dataKey="label" tickLine={false} axisLine={false} />
+                  <YAxis
+                    allowDecimals={false}
+                    width={40}
+                    tickLine={false}
+                    axisLine={false}
+                  />
                   <ChartTooltip content={<ChartTooltipContent />} />
                   <Bar
                     dataKey="visits"
-                    fill="var(--color-visits)"
+                    fill={GOLD}
+                    radius={[6, 6, 0, 0]}
                     isAnimationActive={false}
                   />
                 </BarChart>
               </ChartContainer>
-            }
-            table={
-              <BucketTable
-                columns={[
-                  { header: "Weekday", cell: (row) => (row as { weekday: string }).weekday },
-                  { header: "Visits", cell: (row) => String((row as { visits: number }).visits) },
-                ]}
-                rows={charts?.weekdays ?? []}
-              />
             }
           />
 
           <ChartSection
-            title="Visit duration"
-            rangeLabel={charts?.range_label}
+            title="Peak hours (weekday profile)"
             loading={chartsLoading}
             error={chartsError}
-            empty={chartsEmpty}
-            hasData={Boolean(
-              charts && !charts.empty && charts.duration_bands.length > 0,
-            )}
+            empty={false}
+            hasData={peakReady}
             onRetry={() => void chartsQuery.refetch()}
             chart={
               <ChartContainer
-                config={VISITS_CHART_CONFIG}
+                config={PEAK_CHART_CONFIG}
                 className="aspect-[5/2] max-h-64 w-full"
               >
-                <BarChart data={charts?.duration_bands ?? []} accessibilityLayer>
-                  <XAxis dataKey="label" interval={0} angle={-25} textAnchor="end" height={56} label={{ value: "Duration", position: "insideBottom", offset: -4 }} />
-                  <YAxis allowDecimals={false} width={32} label={{ value: "Visits", angle: -90, position: "insideLeft" }} />
-                  <ChartTooltip content={<ChartTooltipContent />} />
-                  <Bar
-                    dataKey="visits"
-                    fill="var(--color-visits)"
-                    isAnimationActive={false}
+                <BarChart data={charts?.peak_hours ?? []} accessibilityLayer>
+                  <CartesianGrid vertical={false} stroke="#E7E1DC" />
+                  <XAxis
+                    dataKey="label"
+                    interval={0}
+                    tickLine={false}
+                    axisLine={false}
                   />
+                  <YAxis
+                    allowDecimals={false}
+                    width={36}
+                    tickLine={false}
+                    axisLine={false}
+                  />
+                  <ChartTooltip content={<ChartTooltipContent />} />
+                  <Bar dataKey="visits" radius={[4, 4, 0, 0]} isAnimationActive={false}>
+                    {(charts?.peak_hours ?? []).map((row) => (
+                      <Cell
+                        key={row.hour}
+                        fill={
+                          peakMax > 0 && row.visits === peakMax
+                            ? MAROON
+                            : PEAK_BEIGE
+                        }
+                      />
+                    ))}
+                  </Bar>
                 </BarChart>
               </ChartContainer>
-            }
-            table={
-              <BucketTable
-                columns={[
-                  { header: "Duration", cell: (row) => (row as { label: string }).label },
-                  { header: "Visits", cell: (row) => String((row as { visits: number }).visits) },
-                ]}
-                rows={charts?.duration_bands ?? []}
-              />
             }
           />
 
           <ChartSection
-            title={
-              charts
-                ? breakdownChartTitle(charts.breakdown_grouping)
-                : "Visits by location"
-            }
-            rangeLabel={charts?.range_label}
+            title="Visitors by department"
             loading={chartsLoading}
             error={chartsError}
-            empty={chartsEmpty}
-            hasData={Boolean(charts && !charts.empty && charts.breakdown.length > 0)}
+            empty={departmentsEmpty}
+            emptyText="No visits in the last 30 days."
+            hasData={departmentRows.length > 0}
             onRetry={() => void chartsQuery.refetch()}
             chart={
-              <ChartContainer
-                config={VISITS_CHART_CONFIG}
-                className="aspect-[5/2] max-h-64 w-full"
-              >
-                <BarChart data={charts?.breakdown ?? []} accessibilityLayer>
-                  <XAxis dataKey="label" interval={0} angle={-25} textAnchor="end" height={56} label={{
-                    value: charts ? breakdownAxisLabel(charts.breakdown_grouping) : "Location",
-                    position: "insideBottom",
-                    offset: -4,
-                  }} />
-                  <YAxis allowDecimals={false} width={32} label={{ value: "Visits", angle: -90, position: "insideLeft" }} />
-                  <ChartTooltip content={<ChartTooltipContent />} />
-                  <Bar
-                    dataKey="visits"
-                    fill="var(--color-visits)"
-                    isAnimationActive={false}
-                  />
-                </BarChart>
-              </ChartContainer>
-            }
-            table={
-              <BucketTable
-                columns={[
-                  {
-                    header: charts
-                      ? breakdownAxisLabel(charts.breakdown_grouping)
-                      : "Location",
-                    cell: (row) => (row as { label: string }).label,
-                  },
-                  { header: "Visits", cell: (row) => String((row as { visits: number }).visits) },
-                ]}
-                rows={charts?.breakdown ?? []}
-              />
+              <div className="flex flex-col gap-4 sm:flex-row sm:items-center">
+                <div className="flex min-w-0 flex-1 flex-col items-center gap-3">
+                  <ChartContainer
+                    config={DAILY_CHART_CONFIG}
+                    className="aspect-square max-h-52 w-full max-w-52"
+                  >
+                    <PieChart accessibilityLayer>
+                      <Pie
+                        data={departmentRows}
+                        dataKey="visits"
+                        nameKey="label"
+                        innerRadius="62%"
+                        outerRadius="82%"
+                        stroke="#FFFFFF"
+                        strokeWidth={2}
+                        isAnimationActive={false}
+                      >
+                        {departmentRows.map((row) => (
+                          <Cell
+                            key={row.code}
+                            fill={departmentColor(row.code)}
+                          />
+                        ))}
+                      </Pie>
+                      <ChartTooltip
+                        content={<ChartTooltipContent nameKey="label" />}
+                      />
+                    </PieChart>
+                  </ChartContainer>
+                  <ul className="flex flex-wrap justify-center gap-x-3 gap-y-1">
+                    {departmentRows.map((row) => (
+                      <li
+                        key={row.code}
+                        className="flex items-center gap-1.5 text-xs text-foreground"
+                      >
+                        <span
+                          className="size-2.5 rounded-sm"
+                          style={{ backgroundColor: departmentColor(row.code) }}
+                          aria-hidden="true"
+                        />
+                        {row.short_label}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+                <DepartmentLegend departments={departmentRows} />
+              </div>
             }
           />
         </div>
@@ -1027,7 +1138,7 @@ export function VisitorStatistics({ permissions }: VisitorStatisticsProps) {
                     them.
                   </p>
                 ) : null}
-                {rankingsError && !rankings ? (
+                {!rangeReady ? null : rankingsError && !rankings ? (
                   <ErrorRetry
                     error={rankingsError}
                     onRetry={() => void rankingsQuery.refetch()}
@@ -1161,7 +1272,7 @@ export function VisitorStatistics({ permissions }: VisitorStatisticsProps) {
                   </dl>
                 ) : null}
 
-                {recordsLoading && !records ? (
+                {!rangeReady ? null : recordsLoading && !records ? (
                   <LoadingText />
                 ) : recordsError && !records ? (
                   <ErrorRetry
@@ -1287,7 +1398,7 @@ export function VisitorStatistics({ permissions }: VisitorStatisticsProps) {
                     type="button"
                     variant="outline"
                     size="sm"
-                    disabled={exportingFormat !== null}
+                    disabled={!rangeReady || exportingFormat !== null}
                     onClick={() => void runReportExport("csv")}
                   >
                     Download CSV
@@ -1296,7 +1407,7 @@ export function VisitorStatistics({ permissions }: VisitorStatisticsProps) {
                     type="button"
                     variant="outline"
                     size="sm"
-                    disabled={exportingFormat !== null}
+                    disabled={!rangeReady || exportingFormat !== null}
                     onClick={() => void runReportExport("xlsx")}
                   >
                     Download Excel
@@ -1385,35 +1496,6 @@ function ReportPreviewTable({ report }: { report: AnalyticsReport }) {
         </TableBody>
       </Table>
     </div>
-  );
-}
-
-function BucketTable({
-  columns,
-  rows,
-}: {
-  columns: { header: string; cell: (row: unknown) => string }[];
-  rows: unknown[];
-}) {
-  return (
-    <Table>
-      <TableHeader>
-        <TableRow>
-          {columns.map((column) => (
-            <TableHead key={column.header}>{column.header}</TableHead>
-          ))}
-        </TableRow>
-      </TableHeader>
-      <TableBody>
-        {rows.map((row, index) => (
-          <TableRow key={index}>
-            {columns.map((column) => (
-              <TableCell key={column.header}>{column.cell(row)}</TableCell>
-            ))}
-          </TableRow>
-        ))}
-      </TableBody>
-    </Table>
   );
 }
 

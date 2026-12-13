@@ -640,10 +640,55 @@ def test_empty_charts_do_not_draw_a_series(auth_client, db):
     assert response.status_code == 200
     body = response.json()
     assert body["empty"] is True
-    assert body["hours"] == []
-    assert body["weekdays"] == []
-    assert body["duration_bands"] == []
-    assert body["breakdown"] == []
+    assert len(body["daily"]) == 30
+    assert len(body["monthly"]) == 12
+    assert len(body["peak_hours"]) == 12
+    assert body["departments"] == []
+    assert all(row["visits"] == 0 for row in body["daily"])
+
+
+def test_charts_ignore_an_incomplete_custom_range(auth_client, db):
+    _login(
+        auth_client,
+        db,
+        username="head",
+        role_name="Department Head",
+        department_code="COLLEGE",
+    )
+    response = auth_client.get(
+        "/api/v1/attendance/analytics/charts",
+        params={"preset": "custom"},
+    )
+    assert response.status_code == 200
+    assert len(response.json()["daily"]) == 30
+
+
+def test_charts_count_a_visit_on_the_daily_and_department_series(auth_client, db):
+    college = _device(db, "COLLEGE", "Entrance")
+    _visit(db, college)
+    db.commit()
+    _login(
+        auth_client,
+        db,
+        username="head",
+        role_name="Department Head",
+        department_code="COLLEGE",
+    )
+    response = auth_client.get(
+        "/api/v1/attendance/analytics/charts",
+        params={"preset": "today"},
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["empty"] is False
+    assert body["daily"][-1]["date"] == "2026-12-12"
+    assert body["daily"][-1]["visits"] == 1
+    assert body["monthly"][-1]["label"] == "Dec"
+    assert body["monthly"][-1]["visits"] == 1
+    assert body["departments"][0]["label"] == "College Library"
+    assert body["departments"][0]["share"] == 100
+    peak = {row["hour"]: row["visits"] for row in body["peak_hours"]}
+    assert peak[9] == 0
 
 
 def test_daily_report_preview_has_metadata(auth_client, db):

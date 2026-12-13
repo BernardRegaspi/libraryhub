@@ -37,6 +37,32 @@ export type AnalyticsQueryInput = {
   location?: string;
 };
 
+export function customRangeProblem(
+  start: string,
+  end: string,
+): "missing" | "invalid" | null {
+  if (!start || !end) {
+    return "missing";
+  }
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(start) || !/^\d{4}-\d{2}-\d{2}$/.test(end)) {
+    return "invalid";
+  }
+  const startDate = new Date(`${start}T00:00:00`);
+  const endDate = new Date(`${end}T00:00:00`);
+  if (Number.isNaN(startDate.getTime()) || Number.isNaN(endDate.getTime())) {
+    return "invalid";
+  }
+  if (endDate < startDate) {
+    return "invalid";
+  }
+  const inclusiveDays =
+    Math.round((endDate.getTime() - startDate.getTime()) / 86_400_000) + 1;
+  if (inclusiveDays > 366) {
+    return "invalid";
+  }
+  return null;
+}
+
 export function analyticsQuery(input: AnalyticsQueryInput): string {
   const params = new URLSearchParams();
   params.set("preset", input.preset);

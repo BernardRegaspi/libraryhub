@@ -9,8 +9,11 @@ from app.services.attendance_analytics import (
     classify_visit_group,
     completed_seconds,
     duration_band,
+    hour_label,
     resolve_range,
+    share_percents,
     summarize_visits,
+    visitor_chart_payload,
 )
 
 MANILA = ZoneInfo("Asia/Manila")
@@ -158,3 +161,68 @@ def test_exact_duration_boundaries_use_the_higher_band():
     assert duration_band(2 * 60 * 60) == "2_to_4"
     assert duration_band(4 * 60 * 60) == "over_4"
     assert duration_band(30 * 60 - 1) == "under_30"
+
+
+def test_chart_hour_labels_match_the_peak_hours_axis():
+    assert hour_label(7) == "7AM"
+    assert hour_label(12) == "12PM"
+    assert hour_label(18) == "6PM"
+
+
+def test_department_shares_sum_to_one_hundred():
+    assert share_percents([1, 1, 1]) == [34, 33, 33]
+    assert share_percents([0, 0]) == [0, 0]
+
+
+def test_visitor_charts_use_fixed_windows_and_weekday_peak_hours():
+    college = SimpleNamespace(
+        id="college",
+        code="COLLEGE",
+        name="College Library",
+    )
+    visits = [
+        SimpleNamespace(
+            department_id="college",
+            check_in_at=datetime(2026, 12, 11, 9, 0, tzinfo=MANILA),
+        ),
+        SimpleNamespace(
+            department_id="college",
+            check_in_at=datetime(2026, 12, 12, 15, 0, tzinfo=MANILA),
+        ),
+    ]
+    payload = visitor_chart_payload(visits, [college], AS_OF.date())
+    assert len(payload["daily"]) == 30
+    assert payload["daily"][0]["label"] == "11-13"
+    assert payload["daily"][-1]["date"] == "2026-12-12"
+    assert payload["daily"][-1]["visits"] == 1
+    assert payload["daily"][-2]["visits"] == 1
+    assert len(payload["monthly"]) == 12
+    assert payload["monthly"][0]["label"] == "Jan"
+    assert payload["monthly"][-1]["label"] == "Dec"
+    assert payload["monthly"][-1]["visits"] == 2
+    assert [row["label"] for row in payload["peak_hours"]] == [
+        "7AM",
+        "8AM",
+        "9AM",
+        "10AM",
+        "11AM",
+        "12PM",
+        "1PM",
+        "2PM",
+        "3PM",
+        "4PM",
+        "5PM",
+        "6PM",
+    ]
+    peak = {row["hour"]: row["visits"] for row in payload["peak_hours"]}
+    assert peak[9] == 1
+    assert peak[15] == 0
+    assert payload["departments"] == [
+        {
+            "code": "COLLEGE",
+            "short_label": "College",
+            "label": "College Library",
+            "visits": 2,
+            "share": 100,
+        }
+    ]

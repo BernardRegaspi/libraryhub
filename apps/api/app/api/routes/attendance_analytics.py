@@ -129,7 +129,6 @@ def charts_route(
             preset=preset,
             start=start,
             end=end,
-            breakdown_by_department=payload.active_department_id is None,
         )
     except AnalyticsError as exc:
         _raise_analytics(exc)

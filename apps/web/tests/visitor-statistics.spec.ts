@@ -113,31 +113,44 @@ const SUMMARY_OK = {
 
 const CHARTS_OK = {
   empty: false,
-  range_label: "Today, Dec 12, 2026",
-  hours: [{ hour: 9, check_ins: 2 }],
-  weekdays: [{ weekday: "Friday", visits: 5 }],
-  duration_bands: [
-    { band: "0-30", label: "0–30 min", visits: 1 },
+  daily: [
+    { date: "2026-12-11", label: "12-11", visits: 3 },
+    { date: "2026-12-12", label: "12-12", visits: 2 },
   ],
-  breakdown_grouping: "location" as const,
-  breakdown: [
+  monthly: [
+    { month: "2026-11-01", label: "Nov", visits: 8 },
+    { month: "2026-12-01", label: "Dec", visits: 5 },
+  ],
+  peak_hours: [
+    { hour: 9, label: "9AM", visits: 2 },
+    { hour: 15, label: "3PM", visits: 4 },
+  ],
+  departments: [
     {
-      key: "entrance",
-      label: "Entrance",
+      code: "COLLEGE",
+      short_label: "College",
+      label: "College Library",
       visits: 5,
-      active_open: 0,
+      share: 100,
     },
   ],
 };
 
 const CHARTS_EMPTY = {
   empty: true,
-  range_label: "Today, Dec 12, 2026",
-  hours: [],
-  weekdays: [],
-  duration_bands: [],
-  breakdown_grouping: "location" as const,
-  breakdown: [],
+  daily: [
+    { date: "2026-12-11", label: "12-11", visits: 0 },
+    { date: "2026-12-12", label: "12-12", visits: 0 },
+  ],
+  monthly: [
+    { month: "2026-11-01", label: "Nov", visits: 0 },
+    { month: "2026-12-01", label: "Dec", visits: 0 },
+  ],
+  peak_hours: [
+    { hour: 9, label: "9AM", visits: 0 },
+    { hour: 15, label: "3PM", visits: 0 },
+  ],
+  departments: [],
 };
 
 const RANKINGS_OK = {
@@ -267,10 +280,27 @@ test.beforeAll(async () => {
         return;
       }
 
+      const search = new URL(url, "http://127.0.0.1").searchParams;
+      const customIncomplete =
+        search.get("preset") === "custom" &&
+        (!search.get("start") || !search.get("end"));
+
       if (
         pathname === "/api/v1/attendance/analytics/summary" &&
         request.method === "GET"
       ) {
+        if (customIncomplete) {
+          response.writeHead(422, { "Content-Type": "application/json" });
+          response.end(
+            JSON.stringify({
+              detail: {
+                code: "invalid_range",
+                message: "Choose a start date and an end date within 366 days.",
+              },
+            }),
+          );
+          return;
+        }
         if (mode === "summary-fail") {
           response.writeHead(503, { "Content-Type": "application/json" });
           response.end(
@@ -302,6 +332,18 @@ test.beforeAll(async () => {
         pathname === "/api/v1/attendance/analytics/rankings" &&
         request.method === "GET"
       ) {
+        if (customIncomplete) {
+          response.writeHead(422, { "Content-Type": "application/json" });
+          response.end(
+            JSON.stringify({
+              detail: {
+                code: "invalid_range",
+                message: "Choose a start date and an end date within 366 days.",
+              },
+            }),
+          );
+          return;
+        }
         response.writeHead(200, { "Content-Type": "application/json" });
         response.end(JSON.stringify(RANKINGS_OK));
         return;
@@ -311,6 +353,18 @@ test.beforeAll(async () => {
         pathname === "/api/v1/attendance/analytics/records" &&
         request.method === "GET"
       ) {
+        if (customIncomplete) {
+          response.writeHead(422, { "Content-Type": "application/json" });
+          response.end(
+            JSON.stringify({
+              detail: {
+                code: "invalid_range",
+                message: "Choose a start date and an end date within 366 days.",
+              },
+            }),
+          );
+          return;
+        }
         response.writeHead(200, { "Content-Type": "application/json" });
         response.end(JSON.stringify(RECORDS_OK));
         return;
@@ -320,6 +374,18 @@ test.beforeAll(async () => {
         pathname.startsWith("/api/v1/attendance/analytics/reports/") &&
         request.method === "GET"
       ) {
+        if (customIncomplete) {
+          response.writeHead(422, { "Content-Type": "application/json" });
+          response.end(
+            JSON.stringify({
+              detail: {
+                code: "invalid_range",
+                message: "Choose a start date and an end date within 366 days.",
+              },
+            }),
+          );
+          return;
+        }
         response.writeHead(200, { "Content-Type": "application/json" });
         response.end(JSON.stringify(REPORT_OK));
         return;
@@ -416,11 +482,11 @@ test("visitor statistics page shows the heading and four cards", async ({
   await expect(summaryCards.getByText("Completed hours", { exact: true })).toBeVisible();
 });
 
-function checkInsByHourCard(page: Page) {
+function dailyVisitorsCard(page: Page) {
   return page.locator('[data-slot="card"]').filter({
     has: page
       .locator('[data-slot="card-title"]')
-      .filter({ hasText: /^Check-ins by hour$/ }),
+      .filter({ hasText: /^Daily visitors \(last 30 days\)$/ }),
   });
 }
 
@@ -437,19 +503,81 @@ test("failed summary shows the attendance error and retry", async ({ page }) => 
     summaryCards.getByRole("button", { name: "Try again" }),
   ).toHaveCount(4);
 
-  const hourChart = checkInsByHourCard(page);
-  await expect(hourChart.getByRole("cell", { name: "9", exact: true })).toBeVisible();
-  await expect(hourChart.getByRole("cell", { name: "2", exact: true })).toBeVisible();
+  const dailyChart = dailyVisitorsCard(page);
+  await expect(dailyChart).toBeVisible();
+  await expect(dailyChart.getByRole("alert")).toHaveCount(0);
 });
 
-test("empty charts show the empty range sentence", async ({ page }) => {
+test("empty charts keep the visitor chart titles", async ({ page }) => {
   await setMode(page, "charts-empty");
   await page.goto("/analytics");
-  await expect(page.getByText("Check-ins by hour", { exact: true })).toBeVisible();
-  await expect(page.getByText("Visits by weekday", { exact: true })).toBeVisible();
   await expect(
-    page.getByText("No visits in this range.", { exact: true }),
-  ).toHaveCount(4);
+    page.getByText("Daily visitors (last 30 days)", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByText("Monthly visitors (12 months)", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByText("Peak hours (weekday profile)", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByText("Visitors by department", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByText("No visits in the last 30 days.", { exact: true }),
+  ).toBeVisible();
+  const chartCards = page.locator('[data-slot="card"]').filter({
+    has: page.locator('[data-slot="card-title"]').filter({
+      hasText:
+        /^(Daily visitors \(last 30 days\)|Monthly visitors \(12 months\)|Peak hours \(weekday profile\)|Visitors by department)$/,
+    }),
+  });
+  await expect(chartCards.locator("table")).toHaveCount(0);
+});
+
+test("custom range waits for both dates", async ({ page }) => {
+  await setMode(page, "head");
+  await page.goto("/analytics");
+  await page.getByRole("combobox", { name: "Date range" }).click();
+  await page.getByRole("option", { name: "Custom" }).click();
+  await expect(
+    page.getByText("Choose a start date and an end date.", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByText("Choose a start date and an end date within 366 days.", {
+      exact: true,
+    }),
+  ).toHaveCount(0);
+  await expect(
+    summaryCardsSection(page).getByRole("button", { name: "Try again" }),
+  ).toHaveCount(0);
+  await expect(
+    page.getByText("Daily visitors (last 30 days)", { exact: true }),
+  ).toBeVisible();
+  await page.getByLabel("Start").fill("2026-12-01");
+  await page.getByLabel("End").fill("2026-12-12");
+  await expect(
+    page.getByText("Choose a start date and an end date.", { exact: true }),
+  ).toHaveCount(0);
+  await expect(page.getByText("Total visits", { exact: true })).toBeVisible();
+  await expect(
+    summaryCardsSection(page).getByText("5", { exact: true }),
+  ).toBeVisible();
+});
+
+test("department chart shows the live library legend", async ({ page }) => {
+  await setMode(page, "head");
+  await page.goto("/analytics");
+  const department = page.locator('[data-slot="card"]').filter({
+    has: page
+      .locator('[data-slot="card-title"]')
+      .filter({ hasText: /^Visitors by department$/ }),
+  });
+  await expect(department.getByText("College", { exact: true })).toHaveCount(2);
+  await expect(
+    department.getByText("College Library", { exact: true }),
+  ).toBeVisible();
+  await expect(department.getByText("100%", { exact: true })).toBeVisible();
 });
 
 test("auditor preview hides download buttons", async ({ page }) => {

@@ -11,37 +11,38 @@ export type AnalyticsSummary = {
   locations: string[];
 };
 
-export type AnalyticsHourBucket = {
+export type AnalyticsDailyPoint = {
+  date: string;
+  label: string;
+  visits: number;
+};
+
+export type AnalyticsMonthlyPoint = {
+  month: string;
+  label: string;
+  visits: number;
+};
+
+export type AnalyticsPeakHour = {
   hour: number;
-  check_ins: number;
-};
-
-export type AnalyticsWeekdayBucket = {
-  weekday: string;
-  visits: number;
-};
-
-export type AnalyticsDurationBand = {
-  band: string;
   label: string;
   visits: number;
 };
 
-export type AnalyticsBreakdownRow = {
-  key: string;
+export type AnalyticsDepartmentShare = {
+  code: string;
+  short_label: string;
   label: string;
   visits: number;
-  active_open: number;
+  share: number;
 };
 
 export type AnalyticsCharts = {
   empty: boolean;
-  range_label: string;
-  hours: AnalyticsHourBucket[];
-  weekdays: AnalyticsWeekdayBucket[];
-  duration_bands: AnalyticsDurationBand[];
-  breakdown_grouping: "department" | "location";
-  breakdown: AnalyticsBreakdownRow[];
+  daily: AnalyticsDailyPoint[];
+  monthly: AnalyticsMonthlyPoint[];
+  peak_hours: AnalyticsPeakHour[];
+  departments: AnalyticsDepartmentShare[];
 };
 
 export function fetchAnalyticsSummary(query: string): Promise<AnalyticsSummary> {

@@ -347,18 +347,6 @@ def _apply_location(query, location: str | None):
     return query
 
 
-def _empty_charts_payload(range_label: str, breakdown_grouping: str) -> dict:
-    return {
-        "empty": True,
-        "range_label": range_label,
-        "hours": [],
-        "weekdays": [],
-        "duration_bands": [],
-        "breakdown_grouping": breakdown_grouping,
-        "breakdown": [],
-    }
-
-
 def _visit_rows(
     db: Session,
     *,
@@ -491,6 +479,163 @@ def load_summary(
     }
 
 
+_CHART_DEPARTMENT_ORDER = ("COLLEGE", "SHS", "JHS", "GRADUATE", "GRADE")
+_CHART_DEPARTMENT_SHORT = {
+    "COLLEGE": "College",
+    "SHS": "Senior High",
+    "JHS": "Junior High",
+    "GRADUATE": "Graduate",
+    "GRADE": "Grade School",
+}
+_MONTH_SHORT = (
+    "Jan",
+    "Feb",
+    "Mar",
+    "Apr",
+    "May",
+    "Jun",
+    "Jul",
+    "Aug",
+    "Sep",
+    "Oct",
+    "Nov",
+    "Dec",
+)
+_PEAK_HOURS = tuple(range(7, 19))
+
+
+def hour_label(hour: int) -> str:
+    if hour == 0:
+        return "12AM"
+    if hour < 12:
+        return f"{hour}AM"
+    if hour == 12:
+        return "12PM"
+    return f"{hour - 12}PM"
+
+
+def share_percents(counts: list[int]) -> list[int]:
+    total = sum(counts)
+    if total <= 0:
+        return [0 for _ in counts]
+    shares = [round(count * 100 / total) for count in counts]
+    drift = 100 - sum(shares)
+    if drift != 0 and shares:
+        index = max(range(len(counts)), key=lambda item: (counts[item], -item))
+        shares[index] += drift
+    return shares
+
+
+def _month_starts(as_of: date) -> list[date]:
+    months: list[date] = []
+    year = as_of.year
+    month = as_of.month
+    for offset in range(11, -1, -1):
+        shifted = month - offset
+        shifted_year = year
+        while shifted <= 0:
+            shifted += 12
+            shifted_year -= 1
+        months.append(date(shifted_year, shifted, 1))
+    return months
+
+
+def visitor_chart_payload(visits, departments, as_of: date) -> dict:
+    daily_start = as_of - timedelta(days=29)
+    month_starts = _month_starts(as_of)
+
+    daily_counts = {
+        daily_start + timedelta(days=offset): 0 for offset in range(30)
+    }
+    monthly_counts = {month: 0 for month in month_starts}
+    peak_counts = {hour: 0 for hour in _PEAK_HOURS}
+    department_counts = {department.id: 0 for department in departments}
+
+    for visit in visits:
+        check_in = visit.check_in_at.astimezone(MANILA)
+        visit_date = check_in.date()
+        if visit_date in daily_counts:
+            daily_counts[visit_date] += 1
+        month_key = visit_date.replace(day=1)
+        if month_key in monthly_counts:
+            monthly_counts[month_key] += 1
+        if (
+            daily_start <= visit_date <= as_of
+            and check_in.weekday() < 5
+            and check_in.hour in peak_counts
+        ):
+            peak_counts[check_in.hour] += 1
+        if (
+            daily_start <= visit_date <= as_of
+            and visit.department_id in department_counts
+        ):
+            department_counts[visit.department_id] += 1
+
+    ordered = sorted(
+        departments,
+        key=lambda department: (
+            _CHART_DEPARTMENT_ORDER.index(department.code)
+            if department.code in _CHART_DEPARTMENT_ORDER
+            else len(_CHART_DEPARTMENT_ORDER),
+            department.name,
+        ),
+    )
+    visible = [
+        department
+        for department in ordered
+        if department_counts.get(department.id, 0) > 0
+    ]
+    shares = share_percents(
+        [department_counts[department.id] for department in visible],
+    )
+
+    daily = [
+        {
+            "date": day.isoformat(),
+            "label": day.strftime("%m-%d"),
+            "visits": daily_counts[day],
+        }
+        for day in daily_counts
+    ]
+    monthly = [
+        {
+            "month": month.isoformat(),
+            "label": _MONTH_SHORT[month.month - 1],
+            "visits": monthly_counts[month],
+        }
+        for month in month_starts
+    ]
+    peak_hours = [
+        {
+            "hour": hour,
+            "label": hour_label(hour),
+            "visits": peak_counts[hour],
+        }
+        for hour in _PEAK_HOURS
+    ]
+    department_rows = [
+        {
+            "code": department.code,
+            "short_label": _CHART_DEPARTMENT_SHORT.get(
+                department.code,
+                department.name,
+            ),
+            "label": department.name,
+            "visits": department_counts[department.id],
+            "share": shares[index],
+        }
+        for index, department in enumerate(visible)
+    ]
+    recent_visits = sum(row["visits"] for row in daily)
+    return {
+        "empty": recent_visits == 0 and sum(row["visits"] for row in monthly) == 0,
+        "daily": daily,
+        "monthly": monthly,
+        "peak_hours": peak_hours,
+        "departments": department_rows,
+    }
+
+
 def load_charts(
     db: Session,
     *,
@@ -499,61 +644,28 @@ def load_charts(
     preset: str,
     start: str | None,
     end: str | None,
-    breakdown_by_department: bool = False,
 ) -> dict:
+    del preset, start, end
     now = attendance_now(db)
-    range_label = _range_label(preset, start, end)
-    breakdown_grouping = "department" if breakdown_by_department else "location"
-
-    if not department_ids:
-        return _empty_charts_payload(range_label, breakdown_grouping)
-
-    range_start, range_end = resolve_range(preset, start, end, now)
-    visits = _visit_rows(
-        db,
-        department_ids=department_ids,
-        location=location,
-        range_start=range_start,
-        range_end=range_end,
-    ).all()
-
-    if not visits:
-        return _empty_charts_payload(range_label, breakdown_grouping)
-
-    hour_counts = [0] * 24
-    weekday_counts = [0] * 7
-    band_counts = {band: 0 for band, _label in _DURATION_BANDS}
-
-    for visit in visits:
-        check_in = visit.check_in_at.astimezone(MANILA)
-        hour_counts[check_in.hour] += 1
-        weekday_counts[check_in.weekday()] += 1
-        seconds = completed_seconds(visit)
-        if seconds is not None:
-            band_counts[duration_band(seconds)] += 1
-
-    return {
-        "empty": False,
-        "range_label": range_label,
-        "hours": [{"hour": hour, "check_ins": hour_counts[hour]} for hour in range(24)],
-        "weekdays": [
-            {"weekday": _WEEKDAYS[index], "visits": weekday_counts[index]}
-            for index in range(7)
-        ],
-        "duration_bands": [
-            {"band": band, "label": label, "visits": band_counts[band]}
-            for band, label in _DURATION_BANDS
-        ],
-        "breakdown_grouping": breakdown_grouping,
-        "breakdown": _breakdown_rows(
+    as_of = now.astimezone(MANILA).date()
+    departments = []
+    if department_ids:
+        departments = (
+            db.query(LibraryDepartment)
+            .filter(LibraryDepartment.id.in_(department_ids))
+            .all()
+        )
+    visits = []
+    if department_ids:
+        month_starts = _month_starts(as_of)
+        visits = _visit_rows(
             db,
             department_ids=department_ids,
             location=location,
-            range_start=range_start,
-            range_end=range_end,
-            breakdown_grouping=breakdown_grouping,
-        ),
-    }
+            range_start=_manila_midnight(month_starts[0]),
+            range_end=_end_after_date(as_of),
+        ).all()
+    return visitor_chart_payload(visits, departments, as_of)
 
 
 class KohaRankingsError(Exception):
