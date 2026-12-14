@@ -337,6 +337,98 @@ def test_missing_course_code_counts_missing_academic_not_invalid_only(db):
     assert job["counts"]["missing_academic_information"] == 1
 
 
+def test_grade_school_preview_derives_department(db):
+    content = (
+        "Student No.,Grade Level\n"
+        "202621671,Grade 3\n"
+    ).encode("utf-8")
+    job = create_preview_job(
+        db,
+        client=fake_koha_with_card("202621671", patron_id=17333),
+        dataset="student_academic",
+        educational_level="GRADE",
+        academic_year=None,
+        filename="grade.csv",
+        content=content,
+        user_id=None,
+    )
+    db.commit()
+    valid_tab = next(tab for tab in job["tabs"] if tab["key"] == "valid")
+    assert valid_tab["rows"][0]["preview"]["department"] == "GRADE"
+
+
+def test_upload_with_unmapped_student_header_creates_job_then_mapping_fixes(db):
+    content = (
+        "Learner Ref,Year Level,Program Code,Program Name\n"
+        "202621671,1,ABCOM,Bachelor of Arts in Communication\n"
+    ).encode("utf-8")
+    job = create_preview_job(
+        db,
+        client=fake_koha_with_card("202621671", patron_id=17333),
+        dataset="student_academic",
+        educational_level="COLLEGE",
+        academic_year=None,
+        filename="unmap.csv",
+        content=content,
+        user_id=None,
+    )
+    db.commit()
+    assert job["status"] == "preview"
+    assert job["counts"]["invalid"] == 1
+    job_id = uuid.UUID(job["id"])
+    updated = apply_mapping(
+        db,
+        job_id,
+        mapping={
+            "Learner Ref": "student_id",
+            "Year Level": "year_level",
+            "Program Code": "course_code",
+            "Program Name": "course_name",
+        },
+        client=fake_koha_with_card("202621671", patron_id=17333),
+    )
+    db.commit()
+    assert updated["counts"]["matched"] == 1
+
+
+def test_invalid_row_errors_include_source_file(db):
+    job = create_preview_job(
+        db,
+        client=fake_koha_with_card("202621671", patron_id=17333),
+        dataset="student_academic",
+        educational_level="COLLEGE",
+        academic_year=None,
+        filename="college.csv",
+        content=UNKNOWN_PROGRAM_CSV,
+        user_id=None,
+    )
+    db.commit()
+    invalid_tab = next(tab for tab in job["tabs"] if tab["key"] == "invalid")
+    errors = invalid_tab["rows"][0]["errors"]
+    assert errors
+    assert all(err["source_file"] == "college.csv" for err in errors)
+
+
+def test_missing_student_number_does_not_count_missing_academic(db):
+    content = (
+        "Student No.,Year Level,Program Code,Program Name\n"
+        ",1,ABCOM,Bachelor of Arts in Communication\n"
+    ).encode("utf-8")
+    job = create_preview_job(
+        db,
+        client=fake_koha_with_card("202621671", patron_id=17333),
+        dataset="student_academic",
+        educational_level="COLLEGE",
+        academic_year=None,
+        filename="no-id.csv",
+        content=content,
+        user_id=None,
+    )
+    db.commit()
+    assert job["counts"]["invalid"] == 1
+    assert job["counts"]["missing_academic_information"] == 0
+
+
 def test_apply_mapping_revalidates(db):
     job = create_preview_job(
         db,

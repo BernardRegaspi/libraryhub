@@ -434,8 +434,24 @@ def _map_source_row(
     return mapped
 
 
-def _row_errors(errors: list[dict[str, str]]) -> list[dict[str, str]]:
-    return [{"field": item["field"], "reason": item["reason"]} for item in errors]
+def _row_errors(
+    errors: list[dict[str, str]],
+    *,
+    source_file: str,
+    row_number: int,
+    student_id: str | None,
+) -> list[dict[str, Any]]:
+    student_value = (student_id or "").strip()
+    return [
+        {
+            "source_file": source_file,
+            "row_number": row_number,
+            "student_id": student_value,
+            "field": item["field"],
+            "reason": item["reason"],
+        }
+        for item in errors
+    ]
 
 
 def _academic_signature(preview: dict[str, Any]) -> tuple[Any, ...]:
@@ -498,7 +514,6 @@ def _validate_student_row(
     student_raw = mapped.get("student_id", "").strip()
     if not student_raw:
         errors.append({"field": "student_id", "reason": "Student number is required."})
-        missing_academic = True
         return errors, None, None, missing_academic
 
     if not _STUDENT_ID_PATTERN.fullmatch(student_raw):
@@ -588,6 +603,24 @@ def _validate_student_row(
             write.year_level = year_value
 
     elif level.code in _SCHOOL_LEVEL_CODES:
+        derived_department_code = level.code
+        mapped_department = normalized.get("department", "").strip()
+        if mapped_department:
+            resolved_department = _resolve_department(
+                db,
+                level_id=level.id,
+                raw=mapped_department,
+            )
+            if resolved_department is None:
+                errors.append({"field": "department", "reason": "Unknown department."})
+            elif resolved_department.code != derived_department_code:
+                errors.append(
+                    {
+                        "field": "department",
+                        "reason": "Department does not match this educational level.",
+                    }
+                )
+        write.department = derived_department_code
         if normalized.get("course_code") or normalized.get("year_level"):
             errors.append(
                 {"field": "course_code", "reason": "Program is not used for this level."}
@@ -882,6 +915,7 @@ def _process_preview(
 
     rendered_rows: list[dict[str, Any]] = []
     db_rows: list[DataTransferJobRow] = []
+    source_file = job.filename
 
     for item in prepared:
         row_number = item["row_number"]
@@ -947,7 +981,13 @@ def _process_preview(
             errors, preview = _validate_catalog_row(job.dataset_type, mapped, db)
             classification = "invalid" if errors else "valid"
 
-        stored_errors = _row_errors(errors)
+        student_value = mapped.get("student_id")
+        stored_errors = _row_errors(
+            errors,
+            source_file=source_file,
+            row_number=row_number,
+            student_id=student_value,
+        )
         if missing_academic:
             stored_errors = [
                 {**err, "missing_academic": True} for err in stored_errors
@@ -1003,9 +1043,9 @@ def create_preview_job(
         raise _invalid_import_mapping()
 
     table = parse_tabular_file(filename, content)
+    if not table.headers:
+        raise _invalid_import_file()
     mapping = suggest_mapping(table.headers, dataset)
-    if not _mapping_usable(dataset, mapping):
-        raise _invalid_import_mapping()
 
     level_code = educational_level.strip().upper() if educational_level else None
     if dataset == "student_academic":
