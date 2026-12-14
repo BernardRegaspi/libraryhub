@@ -146,23 +146,15 @@ def test_search_without_academic_filter_attaches_overlay_or_null(db):
     assert by_id[99]["academic"] is None
 
 
-def test_academic_filter_q_and_page_slice(db):
+def test_academic_filter_q_total_and_paging_combined(db):
     _seed_bsn_and_abcom(db)
     client = HydrateClient({901: ROW_BSN, 902: ROW_ABCOM})
-
-    narrowed = search_patrons(
-        client,
-        PatronSearchParams(academic_level="COLLEGE", q="Reyes", page=1, per_page=20),
-        db=db,
-    )
-    assert narrowed["total"] == 1
-    assert narrowed["items"][0]["patron_id"] == 901
-    assert narrowed["items"][0]["surname"] == "Reyes"
 
     page_one = search_patrons(
         client,
         PatronSearchParams(
             academic_level="COLLEGE",
+            q="e",
             page=1,
             per_page=1,
             sort="surname",
@@ -178,6 +170,7 @@ def test_academic_filter_q_and_page_slice(db):
         client,
         PatronSearchParams(
             academic_level="COLLEGE",
+            q="e",
             page=2,
             per_page=1,
             sort="surname",
@@ -200,6 +193,22 @@ def test_numeric_year_without_program_must_exist_in_catalog(db):
     else:
         raise AssertionError("expected invalid_search")
     assert client.get_calls == []
+
+
+def test_academic_summary_counts_when_categories_load(db):
+    _seed_bsn_and_abcom(db)
+    client = HydrateClient({901: ROW_BSN, 902: ROW_ABCOM})
+
+    result = patron_summary(
+        client,
+        PatronSearchParams(academic_level="COLLEGE"),
+        db=db,
+    )
+    assert result["total"] == 2
+    assert isinstance(result["students"], int)
+    assert isinstance(result["faculty_staff"], int)
+    assert result["students"] == 2
+    assert result["faculty_staff"] == 0
 
 
 def test_academic_summary_unavailable_when_categories_fail(db):

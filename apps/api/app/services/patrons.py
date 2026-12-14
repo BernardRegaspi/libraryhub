@@ -689,6 +689,8 @@ def patron_summary(client, params: PatronSearchParams, db: Session) -> dict:
                 students = total if selected == "student" else 0
                 faculty_staff = total if selected == "faculty_staff" else 0
             else:
+                students = 0
+                faculty_staff = 0
                 for row in rows:
                     role = roles.get(str(row.get("category_id")))
                     if role == "student":
