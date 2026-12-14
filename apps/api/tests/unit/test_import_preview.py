@@ -204,6 +204,57 @@ def test_koha_timeout_or_auth_raises_patrons_unavailable(db, koha_exc):
     assert overlay_for_patron(db, 17333) is None
 
 
+CAREGIVING_PROGRAM_CSV = (
+    "code,name,educational_level\n"
+    "CAREGIVING-II,Caregiving NC II,COLLEGE\n"
+).encode("utf-8")
+
+ABCOM_PROGRAM_NO_DEPT_CSV = (
+    "code,name,educational_level,department\n"
+    "ABCOM,Bachelor of Arts in Communication,COLLEGE,\n"
+).encode("utf-8")
+
+
+def test_academic_programs_caregiving_blank_department_preview_valid(db):
+    job = create_preview_job(
+        db,
+        client=FakeKoha(),
+        dataset="academic_programs",
+        educational_level=None,
+        academic_year=None,
+        filename="programs.csv",
+        content=CAREGIVING_PROGRAM_CSV,
+        user_id=None,
+    )
+    db.commit()
+    assert job["counts"]["valid"] == 1
+    assert job["counts"]["invalid"] == 0
+    valid_tab = next(tab for tab in job["tabs"] if tab["key"] == "valid")
+    assert valid_tab["rows"][0]["preview"]["code"] == "CAREGIVING-II"
+    assert valid_tab["rows"][0]["preview"].get("department") is None
+
+
+def test_academic_programs_other_program_blank_department_invalid(db):
+    job = create_preview_job(
+        db,
+        client=FakeKoha(),
+        dataset="academic_programs",
+        educational_level=None,
+        academic_year=None,
+        filename="programs.csv",
+        content=ABCOM_PROGRAM_NO_DEPT_CSV,
+        user_id=None,
+    )
+    db.commit()
+    assert job["counts"]["invalid"] == 1
+    assert job["counts"]["valid"] == 0
+    invalid_tab = next(tab for tab in job["tabs"] if tab["key"] == "invalid")
+    dept_errors = [
+        err for err in invalid_tab["rows"][0]["errors"] if err.get("field") == "department"
+    ]
+    assert dept_errors
+
+
 def test_catalog_department_preview_does_not_write_catalog(db):
     before = db.execute(
         __import__("sqlalchemy").text(

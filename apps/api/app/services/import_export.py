@@ -326,7 +326,7 @@ def _required_mapped_fields(dataset: str) -> set[str]:
     if dataset == "academic_departments":
         return {"code", "name", "educational_level"}
     if dataset == "academic_programs":
-        return {"code", "name", "educational_level", "department"}
+        return {"code", "name", "educational_level"}
     if dataset == "academic_structure":
         return {"educational_level"}
     return set()
@@ -716,7 +716,8 @@ def _validate_catalog_row(
             errors.append({"field": "name", "reason": "Program name is required."})
         if not level_raw:
             errors.append({"field": "educational_level", "reason": "Educational level is required."})
-        if not department_raw:
+        is_caregiving = code.upper() == _CAREGIVING_CODE
+        if not department_raw and not is_caregiving:
             errors.append({"field": "department", "reason": "Department is required."})
         level = _resolve_level(db, level_raw) if level_raw else None
         if level_raw and level is None:
@@ -730,13 +731,17 @@ def _validate_catalog_row(
             errors.append({"field": "department", "reason": "Unknown department."})
         if errors:
             return errors, None
-        assert level is not None and department is not None
-        return [], {
+        assert level is not None
+        preview: dict[str, Any] = {
             "code": code.upper(),
             "name": name,
             "educational_level": level.code,
-            "department": department.code,
         }
+        if department is not None:
+            preview["department"] = department.code
+        elif is_caregiving:
+            preview["department"] = None
+        return [], preview
 
     if dataset == "academic_structure":
         level_raw = mapped.get("educational_level", "").strip()
