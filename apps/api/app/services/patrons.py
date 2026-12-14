@@ -47,7 +47,6 @@ _DIRECTORY_FIELDS = (
 )
 
 _COUNT_FIELDS = ("checkouts_count", "overdues_count")
-_PATRON_COUNT_EMBED = "checkouts+count,overdues+count"
 
 
 class PatronError(Exception):
@@ -542,6 +541,22 @@ def _year_or_grade_filter(
     return year_or_grade
 
 
+def _patron_row_from_list(client, patron_id: int) -> dict | None:
+    koha_params = {
+        "q": json.dumps({"patron_id": patron_id}),
+        "_page": "1",
+        "_per_page": "5",
+    }
+    listed, _headers = client.list_patrons(koha_params)
+    if not listed:
+        return None
+    for row in listed:
+        row_id = row.get("patron_id")
+        if row_id is not None and int(row_id) == patron_id:
+            return row
+    return None
+
+
 def _hydrated_academic_patrons(client, db: Session, params: PatronSearchParams) -> list[dict]:
     _validate_academic_search_catalog(db, params)
     patron_ids = matching_patron_ids(
@@ -555,15 +570,14 @@ def _hydrated_academic_patrons(client, db: Session, params: PatronSearchParams) 
     rows: list[dict] = []
     for patron_id in patron_ids:
         try:
-            rows.append(
-                client.get_patron(patron_id, embed=_PATRON_COUNT_EMBED)
-            )
-        except KohaNotFound:
-            continue
+            row = _patron_row_from_list(client, patron_id)
         except KohaTimeoutError as exc:
             raise _TIMEOUT from exc
         except KohaError as exc:
             raise _UNAVAILABLE from exc
+        if row is None:
+            continue
+        rows.append(row)
     query = build_patron_query(
         params.q,
         category_id=params.category_id,

@@ -1,4 +1,6 @@
-from app.integrations.koha.exceptions import KohaNotFound
+import json
+
+from app.integrations.koha.exceptions import KohaError, KohaNotFound
 from app.schemas.academic import AcademicWrite
 from app.schemas.patrons import PatronSearchParams
 from app.services.patron_academics import save_overlay
@@ -34,11 +36,27 @@ ROW_ABCOM = {
     "overdues_count": 0,
 }
 
+_COUNT_EMBED = "checkouts+count,overdues+count"
+
 
 class HydrateClient:
     def __init__(self, rows: dict[int, dict]):
         self.rows = rows
-        self.get_calls: list[int] = []
+        self.list_calls: list[dict] = []
+
+    def list_patrons(self, params):
+        self.list_calls.append(dict(params))
+        q_raw = params.get("q")
+        if not q_raw:
+            return [], {}
+        query = json.loads(q_raw)
+        patron_id = query.get("patron_id")
+        if patron_id is None:
+            return [], {}
+        row = self.rows.get(int(patron_id))
+        if row is None:
+            return [], {}
+        return [dict(row)], {}
 
     def list_patron_categories(self):
         return [{"patron_category_id": "ST", "name": "Student"}]
@@ -47,8 +65,8 @@ class HydrateClient:
         return {"CPL": "College Library"}
 
     def get_patron(self, patron_id: int, *, embed=None):
-        self.get_calls.append(patron_id)
-        assert embed == "checkouts+count,overdues+count"
+        if embed == _COUNT_EMBED:
+            raise KohaError()
         row = self.rows.get(patron_id)
         if row is None:
             raise KohaNotFound()
@@ -94,7 +112,24 @@ def test_academic_filter_pages_hydrated_matches(db):
     assert result["items"][0]["checkouts_count"] == 3
     assert result["items"][0]["overdues_count"] == 1
     assert "email" not in result["items"][0]
-    assert client.get_calls == [901]
+    assert any(
+        json.loads(call["q"]) == {"patron_id": 901} and call["_per_page"] == "5"
+        for call in client.list_calls
+    )
+
+
+def test_academic_filter_hydrates_via_list_when_get_patron_embed_fails(db):
+    _seed_bsn_and_abcom(db)
+    client = HydrateClient({901: ROW_BSN, 902: ROW_ABCOM})
+    params = PatronSearchParams(
+        academic_level="COLLEGE",
+        academic_department="CHE",
+        program_code="BSN",
+    )
+    result = search_patrons(client, params, db=db)
+    assert result["total"] == 1
+    assert result["items"][0]["patron_id"] == 901
+    assert result["items"][0]["checkouts_count"] == 3
 
 
 def test_search_without_academic_filter_attaches_overlay_or_null(db):
@@ -192,7 +227,7 @@ def test_numeric_year_without_program_must_exist_in_catalog(db):
         assert exc.code == "invalid_search"
     else:
         raise AssertionError("expected invalid_search")
-    assert client.get_calls == []
+    assert client.list_calls == []
 
 
 def test_academic_summary_counts_when_categories_load(db):
@@ -216,8 +251,6 @@ def test_academic_summary_unavailable_when_categories_fail(db):
 
     class BrokenCategoriesClient(HydrateClient):
         def list_patron_categories(self):
-            from app.integrations.koha.exceptions import KohaError
-
             raise KohaError()
 
     result = patron_summary(

@@ -1,3 +1,5 @@
+import json
+
 import httpx
 import pytest
 
@@ -55,8 +57,14 @@ def test_librarian_search_program_code_returns_overlay_without_email(
     def handler(request: httpx.Request) -> httpx.Response:
         if request.url.path.endswith("/oauth/token"):
             return httpx.Response(200, json={"access_token": "token-1", "expires_in": 3600})
-        if request.url.path.endswith(f"/patrons/4"):
-            return httpx.Response(200, json=rows[4])
+        if request.url.path.rstrip("/").endswith("/patrons"):
+            q = request.url.params.get("q")
+            if q:
+                patron_id = json.loads(q).get("patron_id")
+                row = rows.get(int(patron_id)) if patron_id is not None else None
+                if row is None:
+                    return httpx.Response(200, json=[], headers={"X-Total-Count": "0"})
+                return httpx.Response(200, json=[rows[int(patron_id)]], headers={"X-Total-Count": "1"})
         if request.url.path.endswith("/patron_categories"):
             return httpx.Response(200, json=[{"patron_category_id": "ST", "name": "Student"}])
         if request.url.path.endswith("/libraries"):
