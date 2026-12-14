@@ -327,6 +327,71 @@ def test_conflicting_academic_signatures_for_one_student_number(db):
     assert job["counts"]["duplicate"] == 0
 
 
+def test_invalid_rows_same_student_different_academic_values_are_conflict(db):
+    content = (
+        "Student No.,Year Level,Program Code,Program Name\n"
+        "202621671,1,NOTAREAL,Fake Program\n"
+        "202621671,2,NOTAREAL,Fake Program\n"
+    ).encode("utf-8")
+    job = create_preview_job(
+        db,
+        client=fake_koha_with_card("202621671", patron_id=17333),
+        dataset="student_academic",
+        educational_level="COLLEGE",
+        academic_year=None,
+        filename="invalid-conflict.csv",
+        content=content,
+        user_id=None,
+    )
+    db.commit()
+    assert job["counts"]["conflicts"] == 2
+    assert job["counts"]["duplicate"] == 0
+    assert job["counts"]["invalid"] == 0
+
+
+def test_duplicate_row_with_missing_academic_counts_missing_academic_information(db):
+    content = (
+        "Student No.,Year Level,Program Code,Program Name\n"
+        "202621671,1,,\n"
+        "202621671,1,,\n"
+    ).encode("utf-8")
+    job = create_preview_job(
+        db,
+        client=fake_koha_with_card("202621671", patron_id=17333),
+        dataset="student_academic",
+        educational_level="COLLEGE",
+        academic_year=None,
+        filename="dup-missing.csv",
+        content=content,
+        user_id=None,
+    )
+    db.commit()
+    assert job["counts"]["duplicate"] == 1
+    assert job["counts"]["invalid"] == 1
+    assert job["counts"]["missing_academic_information"] == 2
+
+
+def test_conflict_row_with_missing_academic_counts_missing_academic_information(db):
+    content = (
+        "Student No.,Year Level,Program Code,Program Name\n"
+        "202621671,1,,\n"
+        "202621671,2,,\n"
+    ).encode("utf-8")
+    job = create_preview_job(
+        db,
+        client=fake_koha_with_card("202621671", patron_id=17333),
+        dataset="student_academic",
+        educational_level="COLLEGE",
+        academic_year=None,
+        filename="conflict-missing.csv",
+        content=content,
+        user_id=None,
+    )
+    db.commit()
+    assert job["counts"]["conflicts"] == 2
+    assert job["counts"]["missing_academic_information"] == 2
+
+
 def test_caregiving_with_mapped_department_is_invalid(db):
     content = (
         "Student No.,Year Level,Program Code,Program Name,Department\n"

@@ -466,6 +466,37 @@ def _academic_signature(preview: dict[str, Any]) -> tuple[Any, ...]:
     )
 
 
+def _mapped_academic_signature(
+    mapped: dict[str, str],
+    *,
+    job_level: str,
+    job_academic_year: str | None,
+) -> tuple[Any, ...]:
+    level_code = job_level.strip().upper()
+    normalized = normalize_academic_row(mapped, level_code=level_code)
+    academic_year = job_academic_year
+    if normalized.get("academic_year"):
+        academic_year = normalized["academic_year"]
+    edu_level = level_code
+    mapped_level = normalized.get("educational_level", "").strip()
+    if mapped_level:
+        edu_level = mapped_level.upper()
+    year_raw = normalized.get("year_level", "")
+    year_sig: Any = None
+    if year_raw:
+        parsed = _parse_year_level(year_raw)
+        year_sig = parsed if parsed is not None else year_raw.strip()
+    return (
+        edu_level,
+        normalized.get("department", "").strip() or None,
+        normalized.get("course_code", "").strip() or None,
+        year_sig,
+        normalized.get("grade_level", "").strip() or None,
+        normalized.get("strand", "").strip() or None,
+        academic_year,
+    )
+
+
 def _overlay_matches(existing: dict[str, Any], proposed: dict[str, Any]) -> bool:
     keys = (
         "student_number",
@@ -900,6 +931,8 @@ def _process_preview(
         if student_id:
             student_groups.setdefault(student_id, []).append(item["row_number"])
 
+    prepared_by_row = {item["row_number"]: item for item in prepared}
+
     row_flags: dict[int, str] = {}
     for _student_id, row_numbers in student_groups.items():
         if len(row_numbers) < 2:
@@ -908,7 +941,14 @@ def _process_preview(
         for row_number in row_numbers:
             preview = validated.get(row_number, {}).get("preview")
             if preview is None:
-                preview_signatures.append((None,))
+                mapped = prepared_by_row[row_number]["mapped"]
+                preview_signatures.append(
+                    _mapped_academic_signature(
+                        mapped,
+                        job_level=job_level,
+                        job_academic_year=job_academic_year,
+                    )
+                )
             else:
                 preview_signatures.append(_academic_signature(preview))
         if len(set(preview_signatures)) > 1:
@@ -933,6 +973,8 @@ def _process_preview(
         classification = "invalid"
 
         if flag == "conflict":
+            cached = validated.get(row_number, {})
+            missing_academic = bool(cached.get("missing_academic"))
             errors = [
                 {
                     "field": "student_id",
@@ -941,6 +983,8 @@ def _process_preview(
             ]
             classification = "conflict"
         elif flag == "duplicate":
+            cached = validated.get(row_number, {})
+            missing_academic = bool(cached.get("missing_academic"))
             errors = [
                 {
                     "field": "student_id",
