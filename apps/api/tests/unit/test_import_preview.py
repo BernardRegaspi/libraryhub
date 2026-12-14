@@ -3,7 +3,7 @@ import uuid
 
 import pytest
 
-from app.integrations.koha.exceptions import KohaConnectionError
+from app.integrations.koha.exceptions import KohaAuthError, KohaConnectionError, KohaTimeoutError
 from app.schemas.academic import AcademicWrite
 from app.services.import_export import ImportExportError, create_preview_job, apply_mapping
 from app.services.patron_academics import overlay_for_patron, save_overlay
@@ -80,6 +80,22 @@ def test_unknown_program_is_invalid(db):
     )
     db.commit()
     assert job["counts"]["invalid"] == 1
+    assert job["counts"]["missing_academic_information"] == 0
+
+
+def test_preview_counts_include_successfully_written_rows(db):
+    job = create_preview_job(
+        db,
+        client=fake_koha_with_card("202621671", patron_id=17333),
+        dataset="student_academic",
+        educational_level="COLLEGE",
+        academic_year=None,
+        filename="college.csv",
+        content=COLLEGE_CSV,
+        user_id=None,
+    )
+    db.commit()
+    assert job["counts"]["successfully_written_rows"] == 0
 
 
 def test_matched_row_with_existing_overlay_classified_update(db):
@@ -165,6 +181,29 @@ def test_koha_unavailable_raises_patrons_unavailable(db):
     assert exc.value.code == "patrons_unavailable"
 
 
+@pytest.mark.parametrize("koha_exc", [KohaTimeoutError, KohaAuthError])
+def test_koha_timeout_or_auth_raises_patrons_unavailable(db, koha_exc):
+    class FailingKoha:
+        def search_patrons(self, params: dict, *, embed: str | None = None) -> list[dict]:
+            raise koha_exc()
+
+    with pytest.raises(ImportExportError) as exc:
+        create_preview_job(
+            db,
+            client=FailingKoha(),
+            dataset="student_academic",
+            educational_level="COLLEGE",
+            academic_year=None,
+            filename="college.csv",
+            content=COLLEGE_CSV,
+            user_id=None,
+        )
+    assert exc.value.status_code == 503
+    assert exc.value.code == "patrons_unavailable"
+    assert exc.value.message == "Patron records are unavailable. Try again."
+    assert overlay_for_patron(db, 17333) is None
+
+
 def test_catalog_department_preview_does_not_write_catalog(db):
     before = db.execute(
         __import__("sqlalchemy").text(
@@ -190,6 +229,112 @@ def test_catalog_department_preview_does_not_write_catalog(db):
     assert after == before
     assert job["counts"]["processed"] == 1
     assert job["status"] == "preview"
+
+
+def test_koha_multiple_patrons_same_cardnumber_is_conflict(db):
+    client = FakeKoha(
+        by_card={
+            "202621671": [
+                {"patron_id": 1, "cardnumber": "202621671"},
+                {"patron_id": 2, "cardnumber": "202621671"},
+            ]
+        }
+    )
+    job = create_preview_job(
+        db,
+        client=client,
+        dataset="student_academic",
+        educational_level="COLLEGE",
+        academic_year=None,
+        filename="college.csv",
+        content=COLLEGE_CSV,
+        user_id=None,
+    )
+    db.commit()
+    assert job["counts"]["conflicts"] == 1
+    assert job["counts"]["matched"] == 0
+
+
+def test_conflicting_academic_signatures_for_one_student_number(db):
+    content = (
+        "Student No.,Year Level,Program Code,Program Name\n"
+        "202621671,1,ABCOM,Bachelor of Arts in Communication\n"
+        "202621671,2,ABCOM,Bachelor of Arts in Communication\n"
+    ).encode("utf-8")
+    job = create_preview_job(
+        db,
+        client=fake_koha_with_card("202621671", patron_id=17333),
+        dataset="student_academic",
+        educational_level="COLLEGE",
+        academic_year=None,
+        filename="conflict.csv",
+        content=content,
+        user_id=None,
+    )
+    db.commit()
+    assert job["counts"]["conflicts"] == 2
+    assert job["counts"]["duplicate"] == 0
+
+
+def test_caregiving_with_mapped_department_is_invalid(db):
+    content = (
+        "Student No.,Year Level,Program Code,Program Name,Department\n"
+        "202621671,1,CAREGIVING-II,Caregiving NC II,CLA\n"
+    ).encode("utf-8")
+    job = create_preview_job(
+        db,
+        client=fake_koha_with_card("202621671", patron_id=17333),
+        dataset="student_academic",
+        educational_level="COLLEGE",
+        academic_year=None,
+        filename="caregiving.csv",
+        content=content,
+        user_id=None,
+    )
+    db.commit()
+    assert job["counts"]["invalid"] == 1
+    assert job["counts"]["matched"] == 0
+
+
+def test_caregiving_without_mapped_department_previews_valid(db):
+    content = (
+        "Student No.,Year Level,Program Code,Program Name\n"
+        "202621671,1,CAREGIVING-II,Caregiving NC II\n"
+    ).encode("utf-8")
+    job = create_preview_job(
+        db,
+        client=fake_koha_with_card("202621671", patron_id=17333),
+        dataset="student_academic",
+        educational_level="COLLEGE",
+        academic_year=None,
+        filename="caregiving.csv",
+        content=content,
+        user_id=None,
+    )
+    db.commit()
+    assert job["counts"]["matched"] == 1
+    valid_tab = next(tab for tab in job["tabs"] if tab["key"] == "valid")
+    assert valid_tab["rows"][0]["preview"]["needs_department_review"] is True
+
+
+def test_missing_course_code_counts_missing_academic_not_invalid_only(db):
+    content = (
+        "Student No.,Year Level,Program Code,Program Name\n"
+        "202621671,1,,\n"
+    ).encode("utf-8")
+    job = create_preview_job(
+        db,
+        client=fake_koha_with_card("202621671", patron_id=17333),
+        dataset="student_academic",
+        educational_level="COLLEGE",
+        academic_year=None,
+        filename="missing.csv",
+        content=content,
+        user_id=None,
+    )
+    db.commit()
+    assert job["counts"]["invalid"] == 1
+    assert job["counts"]["missing_academic_information"] == 1
 
 
 def test_apply_mapping_revalidates(db):

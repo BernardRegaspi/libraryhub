@@ -12,7 +12,7 @@ from typing import Any, Protocol
 from openpyxl import load_workbook
 from sqlalchemy.orm import Session
 
-from app.integrations.koha.exceptions import KohaConnectionError, KohaResponseError
+from app.integrations.koha.exceptions import KohaError
 from app.models.academic import (
     AcademicDepartment,
     AcademicGradeLevel,
@@ -481,7 +481,7 @@ def _search_patrons_by_card(client: KohaPatronLookup, cardnumber: str) -> list[d
     }
     try:
         return client.search_patrons(params)
-    except (KohaConnectionError, KohaResponseError):
+    except KohaError:
         raise _patrons_unavailable() from None
 
 
@@ -561,6 +561,7 @@ def _validate_student_row(
             if program.department_id is not None:
                 department = db.get(AcademicDepartment, program.department_id)
             mapped_department = normalized.get("department", "").strip()
+            derived_department_code = department.code if department is not None else None
             if mapped_department:
                 resolved_department = _resolve_department(
                     db,
@@ -569,14 +570,17 @@ def _validate_student_row(
                 )
                 if resolved_department is None:
                     errors.append({"field": "department", "reason": "Unknown department."})
-                elif department is not None and resolved_department.id != department.id:
+                elif (
+                    derived_department_code is None
+                    or resolved_department.code != derived_department_code
+                ):
                     errors.append(
                         {
                             "field": "department",
                             "reason": "Department does not match the selected program.",
                         }
                     )
-            write.department = department.code if department else None
+            write.department = derived_department_code
             write.course_code = program.code
             write.year_level = year_value
         elif course_raw:
@@ -740,6 +744,7 @@ def _empty_counts() -> dict[str, int]:
         "invalid": 0,
         "missing_academic_information": 0,
         "conflicts": 0,
+        "successfully_written_rows": 0,
     }
 
 
@@ -762,11 +767,9 @@ def _build_counts(rows: list[DataTransferJobRow]) -> dict[str, int]:
             counts["invalid"] += 1
         if classification == "conflict":
             counts["conflicts"] += 1
-        if row.errors:
-            for err in row.errors:
-                if isinstance(err, dict) and err.get("missing_academic"):
-                    counts["missing_academic_information"] += 1
-                    break
+        payload = row.row_payload or {}
+        if payload.get("missing_academic"):
+            counts["missing_academic_information"] += 1
     return counts
 
 
@@ -841,13 +844,17 @@ def _process_preview(
     validated: dict[int, dict[str, Any]] = {}
     if job.dataset_type == "student_academic":
         for item in prepared:
-            errors, preview, _write, _missing = _validate_student_row(
+            errors, preview, _write, missing_academic = _validate_student_row(
                 db,
                 mapped=item["mapped"],
                 job_level=job_level,
                 job_academic_year=job_academic_year,
             )
-            validated[item["row_number"]] = {"errors": errors, "preview": preview}
+            validated[item["row_number"]] = {
+                "errors": errors,
+                "preview": preview,
+                "missing_academic": missing_academic,
+            }
 
     student_groups: dict[str, list[int]] = {}
     for item in prepared:
@@ -906,11 +913,7 @@ def _process_preview(
             cached = validated.get(row_number, {})
             errors = list(cached.get("errors", []))
             preview = cached.get("preview")
-            missing_academic = any(
-                err.get("field")
-                in {"student_id", "course_code", "year_level", "grade_level", "strand"}
-                for err in errors
-            )
+            missing_academic = bool(cached.get("missing_academic"))
             if errors:
                 classification = "invalid"
             elif preview is not None:
@@ -959,17 +962,20 @@ def _process_preview(
             "errors": stored_errors,
         }
         rendered_rows.append(row_payload)
+        row_payload_store: dict[str, Any] = {
+            "student_id": mapped.get("student_id"),
+            "patron_id": patron_id,
+            "preview": preview,
+            "source": item["source"],
+        }
+        if missing_academic:
+            row_payload_store["missing_academic"] = True
         db_rows.append(
             DataTransferJobRow(
                 job_id=job.id,
                 row_number=row_number,
                 classification=classification,
-                row_payload={
-                    "student_id": mapped.get("student_id"),
-                    "patron_id": patron_id,
-                    "preview": preview,
-                    "source": item["source"],
-                },
+                row_payload=row_payload_store,
                 errors=stored_errors or None,
             )
         )
