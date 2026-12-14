@@ -1088,6 +1088,7 @@ def _job_payload(
     counts = job.counts or _empty_counts()
     payload: dict[str, Any] = {
         "id": str(job.id),
+        "direction": job.direction,
         "dataset": job.dataset_type,
         "filename": job.filename,
         "status": job.status,
@@ -1671,6 +1672,7 @@ def _actor_for_job(db: Session, job: DataTransferJob) -> dict[str, str] | None:
 def _history_job_item(db: Session, job: DataTransferJob) -> dict[str, Any]:
     return {
         "id": str(job.id),
+        "direction": job.direction,
         "dataset": job.dataset_type,
         "filename": job.filename,
         "status": job.status,

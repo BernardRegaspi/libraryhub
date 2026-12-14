@@ -14,6 +14,8 @@ export type EducationalLevelCode =
 
 export type ExportFormat = "csv" | "xlsx";
 
+export type TransferDirection = "import" | "export";
+
 export type ImportExportCounts = {
   processed: number;
   valid: number;
@@ -27,6 +29,12 @@ export type ImportExportCounts = {
   successfully_written_rows: number;
 };
 
+export type ExportJobCounts = {
+  exported_rows: number;
+};
+
+export type JobCounts = ImportExportCounts | ExportJobCounts;
+
 export type ImportExportActor = {
   id: string;
   display_name: string;
@@ -34,10 +42,11 @@ export type ImportExportActor = {
 
 export type ImportExportHistoryItem = {
   id: string;
+  direction: TransferDirection;
   dataset: string;
   filename: string | null;
   status: string;
-  counts: ImportExportCounts;
+  counts: JobCounts;
   actor: ImportExportActor | null;
   created_at: string;
 };
@@ -53,8 +62,11 @@ export type ImportExportHistoryResponse = {
 };
 
 export type PreviewRowError = {
-  field?: string;
-  reason?: string;
+  source_file: string;
+  row_number: number;
+  student_id: string;
+  field: string;
+  reason: string;
 };
 
 export type PreviewTabRow = {
@@ -74,6 +86,7 @@ export type PreviewTab = {
 
 export type ImportJobDetail = {
   id: string;
+  direction: TransferDirection;
   dataset: string;
   filename: string | null;
   status: string;
@@ -81,7 +94,7 @@ export type ImportJobDetail = {
   academic_year: string | null;
   mapping: Record<string, string>;
   headers: string[];
-  counts: ImportExportCounts;
+  counts: JobCounts;
   created_at: string;
   preview_expires_at: string | null;
   tabs?: PreviewTab[];
@@ -167,16 +180,6 @@ export function datasetLabel(dataset: string): string {
   return DATASET_OPTIONS.find((row) => row.id === dataset)?.label ?? dataset;
 }
 
-export function formatCountsSummary(counts: ImportExportCounts): string {
-  const parts = [
-    `${counts.processed} processed`,
-    `${counts.valid} valid`,
-    `${counts.to_update} to update`,
-    `${counts.unmatched} unmatched`,
-    `${counts.invalid} invalid`,
-  ];
-  if (counts.conflicts > 0) {
-    parts.push(`${counts.conflicts} conflicts`);
-  }
-  return parts.join(", ");
+export function isImportCounts(counts: JobCounts): counts is ImportExportCounts {
+  return "processed" in counts;
 }

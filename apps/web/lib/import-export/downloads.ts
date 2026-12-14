@@ -1,4 +1,4 @@
-import { getApiBaseUrl } from "@/lib/api";
+import { ApiError, getApiBaseUrl, parseErrorDetail } from "@/lib/api";
 
 import type { ExportFormat, ImportDataset } from "./types";
 
@@ -50,7 +50,8 @@ async function fetchBlob(
     credentials: "include",
   });
   if (!response.ok) {
-    throw new Error(`Download failed (${response.status})`);
+    const detail = await parseErrorDetail(response);
+    throw new ApiError(response.status, detail);
   }
   const blob = await response.blob();
   const disposition = response.headers.get("Content-Disposition") ?? "";

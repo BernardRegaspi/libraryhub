@@ -62,7 +62,7 @@ function buildHeaders(init?: RequestInit): Headers {
   return headers;
 }
 
-async function parseErrorDetail(
+export async function parseErrorDetail(
   response: Response,
 ): Promise<ApiErrorDetail | undefined> {
   const contentType = response.headers.get("content-type") ?? "";

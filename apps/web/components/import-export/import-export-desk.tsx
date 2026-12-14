@@ -1,7 +1,13 @@
 /* eslint-disable react-hooks/set-state-in-effect -- desk loads summary and history on mount */
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+  type DragEvent,
+} from "react";
 import { useQuery } from "@tanstack/react-query";
 import { HugeiconsIcon } from "@hugeicons/react";
 import {
@@ -61,10 +67,15 @@ import {
   type ImportStep,
 } from "@/lib/import-export/stepper";
 import {
+  countExpectedInserts,
+  formatCountsForJob,
+  formatImportCountsSummary,
+} from "@/lib/import-export/counts";
+import {
   DATASET_OPTIONS,
   datasetLabel,
   EDUCATIONAL_LEVEL_OPTIONS,
-  formatCountsSummary,
+  isImportCounts,
   MAPPING_FIELDS,
   PREVIEW_TAB_LABELS,
   type ExportFormat,
@@ -72,6 +83,7 @@ import {
   type ImportExportHistoryResponse,
   type ImportExportSummary,
   type ImportJobDetail,
+  type PreviewRowError,
   type PreviewTab,
   type PreviewTabRow,
 } from "@/lib/import-export/types";
@@ -132,6 +144,8 @@ export function ImportExportDesk({ permissions }: ImportExportDeskProps) {
   const [mappingBusy, setMappingBusy] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [confirmAcknowledged, setConfirmAcknowledged] = useState(false);
+  const [confirmError, setConfirmError] = useState<string | null>(null);
+  const [uploadDragActive, setUploadDragActive] = useState(false);
   const [executing, setExecuting] = useState(false);
   const [importError, setImportError] = useState<string | null>(null);
   const [exportBusy, setExportBusy] = useState<string | null>(null);
@@ -205,6 +219,7 @@ export function ImportExportDesk({ permissions }: ImportExportDeskProps) {
     setImportError(null);
     setConfirmAcknowledged(false);
     setConfirmOpen(false);
+    setConfirmError(null);
     setUiStep("choose");
   }, []);
 
@@ -302,6 +317,7 @@ export function ImportExportDesk({ permissions }: ImportExportDeskProps) {
     }
     setExecuting(true);
     setImportError(null);
+    setConfirmError(null);
     try {
       const result = await fetchApi<ImportJobDetail>(
         `/import-export/jobs/${activeJob.id}/confirm`,
@@ -311,13 +327,15 @@ export function ImportExportDesk({ permissions }: ImportExportDeskProps) {
       setConfirmOpen(false);
       setUiStep("completed");
       goToStep("completed");
-      const written = result.counts.successfully_written_rows;
+      const written = isImportCounts(result.counts)
+        ? result.counts.successfully_written_rows
+        : 0;
       toast.success(
         `Import finished. ${written} row${written === 1 ? "" : "s"} written.`,
       );
       void refreshOverview();
     } catch (err) {
-      setImportError(apiErrorMessage(err));
+      setConfirmError(apiErrorMessage(err));
     } finally {
       setExecuting(false);
     }
@@ -359,6 +377,33 @@ export function ImportExportDesk({ permissions }: ImportExportDeskProps) {
   }, [activePreviewTabs, previewTab]);
 
   const mappingFields = MAPPING_FIELDS[dataset];
+
+  const previewShowsErrorColumns = useMemo(() => {
+    if (previewTab === "invalid" || previewTab === "unmatched") {
+      return true;
+    }
+    return previewRows.some((row) => row.errors.length > 0);
+  }, [previewRows, previewTab]);
+
+  const preventFileDropNavigation = useCallback((event: DragEvent) => {
+    event.preventDefault();
+    event.stopPropagation();
+  }, []);
+
+  const onUploadDrop = useCallback(
+    (event: DragEvent) => {
+      preventFileDropNavigation(event);
+      setUploadDragActive(false);
+      if (!canImport || uploading) {
+        return;
+      }
+      const file = event.dataTransfer.files[0];
+      if (file) {
+        void onUploadFile(file);
+      }
+    },
+    [canImport, onUploadFile, preventFileDropNavigation, uploading],
+  );
 
   return (
     <ModuleFrame
@@ -552,30 +597,52 @@ export function ImportExportDesk({ permissions }: ImportExportDeskProps) {
               </div>
 
               {uiStep === "upload" || canImport ? (
-                <label
-                  className={`mt-2 flex cursor-pointer flex-col items-center gap-2 rounded-xl border-2 border-dashed px-6 py-10 text-center ${
-                    canImport ? "border-primary/30 hover:border-primary" : "opacity-50"
+                <div
+                  className={`mt-2 rounded-xl border-2 border-dashed px-6 py-10 text-center transition-colors ${
+                    canImport
+                      ? uploadDragActive
+                        ? "border-primary bg-primary/5"
+                        : "border-primary/30 hover:border-primary"
+                      : "opacity-50"
                   }`}
+                  onDragEnter={preventFileDropNavigation}
+                  onDragOver={(event) => {
+                    preventFileDropNavigation(event);
+                    if (canImport) {
+                      setUploadDragActive(true);
+                    }
+                  }}
+                  onDragLeave={(event) => {
+                    preventFileDropNavigation(event);
+                    setUploadDragActive(false);
+                  }}
+                  onDrop={onUploadDrop}
                 >
-                  <HugeiconsIcon icon={Upload04Icon} className="size-10 text-primary" />
-                  <span className="text-sm font-semibold">
-                    Drop a CSV or XLSX file, or browse
-                  </span>
-                  <span className="text-xs text-muted-foreground">Up to 5 MB</span>
-                  <input
-                    type="file"
-                    className="sr-only"
-                    accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-                    disabled={!canImport || uploading}
-                    onChange={(event) => {
-                      const file = event.target.files?.[0];
-                      if (file) {
-                        void onUploadFile(file);
-                      }
-                      event.target.value = "";
-                    }}
-                  />
-                </label>
+                  <label
+                    className={`flex cursor-pointer flex-col items-center gap-2 ${
+                      canImport ? "" : "pointer-events-none"
+                    }`}
+                  >
+                    <HugeiconsIcon icon={Upload04Icon} className="size-10 text-primary" />
+                    <span className="text-sm font-semibold">
+                      Drop a CSV or XLSX file, or browse
+                    </span>
+                    <span className="text-xs text-muted-foreground">Up to 5 MB</span>
+                    <input
+                      type="file"
+                      className="sr-only"
+                      accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                      disabled={!canImport || uploading}
+                      onChange={(event) => {
+                        const file = event.target.files?.[0];
+                        if (file) {
+                          void onUploadFile(file);
+                        }
+                        event.target.value = "";
+                      }}
+                    />
+                  </label>
+                </div>
               ) : null}
               {uploading ? (
                 <p className="text-sm text-muted-foreground">Uploading and validating…</p>
@@ -587,10 +654,12 @@ export function ImportExportDesk({ permissions }: ImportExportDeskProps) {
             <div className="mt-6 space-y-4">
               <p className="text-sm">
                 <span className="font-semibold">{activeJob.filename}</span>
-                <span className="text-muted-foreground">
-                  {" "}
-                  · {formatCountsSummary(activeJob.counts)}
-                </span>
+                {isImportCounts(activeJob.counts) ? (
+                  <span className="text-muted-foreground">
+                    {" "}
+                    · {formatImportCountsSummary(activeJob.counts)}
+                  </span>
+                ) : null}
               </p>
               <div className="overflow-x-auto rounded-lg border">
                 <Table>
@@ -660,7 +729,9 @@ export function ImportExportDesk({ permissions }: ImportExportDeskProps) {
           {(uiStep === "preview" || uiStep === "confirm") && activeJob ? (
             <div className="mt-6 space-y-4">
               <p className="text-sm text-muted-foreground">
-                {formatCountsSummary(activeJob.counts)}
+                {isImportCounts(activeJob.counts)
+                  ? formatImportCountsSummary(activeJob.counts)
+                  : formatCountsForJob(activeJob.direction, activeJob.counts)}
                 {activeJob.preview_expires_at ? (
                   <>
                     {" "}
@@ -685,18 +756,51 @@ export function ImportExportDesk({ permissions }: ImportExportDeskProps) {
                 <Table>
                   <TableHeader>
                     <TableRow>
-                      <TableHead>Row</TableHead>
-                      <TableHead>Summary</TableHead>
-                      <TableHead>Status</TableHead>
+                      {previewShowsErrorColumns ? (
+                        <>
+                          <TableHead>Source file</TableHead>
+                          <TableHead>Row</TableHead>
+                          <TableHead>Student ID</TableHead>
+                          <TableHead>Field</TableHead>
+                          <TableHead>Reason</TableHead>
+                        </>
+                      ) : (
+                        <>
+                          <TableHead>Row</TableHead>
+                          <TableHead>Summary</TableHead>
+                          <TableHead>Status</TableHead>
+                        </>
+                      )}
                     </TableRow>
                   </TableHeader>
                   <TableBody>
                     {previewRows.length === 0 ? (
                       <TableRow>
-                        <TableCell colSpan={3} className="text-muted-foreground">
+                        <TableCell
+                          colSpan={previewShowsErrorColumns ? 5 : 3}
+                          className="text-muted-foreground"
+                        >
                           No rows in this tab.
                         </TableCell>
                       </TableRow>
+                    ) : previewShowsErrorColumns ? (
+                      previewRows.slice(0, 100).flatMap((row) =>
+                        row.errors.length > 0 ? (
+                          row.errors.map((error, index) => (
+                            <PreviewErrorRow
+                              key={`${row.row_number}-${index}`}
+                              row={row}
+                              error={error}
+                            />
+                          ))
+                        ) : (
+                          <PreviewErrorRow
+                            key={row.row_number}
+                            row={row}
+                            error={null}
+                          />
+                        ),
+                      )
                     ) : (
                       previewRows.slice(0, 100).map((row) => (
                         <TableRow key={row.row_number}>
@@ -718,6 +822,7 @@ export function ImportExportDesk({ permissions }: ImportExportDeskProps) {
                 onBack={() => setUiStep("map")}
                 onOpenConfirm={() => {
                   setConfirmAcknowledged(false);
+                  setConfirmError(null);
                   setConfirmOpen(true);
                   setUiStep("confirm");
                   goToStep("confirm");
@@ -732,8 +837,9 @@ export function ImportExportDesk({ permissions }: ImportExportDeskProps) {
                 Import completed
               </p>
               <p className="mt-1 text-sm text-muted-foreground">
-                {activeJob.counts.successfully_written_rows} rows written to the academic
-                overlay and catalog.
+                {isImportCounts(activeJob.counts)
+                  ? formatImportCountsSummary(activeJob.counts)
+                  : null}
               </p>
               <Button type="button" className="mt-4" onClick={resetImport}>
                 Import another file
@@ -862,11 +968,12 @@ export function ImportExportDesk({ permissions }: ImportExportDeskProps) {
             <Table>
               <TableHeader>
                 <TableRow>
+                  <TableHead>Job ID</TableHead>
                   <TableHead>When</TableHead>
                   <TableHead>Dataset</TableHead>
                   <TableHead>File</TableHead>
                   <TableHead>Status</TableHead>
-                  <TableHead className="text-right">Rows</TableHead>
+                  <TableHead>Counts</TableHead>
                   <TableHead>Actor</TableHead>
                   <TableHead />
                 </TableRow>
@@ -874,6 +981,9 @@ export function ImportExportDesk({ permissions }: ImportExportDeskProps) {
               <TableBody>
                 {history?.items.slice(0, 20).map((item) => (
                   <TableRow key={item.id}>
+                    <TableCell className="max-w-[8rem] truncate font-mono text-xs">
+                      {item.id}
+                    </TableCell>
                     <TableCell className="whitespace-nowrap text-xs">
                       {formatWhen(item.created_at)}
                     </TableCell>
@@ -882,8 +992,8 @@ export function ImportExportDesk({ permissions }: ImportExportDeskProps) {
                       {item.filename ?? "none"}
                     </TableCell>
                     <TableCell className="capitalize text-xs">{item.status}</TableCell>
-                    <TableCell className="text-right tabular-nums text-xs">
-                      {item.counts.processed || item.counts.successfully_written_rows}
+                    <TableCell className="max-w-[14rem] text-xs text-muted-foreground">
+                      {formatCountsForJob(item.direction, item.counts)}
                     </TableCell>
                     <TableCell className="text-xs">
                       {item.actor?.display_name ?? "none"}
@@ -910,18 +1020,27 @@ export function ImportExportDesk({ permissions }: ImportExportDeskProps) {
             <div className="flex flex-wrap items-center justify-between gap-2">
               <p className="text-sm font-semibold">Job detail</p>
               <div className="flex gap-2">
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  onClick={() => {
-                    void downloadImportErrorReport(selectedHistoryId).catch((err: unknown) =>
-                      toast.error(err instanceof Error ? err.message : "Download failed."),
-                    );
-                  }}
-                >
-                  Error report
-                </Button>
+                {historyDetail?.direction === "import" ? (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      void downloadImportErrorReport(selectedHistoryId).catch(
+                        (err: unknown) =>
+                          toast.error(
+                            err instanceof Error ? err.message : "Download failed.",
+                          ),
+                      );
+                    }}
+                  >
+                    Error report
+                  </Button>
+                ) : historyDetail?.direction === "export" ? (
+                  <span className="self-center text-xs text-muted-foreground">
+                    Error reports apply to import jobs only.
+                  </span>
+                ) : null}
                 <Button
                   type="button"
                   size="sm"
@@ -938,10 +1057,13 @@ export function ImportExportDesk({ permissions }: ImportExportDeskProps) {
             {historyDetailLoading ? (
               <p className="mt-2 text-sm text-muted-foreground">Loading…</p>
             ) : historyDetail ? (
-              <p className="mt-2 text-sm text-muted-foreground">
-                {datasetLabel(historyDetail.dataset)} · {historyDetail.status} ·{" "}
-                {formatCountsSummary(historyDetail.counts)}
-              </p>
+              <div className="mt-2 space-y-1 text-sm text-muted-foreground">
+                <p className="font-mono text-xs">{historyDetail.id}</p>
+                <p>
+                  {datasetLabel(historyDetail.dataset)} · {historyDetail.status} ·{" "}
+                  {formatCountsForJob(historyDetail.direction, historyDetail.counts)}
+                </p>
+              </div>
             ) : null}
           </div>
         ) : null}
@@ -956,21 +1078,27 @@ export function ImportExportDesk({ permissions }: ImportExportDeskProps) {
               expected inserts and updates before you execute.
             </DialogDescription>
           </DialogHeader>
-          {activeJob ? (
+          {activeJob && isImportCounts(activeJob.counts) ? (
             <ul className="space-y-1 text-sm">
               <li>
-                Valid rows: <strong>{activeJob.counts.valid}</strong>
+                Expected inserts:{" "}
+                <strong>{countExpectedInserts(activeJob.tabs)}</strong>
               </li>
               <li>
-                Updates: <strong>{activeJob.counts.to_update}</strong>
+                Expected updates: <strong>{activeJob.counts.to_update}</strong>
               </li>
               <li>
-                Unmatched: <strong>{activeJob.counts.unmatched}</strong>
+                Unmatched (skipped): <strong>{activeJob.counts.unmatched}</strong>
               </li>
               <li>
                 Invalid (skipped): <strong>{activeJob.counts.invalid}</strong>
               </li>
             </ul>
+          ) : null}
+          {confirmError ? (
+            <p className="text-sm text-destructive" role="alert">
+              {confirmError}
+            </p>
           ) : null}
           <label className="mt-3 flex items-start gap-2 text-sm">
             <input
@@ -998,6 +1126,30 @@ export function ImportExportDesk({ permissions }: ImportExportDeskProps) {
         </DialogContent>
       </Dialog>
     </ModuleFrame>
+  );
+}
+
+function PreviewErrorRow({
+  row,
+  error,
+}: {
+  row: PreviewTabRow;
+  error: PreviewRowError | null;
+}) {
+  const sourceFile = error?.source_file ?? row.errors[0]?.source_file ?? "none";
+  const rowNumber = error?.row_number ?? row.row_number;
+  const studentId =
+    error?.student_id ?? row.student_id ?? row.errors[0]?.student_id ?? "none";
+  const field = error?.field ?? "none";
+  const reason = error?.reason ?? "No error detail";
+  return (
+    <TableRow>
+      <TableCell className="max-w-[8rem] truncate text-xs">{sourceFile}</TableCell>
+      <TableCell className="text-xs">{rowNumber}</TableCell>
+      <TableCell className="text-xs">{studentId || "none"}</TableCell>
+      <TableCell className="text-xs">{field}</TableCell>
+      <TableCell className="max-w-md text-xs">{reason}</TableCell>
+    </TableRow>
   );
 }
 

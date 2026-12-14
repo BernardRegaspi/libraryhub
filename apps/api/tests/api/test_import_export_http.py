@@ -92,6 +92,7 @@ def test_admin_upload_returns_preview_counts(auth_client, db, monkeypatch):
     assert response.status_code == 200
     body = response.json()
     assert body["status"] == "preview"
+    assert body["direction"] == "import"
     assert body["counts"]["processed"] == 1
     assert body["counts"]["matched"] == 1
     assert "preview_expires_at" in body
@@ -148,7 +149,10 @@ def test_auditor_can_read_jobs_but_not_upload(auth_client, db, monkeypatch):
     _login(auth_client, db, username="imp-auditor-read", role_name="Auditor")
     history = auth_client.get("/api/v1/import-export/jobs")
     assert history.status_code == 200
-    assert any(item["id"] == job_id for item in history.json()["items"])
+    items = history.json()["items"]
+    assert any(item["id"] == job_id for item in items)
+    import_item = next(item for item in items if item["id"] == job_id)
+    assert import_item["direction"] == "import"
 
 
 def _koha_college_handler(request: httpx.Request) -> httpx.Response:
@@ -440,6 +444,7 @@ def test_get_export_job_detail_returns_header(auth_client, db, monkeypatch):
     assert detail.status_code == 200
     body = detail.json()
     assert body["id"] == str(export_job.id)
+    assert body["direction"] == "export"
     assert body["dataset"] == "student_academic"
     assert body["status"] == "completed"
     assert body["counts"].get("exported_rows") == 1
@@ -490,6 +495,7 @@ def test_successful_export_appears_in_history(auth_client, db, monkeypatch):
     ]
     assert len(export_jobs) >= 1
     export_item = export_jobs[0]
+    assert export_item["direction"] == "export"
     assert export_item["dataset"] == "student_academic"
     assert export_item["status"] == "completed"
     assert export_item["counts"].get("exported_rows") == 1
