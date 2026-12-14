@@ -31,6 +31,9 @@ const HELP_DETAIL =
   "Please see the library staff at the help desk. They will sort it out with you.";
 const LOGIN_DETAIL = "You have successfully logged in to the library.";
 const LOGOUT_DETAIL = "Your library logout has been recorded successfully.";
+const CLOSED_TITLE = "The library is closed.";
+const CLOSED_DETAIL =
+  "Students and faculty were logged out automatically. Please see library staff if you need help.";
 
 type StationPhase = "loading" | "active" | "inactive" | "offline";
 type StatusMessage = "Station online" | "Station offline";
@@ -39,7 +42,7 @@ type Stage =
   | { kind: "processing" }
   | {
       kind: "result";
-      tone: "login" | "logout" | "help";
+      tone: "login" | "logout" | "help" | "closed";
       headline: string;
       detail?: string;
       time: string;
@@ -57,7 +60,10 @@ function localStamp(date: Date): string {
 
 function localClock(date: Date): { time: string; day: string } {
   const pad = (value: number) => String(value).padStart(2, "0");
-  const time = `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+  const hours = date.getHours();
+  const hour12 = hours % 12 === 0 ? 12 : hours % 12;
+  const suffix = hours >= 12 ? "PM" : "AM";
+  const time = `${hour12}:${pad(date.getMinutes())}:${pad(date.getSeconds())} ${suffix}`;
   const day = new Intl.DateTimeFormat("en-PH", {
     weekday: "long",
     month: "long",
@@ -251,6 +257,14 @@ export function StationScreen() {
             tone: "logout",
             headline: greeting("Thank you", outcome.patron_label),
             detail: LOGOUT_DETAIL,
+            time: localStamp(new Date()),
+          });
+        } else if (outcome.result === "library_closed") {
+          showResult({
+            kind: "result",
+            tone: "closed",
+            headline: CLOSED_TITLE,
+            detail: CLOSED_DETAIL,
             time: localStamp(new Date()),
           });
         } else {
@@ -587,12 +601,19 @@ function StagePanel({ stage, status }: { stage: Stage; status: StatusMessage }) 
               note: `Left at ${stage.time}`,
               icon: "M5 13l4 4L19 7",
             }
-          : {
-              bg: "bg-[#a11b1b]",
-              title: "Nothing was recorded",
-              note: "Ask the librarian at the desk for help.",
-              icon: "M6 6l12 12M18 6L6 18",
-            };
+          : stage.tone === "closed"
+            ? {
+                bg: "bg-[#440915]",
+                title: "",
+                note: "",
+                icon: "M6 6l12 12M18 6L6 18",
+              }
+            : {
+                bg: "bg-[#a11b1b]",
+                title: "Nothing was recorded",
+                note: "Ask the librarian at the desk for help.",
+                icon: "M6 6l12 12M18 6L6 18",
+              };
     return (
       <div className="absolute inset-0 flex flex-col bg-white text-[#231b1d]">
         <div className={`${tone.bg} flex items-center gap-4 px-8 py-5 text-white`}>
@@ -608,14 +629,20 @@ function StagePanel({ stage, status }: { stage: Stage; status: StatusMessage }) 
           >
             <path d={tone.icon} />
           </svg>
-          <p className="kiosk-display text-3xl font-semibold lg:text-5xl">{tone.title}</p>
+          {tone.title ? (
+            <p className="kiosk-display text-3xl font-semibold lg:text-5xl">{tone.title}</p>
+          ) : null}
         </div>
         <div className="kiosk-rise flex flex-1 flex-col items-center justify-center gap-4 px-8 text-center">
           <h2 className="kiosk-display text-5xl font-semibold text-[#6e1022] lg:text-7xl" role="status">
             {stage.headline}
           </h2>
           {stage.detail ? <p className="text-2xl text-[#231b1d]/70">{stage.detail}</p> : null}
-          <p className="border-t-2 border-[#e0ab2f] pt-4 text-2xl font-semibold lg:text-3xl">{tone.note}</p>
+          {tone.note ? (
+            <p className="border-t-2 border-[#e0ab2f] pt-4 text-2xl font-semibold lg:text-3xl">
+              {tone.note}
+            </p>
+          ) : null}
         </div>
         <div className="h-2 bg-[#f6f3ec]">
           <div className="kiosk-bar h-full bg-[#e0ab2f]" />

@@ -13,7 +13,7 @@ class ScanIn(BaseModel):
 
 
 class ScanOut(BaseModel):
-    result: Literal["checked_in", "checked_out", "unable"]
+    result: Literal["checked_in", "checked_out", "unable", "library_closed"]
     patron_label: str | None = None
 
 
@@ -54,3 +54,17 @@ class VisitExportIn(BaseModel):
     patron_id: str | None = None
     check_in_from: datetime | None = None
     check_in_to: datetime | None = None
+
+
+class SessionLimitsIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    student_limit_hours: int | None
+    faculty_limit_hours: int | None
+
+
+class SessionLimitsOut(BaseModel):
+    student_limit_hours: int | None
+    faculty_limit_hours: int | None
+    updated_at: datetime | None
+    updated_by: UUID | None

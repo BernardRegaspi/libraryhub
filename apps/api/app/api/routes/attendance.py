@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import uuid
 from collections.abc import Callable
 from datetime import datetime, timedelta
@@ -27,6 +28,7 @@ from app.schemas.attendance import (
     DeviceIn,
     ScanIn,
     ScanOut,
+    SessionLimitsIn,
     UnlockIn,
     VisitExportIn,
 )
@@ -41,6 +43,7 @@ from app.services.attendance_admin import (
     register_device,
     revoke_device,
 )
+from app.services.attendance_close import close_due_visits
 from app.services.attendance_kiosk import (
     KioskError,
     activate_kiosk,
@@ -48,6 +51,7 @@ from app.services.attendance_kiosk import (
     load_kiosk,
     unlock_kiosk,
 )
+from app.services.attendance_limits import LimitError, read_limits, write_limits
 from app.services.attendance_scans import (
     AttendanceUnavailable,
     ScanRateLimited,
@@ -62,6 +66,7 @@ from app.services.auth import (
 )
 
 router = APIRouter(prefix="/attendance", tags=["attendance"])
+logger = logging.getLogger(__name__)
 
 DbSession = Annotated[Session, Depends(get_db_session)]
 
@@ -374,6 +379,11 @@ def kiosk_session_route(request: Request, db: DbSession) -> dict:
 @router.post("/kiosk/heartbeat", status_code=204)
 def kiosk_heartbeat_route(request: Request, db: DbSession) -> None:
     kiosk = _load_kiosk_session(request, db)
+    try:
+        close_due_visits(db)
+    except Exception:
+        logger.exception("attendance closer failed during heartbeat")
+        db.rollback()
     heartbeat(db, kiosk)
 
 
@@ -452,6 +462,13 @@ def scan_route(body: ScanIn, request: Request, db: DbSession) -> ScanOut:
     kiosk = _load_kiosk_session(request, db)
     _assert_kiosk_csrf(request, kiosk)
     device = db.query(AttendanceDevice).filter_by(id=kiosk.device_id).one()
+    try:
+        close_due_visits(db)
+    except Exception as exc:
+        raise HTTPException(
+            status_code=503,
+            detail={"code": "attendance_unavailable", "message": _UNABLE},
+        ) from exc
     try:
         result = submit_scan(
             db,
@@ -686,6 +703,52 @@ def exceptions_route(
 ) -> dict:
     payload, _session_row = user
     return exception_view(db, department_id=_department_scope(payload))
+
+
+@router.get("/session-limits")
+def get_session_limits_route(
+    user: Annotated[
+        tuple[CurrentUserOut, UserSession],
+        Depends(require_attendance_permission("attendance.session_limits.manage")),
+    ],
+    db: DbSession,
+) -> dict:
+    del user
+    return read_limits(db)
+
+
+@router.put("/session-limits")
+def put_session_limits_route(
+    body: SessionLimitsIn,
+    request: Request,
+    user: Annotated[
+        tuple[CurrentUserOut, UserSession],
+        Depends(require_attendance_permission("attendance.session_limits.manage")),
+    ],
+    db: DbSession,
+) -> dict:
+    payload, session_row = user
+    _assert_staff_csrf(request, session_row)
+    try:
+        return write_limits(
+            db,
+            user_id=payload.user.id,
+            student_limit_hours=body.student_limit_hours,
+            faculty_limit_hours=body.faculty_limit_hours,
+        )
+    except LimitError as exc:
+        raise HTTPException(
+            status_code=exc.status_code,
+            detail={"code": exc.code, "message": exc.message},
+        ) from exc
+    except Exception as exc:
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "code": "attendance_unavailable",
+                "message": "Attendance is unavailable. Try again.",
+            },
+        ) from exc
 
 
 @router.post("/visits/export")

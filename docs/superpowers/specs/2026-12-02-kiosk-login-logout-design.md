@@ -23,13 +23,13 @@ Every other rule in that spec still applies, including the card-number privacy r
 
 ## Scan response
 
-`POST /api/v1/attendance/scans` still accepts `cardnumber` and `idempotency_key`. `submit_scan` still returns `checked_in`, `checked_out`, or `unable`, and it still writes the same rows as today.
+`POST /api/v1/attendance/scans` still accepts `cardnumber` and `idempotency_key`. `submit_scan` still returns `checked_in`, `checked_out`, `unable`, or `library_closed`, and it still writes the same rows as today.
 
 After `submit_scan` returns, the route loads the receipt for that idempotency key. When the result is `checked_in` or `checked_out` and the receipt has a `visit_id`, `patron_label` is the non-empty `patron_label` on that visit. The route does not call Koha again.
 
 That one read covers a new login, a logout, a debounce copy, and a replay of the same idempotency key. A debounce copy already stores the prior receipt’s `visit_id`. Logout therefore uses the label written when the visit opened.
 
-`patron_label` is omitted when the result is `unable`, and when a successful visit has a null or blank label. `ScanOut` adds an optional string field and the scan route excludes nulls, so the JSON is:
+`patron_label` is omitted when the result is `unable` or `library_closed`, and when a successful visit has a null or blank label. `ScanOut` adds an optional string field and the scan route excludes nulls, so the JSON is:
 
 ```json
 { "result": "checked_in", "patron_label": "Ada Cruz" }
@@ -41,6 +41,10 @@ That one read covers a new login, a logout, a debounce copy, and a replay of the
 
 ```json
 { "result": "unable" }
+```
+
+```json
+{ "result": "library_closed" }
 ```
 
 The label formula is unchanged. A non-empty Koha `preferred_name` is the whole label. Otherwise the label is the first name and surname, skipping a blank part. When both are blank, the column stays null.
@@ -87,7 +91,7 @@ The station root fills the viewport width and is at least the viewport height. T
 
 The book mark in the header becomes the homepage seal from `USANT_LOGO_URL`, with the existing alt text “Official seal of the University of Saint Anthony,” drawn at its natural proportions (`object-contain`). The header still shows the library name, the department and location, and the device name.
 
-The clock is the device’s local time, formatted `HH:MM:SS`, and it updates every second. The date line under it keeps the short weekday, short month, and day, also in device local time. Staff history and exports stay on `Asia/Manila`.
+The clock is the device’s local time, formatted h:MM:SS AM or h:MM:SS PM, and it updates every second. The date line under it keeps the short weekday, short month, and day, also in device local time. Staff history and exports stay on `Asia/Manila`.
 
 An inactive session still says “This station is not active. Please contact library staff.” and still links Staff to `/login?next=/attendance`. An active session still opens the username and password dialog. Wrong-password and pause copy stay. The footer sentence stays: “This kiosk records library entry and exit only. It does not handle book loans.” Heartbeat behavior stays.
 
@@ -111,7 +115,7 @@ API tests use the existing fake Koha client.
 6. An `unable` result shows the help-desk sentence and no welcome.
 7. A 503 and a request aborted with no body show that same sentence and no welcome. The aborted request’s retry uses the same idempotency key. The next completed scan uses a new key.
 8. After a result, the field is empty and focused, and another ID can be entered while the message is visible.
-9. The clock text matches `HH:MM:SS` and changes within about two seconds.
+9. The station clock text matches a 12-hour time with seconds and AM or PM, and it changes within about two seconds.
 10. The header image is the homepage seal, and the page background is cream.
 11. The station fills the viewport height. The staff navigation and the “Open menu” button are absent. The body does not contain “Library Hub.”
 

@@ -40,6 +40,7 @@ export const config = {
     "/attendance",
     "/notifications",
     "/announcements",
+    "/analytics",
     "/reports",
     "/departments",
     "/staff",

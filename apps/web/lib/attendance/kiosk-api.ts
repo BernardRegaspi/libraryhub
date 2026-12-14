@@ -10,7 +10,7 @@ export type KioskSession = {
   can_submit: boolean;
 };
 
-export type ScanResult = "checked_in" | "checked_out" | "unable";
+export type ScanResult = "checked_in" | "checked_out" | "unable" | "library_closed";
 
 export type ScanOutcome = {
   result: ScanResult;

@@ -16,7 +16,7 @@ This is the first attendance slice. NFC hardware, a stored card credential, and 
 - The kiosk calls Koha only to read that patron. If Koha does not answer, the visit is not recorded.
 - There is no `attendance_credentials` table in this slice. The visit stores `koha_patron_id` and a staff-only name snapshot. The card number is not stored, logged, exported, or returned.
 - One student has at most one open visit across all five departments. A later submit in that same department checks them out, including at another station in the department. A submit in a different department is refused, the open visit stays open, and staff get an exception row.
-- A forgotten checkout does not receive an invented checkout time. The visit stays open. Staff lists show it as stale after 12 hours.
+- A forgotten checkout is closed automatically at 5:00 PM Asia/Manila, or earlier when the stored group session limit expires, as specified in docs/superpowers/specs/2026-12-12-kiosk-auto-logout-design.md. While a visit remains open, staff lists show it as stale after 12 hours.
 - The locked station uses a separate `libraryhub_kiosk` cookie. Activation clears the staff cookies. The kiosk cookie is not a staff session.
 - Anyone who knows a card number can record a visit for that patron. That risk is accepted until a later NFC slice. The number is visible while it is being typed. The field clears when the request is sent.
 - `ATTENDANCE_DEBOUNCE_SECONDS` defaults to 3. `ATTENDANCE_STALE_AFTER_HOURS` defaults to 12. `ATTENDANCE_KIOSK_SESSION_HOURS` defaults to 14. The session does not extend itself.

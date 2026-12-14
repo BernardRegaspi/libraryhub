@@ -1,4 +1,8 @@
 import uuid
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
+import pytest
 
 from app.core.config import get_settings
 from app.integrations.koha.exceptions import KohaError
@@ -9,6 +13,24 @@ from app.services.attendance_scans import submit_scan
 from tests.api.test_auth import add_user, csrf_headers, establish_session
 
 PASSWORD = "local-secret"
+MANILA = ZoneInfo("Asia/Manila")
+OPEN_AT = datetime(2026, 12, 12, 10, 0, tzinfo=MANILA)
+
+
+class _MorningClock:
+    def __init__(self, start):
+        self._start = start
+        self._wall = datetime.now(MANILA)
+
+    def __call__(self, _db):
+        return self._start + (datetime.now(MANILA) - self._wall)
+
+
+@pytest.fixture(autouse=True)
+def _open_library_clock(monkeypatch):
+    clock = _MorningClock(OPEN_AT)
+    monkeypatch.setattr("app.services.attendance_scans.attendance_now", clock)
+    monkeypatch.setattr("app.services.attendance_close.attendance_now", clock)
 
 
 class FakeKoha:
@@ -207,6 +229,24 @@ def test_unable_scan_omits_patron_label(auth_client, db, monkeypatch):
     assert response.json() == {"result": "unable"}
 
 
+def test_scan_at_five_pm_returns_library_closed_and_keeps_kiosk(auth_client, db, monkeypatch):
+    headers = _kiosk(auth_client, db)
+    now = datetime(2026, 12, 12, 17, 0, tzinfo=MANILA)
+    monkeypatch.setattr("app.services.attendance_scans.attendance_now", lambda _db: now)
+    monkeypatch.setattr("app.services.attendance_close.attendance_now", lambda _db: now)
+    monkeypatch.setattr(
+        "app.api.routes.attendance.get_koha_client",
+        lambda: FakeKoha([{"patron_id": 8, "firstname": "Ada", "surname": "Cruz"}]),
+    )
+    response = _scan(auth_client, headers, "S-100", uuid.uuid4())
+    assert response.status_code == 200
+    assert response.json() == {"result": "library_closed"}
+    assert "patron_label" not in response.json()
+    session = auth_client.get("/api/v1/attendance/kiosk/session")
+    assert session.status_code == 200
+    assert session.json()["active"] is True
+
+
 def test_activate_clears_the_staff_cookie(auth_client, db):
     _login_librarian(auth_client, db)
     device_id = _register_device(auth_client, db)
@@ -326,3 +366,44 @@ def test_duplicate_device_code_returns_409(auth_client, db):
     assert duplicate.status_code == 409
     assert duplicate.json()["detail"]["code"] == "device_code_taken"
     assert db.query(AttendanceDevice).filter_by(device_code=code).count() == 1
+
+
+def test_heartbeat_closes_a_due_visit(auth_client, db, monkeypatch):
+    headers = _kiosk(auth_client, db)
+    device = db.query(AttendanceDevice).one()
+    visit = AttendanceVisit(
+        koha_patron_id="8",
+        patron_label="Ada Cruz",
+        department_id=device.department_id,
+        location=device.location,
+        check_in_device_id=device.id,
+        check_in_at=datetime(2026, 12, 12, 10, 0, tzinfo=MANILA),
+        visit_status="active",
+    )
+    db.add(visit)
+    db.commit()
+    monkeypatch.setattr(
+        "app.services.attendance_close.attendance_now",
+        lambda _db: datetime(2026, 12, 12, 17, 1, tzinfo=MANILA),
+    )
+    response = auth_client.post("/api/v1/attendance/kiosk/heartbeat", headers=headers)
+    db.refresh(visit)
+    assert response.status_code == 204
+    assert visit.visit_status == "completed"
+    assert visit.check_out_at == datetime(2026, 12, 12, 17, 0, tzinfo=MANILA)
+
+
+def test_heartbeat_returns_204_when_closer_fails(auth_client, db, monkeypatch):
+    from sqlalchemy import text
+
+    headers = _kiosk(auth_client, db)
+
+    def failing_closer(session):
+        session.execute(text("SELECT * FROM __attendance_closer_heartbeat_break__"))
+
+    monkeypatch.setattr(
+        "app.api.routes.attendance.close_due_visits",
+        failing_closer,
+    )
+    response = auth_client.post("/api/v1/attendance/kiosk/heartbeat", headers=headers)
+    assert response.status_code == 204

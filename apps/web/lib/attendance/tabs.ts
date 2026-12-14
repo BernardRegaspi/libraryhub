@@ -3,7 +3,8 @@ export type AttendanceTabId =
   | "history"
   | "exceptions"
   | "devices"
-  | "kiosk";
+  | "kiosk"
+  | "limits";
 
 export type AttendanceTab = {
   id: AttendanceTabId;
@@ -21,6 +22,11 @@ const ALL_TABS: AttendanceTab[] = [
   },
   { id: "devices", label: "Devices", permission: "attendance.devices.view" },
   { id: "kiosk", label: "Kiosk", permission: "attendance.kiosk.access" },
+  {
+    id: "limits",
+    label: "Session limits",
+    permission: "attendance.session_limits.manage",
+  },
 ];
 
 const TAB_IDS = new Set<AttendanceTabId>(ALL_TABS.map((tab) => tab.id));

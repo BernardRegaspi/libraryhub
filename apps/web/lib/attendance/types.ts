@@ -98,6 +98,13 @@ export type AttendanceActivateResponse = {
   expires_at: string;
 };
 
+export type AttendanceSessionLimits = {
+  student_limit_hours: 4 | 5 | null;
+  faculty_limit_hours: 4 | 5 | null;
+  updated_at: string | null;
+  updated_by: string | null;
+};
+
 export type VisitHistoryFilters = {
   status: string;
   device_id: string;
