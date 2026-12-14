@@ -47,6 +47,7 @@ _DIRECTORY_FIELDS = (
 )
 
 _COUNT_FIELDS = ("checkouts_count", "overdues_count")
+_PATRON_COUNT_EMBED = "checkouts+count,overdues+count"
 
 
 class PatronError(Exception):
@@ -336,16 +337,23 @@ def _validate_academic_search_catalog(db: Session, params: PatronSearchParams) -
     if params.year_or_grade is not None:
         yg = params.year_or_grade
         if yg.isdigit():
+            year_level = int(yg)
             if program is not None:
-                year_level = int(yg)
                 exists = (
                     db.query(AcademicProgramYear.id)
                     .filter_by(program_id=program.id, year_level=year_level)
                     .limit(1)
                     .count()
                 )
-                if not exists:
-                    raise _INVALID
+            else:
+                exists = (
+                    db.query(AcademicProgramYear.id)
+                    .filter_by(year_level=year_level)
+                    .limit(1)
+                    .count()
+                )
+            if not exists:
+                raise _INVALID
         else:
             exists = (
                 db.query(AcademicGradeLevel.id)
@@ -545,7 +553,9 @@ def _hydrated_academic_patrons(client, db: Session, params: PatronSearchParams) 
     rows: list[dict] = []
     for patron_id in patron_ids:
         try:
-            rows.append(client.get_patron(patron_id))
+            rows.append(
+                client.get_patron(patron_id, embed=_PATRON_COUNT_EMBED)
+            )
         except KohaNotFound:
             continue
         except KohaTimeoutError as exc:
@@ -660,8 +670,8 @@ def patron_summary(client, params: PatronSearchParams, db: Session) -> dict:
     if _has_academic_filter(params):
         rows = _hydrated_academic_patrons(client, db, params)
         total = len(rows)
-        students = 0
-        faculty_staff = 0
+        students: int | None = None
+        faculty_staff: int | None = None
         try:
             categories = client.list_patron_categories()
         except KohaError:

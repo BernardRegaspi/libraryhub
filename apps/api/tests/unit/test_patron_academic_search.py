@@ -2,7 +2,7 @@ from app.integrations.koha.exceptions import KohaNotFound
 from app.schemas.academic import AcademicWrite
 from app.schemas.patrons import PatronSearchParams
 from app.services.patron_academics import save_overlay
-from app.services.patrons import PatronError, search_patrons
+from app.services.patrons import PatronError, patron_summary, search_patrons
 
 ROW_BSN = {
     "patron_id": 901,
@@ -15,6 +15,8 @@ ROW_BSN = {
     "expiry_date": "2027-01-02",
     "expired": 0,
     "restricted": 0,
+    "checkouts_count": 3,
+    "overdues_count": 1,
 }
 
 ROW_ABCOM = {
@@ -28,6 +30,8 @@ ROW_ABCOM = {
     "expiry_date": "2027-01-02",
     "expired": 0,
     "restricted": 0,
+    "checkouts_count": 0,
+    "overdues_count": 0,
 }
 
 
@@ -42,8 +46,9 @@ class HydrateClient:
     def library_names(self):
         return {"CPL": "College Library"}
 
-    def get_patron(self, patron_id: int):
+    def get_patron(self, patron_id: int, *, embed=None):
         self.get_calls.append(patron_id)
+        assert embed == "checkouts+count,overdues+count"
         row = self.rows.get(patron_id)
         if row is None:
             raise KohaNotFound()
@@ -86,6 +91,8 @@ def test_academic_filter_pages_hydrated_matches(db):
     assert result["total"] == 1
     assert result["items"][0]["patron_id"] == 901
     assert result["items"][0]["academic"]["course_code"] == "BSN"
+    assert result["items"][0]["checkouts_count"] == 3
+    assert result["items"][0]["overdues_count"] == 1
     assert "email" not in result["items"][0]
     assert client.get_calls == [901]
 
@@ -137,6 +144,81 @@ def test_search_without_academic_filter_attaches_overlay_or_null(db):
     by_id = {item["patron_id"]: item for item in result["items"]}
     assert by_id[4]["academic"]["course_code"] == "BSN"
     assert by_id[99]["academic"] is None
+
+
+def test_academic_filter_q_and_page_slice(db):
+    _seed_bsn_and_abcom(db)
+    client = HydrateClient({901: ROW_BSN, 902: ROW_ABCOM})
+
+    narrowed = search_patrons(
+        client,
+        PatronSearchParams(academic_level="COLLEGE", q="Reyes", page=1, per_page=20),
+        db=db,
+    )
+    assert narrowed["total"] == 1
+    assert narrowed["items"][0]["patron_id"] == 901
+    assert narrowed["items"][0]["surname"] == "Reyes"
+
+    page_one = search_patrons(
+        client,
+        PatronSearchParams(
+            academic_level="COLLEGE",
+            page=1,
+            per_page=1,
+            sort="surname",
+            direction="asc",
+        ),
+        db=db,
+    )
+    assert page_one["total"] == 2
+    assert page_one["items"][0]["patron_id"] == 902
+    assert page_one["has_next"] is True
+
+    page_two = search_patrons(
+        client,
+        PatronSearchParams(
+            academic_level="COLLEGE",
+            page=2,
+            per_page=1,
+            sort="surname",
+            direction="asc",
+        ),
+        db=db,
+    )
+    assert page_two["total"] == 2
+    assert page_two["items"][0]["patron_id"] == 901
+    assert page_two["has_next"] is False
+
+
+def test_numeric_year_without_program_must_exist_in_catalog(db):
+    client = HydrateClient({})
+    params = PatronSearchParams(year_or_grade="999")
+    try:
+        search_patrons(client, params, db=db)
+    except PatronError as exc:
+        assert exc.code == "invalid_search"
+    else:
+        raise AssertionError("expected invalid_search")
+    assert client.get_calls == []
+
+
+def test_academic_summary_unavailable_when_categories_fail(db):
+    _seed_bsn_and_abcom(db)
+
+    class BrokenCategoriesClient(HydrateClient):
+        def list_patron_categories(self):
+            from app.integrations.koha.exceptions import KohaError
+
+            raise KohaError()
+
+    result = patron_summary(
+        BrokenCategoriesClient({901: ROW_BSN, 902: ROW_ABCOM}),
+        PatronSearchParams(academic_level="COLLEGE"),
+        db=db,
+    )
+    assert result["total"] == 2
+    assert result["students"] is None
+    assert result["faculty_staff"] is None
 
 
 def test_unknown_program_code_raises_invalid_search(db):
