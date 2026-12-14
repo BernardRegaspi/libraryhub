@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import uuid
+from datetime import UTC, datetime
 from typing import Any
 
 from sqlalchemy.orm import Session
@@ -126,8 +127,15 @@ def matching_patron_ids(
         ).filter(AcademicStrand.code == strand)
 
     if year_or_grade is not None:
-        if isinstance(year_or_grade, int):
-            query = query.filter(PatronAcademicRecord.year_level == year_or_grade)
+        if isinstance(year_or_grade, int) or (
+            isinstance(year_or_grade, str) and year_or_grade.isdigit()
+        ):
+            year_level = (
+                year_or_grade
+                if isinstance(year_or_grade, int)
+                else int(year_or_grade)
+            )
+            query = query.filter(PatronAcademicRecord.year_level == year_level)
         else:
             query = query.join(
                 AcademicGradeLevel,
@@ -204,6 +212,7 @@ def save_overlay(
         .filter_by(koha_patron_id=patron_key)
         .one_or_none()
     )
+    now = datetime.now(UTC)
     if record is None:
         record = PatronAcademicRecord(
             koha_patron_id=patron_key,
@@ -217,6 +226,7 @@ def save_overlay(
             academic_year=field_ids["academic_year"],
             updated_by_user_id=user_id,
             updated_by_job_id=job_id,
+            updated_at=now,
         )
         db.add(record)
     else:
@@ -230,6 +240,7 @@ def save_overlay(
         record.academic_year = field_ids["academic_year"]
         record.updated_by_user_id = user_id
         record.updated_by_job_id = job_id
+        record.updated_at = now
 
     db.flush()
     return _record_to_overlay(db, record)
