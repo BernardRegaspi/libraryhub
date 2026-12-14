@@ -473,11 +473,11 @@ def _mapped_academic_signature(
     job_level: str,
     job_academic_year: str | None,
 ) -> tuple[Any, ...]:
-    level_code = job_level.strip().upper()
-    level = _resolve_level(db, level_code)
-    edu_level = level.code if level is not None else level_code
+    level = _resolve_level(db, job_level.strip())
+    canonical_level_code = level.code if level is not None else job_level.strip().upper()
+    edu_level = canonical_level_code
 
-    normalized = normalize_academic_row(mapped, level_code=level_code)
+    normalized = normalize_academic_row(mapped, level_code=canonical_level_code)
     mapped_level = normalized.get("educational_level", "").strip()
     if mapped_level:
         resolved_level = _resolve_level(db, mapped_level)
@@ -498,9 +498,13 @@ def _mapped_academic_signature(
     strand_sig: Any = None
     course_name_sig: Any = None
 
+    mapped_department = normalized.get("department", "").strip()
+    grade_raw = normalized.get("grade_level", "").strip()
+    strand_raw = normalized.get("strand", "").strip()
+    course_raw = normalized.get("course_code", "").strip()
+    year_raw = normalized.get("year_level", "")
+
     if effective_level is not None and effective_level.code in _DEGREE_LEVEL_CODES:
-        course_raw = normalized.get("course_code", "")
-        year_raw = normalized.get("year_level", "")
         if year_raw:
             parsed = _parse_year_level(year_raw)
             year_sig = parsed if parsed is not None else year_raw.strip()
@@ -508,49 +512,69 @@ def _mapped_academic_signature(
         program = (
             _resolve_program(db, level_id=effective_level.id, raw=course_raw) if course_raw else None
         )
+        program_department_code: str | None = None
         if program is not None:
             course_sig = program.code
             if program.department_id is not None:
                 department = db.get(AcademicDepartment, program.department_id)
                 if department is not None:
-                    department_sig = department.code
+                    program_department_code = department.code
         elif course_raw:
             course_sig = course_raw.strip().upper()
         else:
             name = normalized.get("course_name", "").strip()
             course_name_sig = name.casefold() if name else None
 
-        mapped_department = normalized.get("department", "").strip()
         if mapped_department:
             resolved_department = _resolve_department(
                 db,
                 level_id=effective_level.id,
                 raw=mapped_department,
             )
-            if resolved_department is not None:
-                department_sig = resolved_department.code
-
-    elif effective_level is not None and effective_level.code in _SCHOOL_LEVEL_CODES:
-        department_sig = effective_level.code
-        mapped_department = normalized.get("department", "").strip()
-        if mapped_department:
-            resolved_department = _resolve_department(
-                db,
-                level_id=effective_level.id,
-                raw=mapped_department,
+            department_sig = (
+                resolved_department.code if resolved_department is not None else mapped_department
             )
-            if resolved_department is not None:
-                department_sig = resolved_department.code
+        elif program_department_code is not None:
+            department_sig = program_department_code
 
-        grade_raw = normalized.get("grade_level", "")
         if grade_raw:
             grade = _resolve_grade(db, level_id=effective_level.id, raw=grade_raw)
-            grade_sig = grade.code if grade is not None else grade_raw.strip().casefold()
+            grade_sig = grade.code if grade is not None else grade_raw
 
-        strand_raw = normalized.get("strand", "").strip()
         if strand_raw:
             strand = _resolve_strand(db, strand_raw)
-            strand_sig = strand.code if strand is not None else strand_raw.strip().casefold()
+            strand_sig = strand.code if strand is not None else strand_raw
+
+    elif effective_level is not None and effective_level.code in _SCHOOL_LEVEL_CODES:
+        if mapped_department:
+            resolved_department = _resolve_department(
+                db,
+                level_id=effective_level.id,
+                raw=mapped_department,
+            )
+            department_sig = (
+                resolved_department.code
+                if resolved_department is not None
+                else mapped_department
+            )
+        else:
+            department_sig = effective_level.code
+
+        if grade_raw:
+            grade = _resolve_grade(db, level_id=effective_level.id, raw=grade_raw)
+            grade_sig = grade.code if grade is not None else grade_raw
+
+        if strand_raw:
+            strand = _resolve_strand(db, strand_raw)
+            strand_sig = strand.code if strand is not None else strand_raw
+
+        if course_raw:
+            program = _resolve_program(db, level_id=effective_level.id, raw=course_raw)
+            course_sig = program.code if program is not None else course_raw.strip().upper()
+
+        if year_raw:
+            parsed = _parse_year_level(year_raw)
+            year_sig = parsed if parsed is not None else year_raw.strip()
 
     return (
         edu_level,
@@ -1164,17 +1188,18 @@ def create_preview_job(
         raise _invalid_import_file()
     mapping = suggest_mapping(table.headers, dataset)
 
-    level_code = educational_level.strip().upper() if educational_level else None
+    resolved_level_code: str | None = None
     if dataset == "student_academic":
-        level = _resolve_level(db, level_code or "")
+        level = _resolve_level(db, (educational_level or "").strip())
         if level is None:
             raise _invalid_import_mapping()
+        resolved_level_code = level.code
 
     job = DataTransferJob(
         dataset_type=dataset,
         direction="import",
         filename=filename,
-        educational_level_code=level_code,
+        educational_level_code=resolved_level_code,
         actor_user_id=user_id,
         status="preview",
         column_mapping={

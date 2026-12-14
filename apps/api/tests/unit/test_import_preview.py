@@ -587,6 +587,67 @@ def test_invalid_rows_empty_program_different_names_are_conflict(db):
     assert job["counts"]["duplicate"] == 0
 
 
+def test_invalid_rows_same_student_unresolved_departments_are_conflict(db):
+    content = (
+        "Student No.,Year Level,Program Code,Program Name,Department\n"
+        "202621671,1,NOTAREAL,Fake Program,FOO\n"
+        "202621671,1,NOTAREAL,Fake Program,BAR\n"
+    ).encode("utf-8")
+    job = create_preview_job(
+        db,
+        client=fake_koha_with_card("202621671", patron_id=17333),
+        dataset="student_academic",
+        educational_level="COLLEGE",
+        academic_year=None,
+        filename="invalid-dept-conflict.csv",
+        content=content,
+        user_id=None,
+    )
+    db.commit()
+    assert job["counts"]["conflicts"] == 2
+    assert job["counts"]["duplicate"] == 0
+
+
+def test_graduate_school_educational_level_stores_canonical_code(db):
+    content = (
+        "Student No.,Year Level,Program Code\n"
+        "202621671,1,NOTAREAL\n"
+    ).encode("utf-8")
+    job = create_preview_job(
+        db,
+        client=fake_koha_with_card("202621671", patron_id=17333),
+        dataset="student_academic",
+        educational_level="Graduate School",
+        academic_year=None,
+        filename="graduate.csv",
+        content=content,
+        user_id=None,
+    )
+    db.commit()
+    assert job["educational_level"] == "GRADUATE"
+
+
+def test_invalid_graduate_rows_year_one_vs_digit_are_duplicate(db):
+    content = (
+        "Student No.,Year Level,Program Code\n"
+        "202621671,Year 1,NOTAREAL\n"
+        "202621671,1,NOTAREAL\n"
+    ).encode("utf-8")
+    job = create_preview_job(
+        db,
+        client=fake_koha_with_card("202621671", patron_id=17333),
+        dataset="student_academic",
+        educational_level="Graduate School",
+        academic_year=None,
+        filename="graduate-year-dup.csv",
+        content=content,
+        user_id=None,
+    )
+    db.commit()
+    assert job["counts"]["duplicate"] == 1
+    assert job["counts"]["conflicts"] == 0
+
+
 def test_apply_mapping_revalidates(db):
     job = create_preview_job(
         db,
