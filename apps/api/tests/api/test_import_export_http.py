@@ -249,6 +249,16 @@ INVALID_ROW_CSV = (
 def _koha_export_handler(request: httpx.Request) -> httpx.Response:
     if request.url.path.endswith("/oauth/token"):
         return httpx.Response(200, json={"access_token": "token-1", "expires_in": 3600})
+    if request.url.path.endswith("/patron_categories"):
+        return httpx.Response(
+            200,
+            json=[{"patron_category_id": "ST", "name": "Student"}],
+        )
+    if request.url.path.endswith("/libraries"):
+        return httpx.Response(
+            200,
+            json=[{"library_id": "CPL", "name": "College Library"}],
+        )
     if request.url.path.endswith("/patrons"):
         params = dict(request.url.params)
         query = json.loads(params["q"])
@@ -340,6 +350,42 @@ def test_export_unknown_academic_department_returns_invalid_search(
             "dataset": "student_academic",
             "format": "csv",
             "filters": {"academic_department": "NOTADEPT"},
+        },
+        headers=csrf_headers(auth_client),
+    )
+    assert response.status_code == 422
+    body = response.json()["detail"]
+    assert body["code"] == "invalid_search"
+    assert body["message"] == "That search is not valid."
+
+
+def test_export_unknown_category_id_returns_invalid_search(auth_client, db, monkeypatch):
+    _patch_koha(monkeypatch, _koha_export_handler)
+    _login(auth_client, db, username="imp-export-bad-cat", role_name="Library Administrator")
+    response = auth_client.post(
+        "/api/v1/import-export/exports",
+        json={
+            "dataset": "student_academic",
+            "format": "csv",
+            "filters": {"category_id": "NOTACAT"},
+        },
+        headers=csrf_headers(auth_client),
+    )
+    assert response.status_code == 422
+    body = response.json()["detail"]
+    assert body["code"] == "invalid_search"
+    assert body["message"] == "That search is not valid."
+
+
+def test_export_unknown_library_id_returns_invalid_search(auth_client, db, monkeypatch):
+    _patch_koha(monkeypatch, _koha_export_handler)
+    _login(auth_client, db, username="imp-export-bad-lib", role_name="Library Administrator")
+    response = auth_client.post(
+        "/api/v1/import-export/exports",
+        json={
+            "dataset": "student_academic",
+            "format": "csv",
+            "filters": {"library_id": "NOTALIB"},
         },
         headers=csrf_headers(auth_client),
     )

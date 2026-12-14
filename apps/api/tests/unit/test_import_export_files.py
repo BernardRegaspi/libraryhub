@@ -30,6 +30,12 @@ class FakeKoha:
     def search_patrons(self, params: dict, *, embed: str | None = None) -> list[dict]:
         return []
 
+    def list_patron_categories(self) -> list[dict]:
+        return [{"patron_category_id": "ST", "name": "Student"}]
+
+    def library_names(self) -> dict[str, str]:
+        return {"CPL": "College Library"}
+
 
 def _save_college(db, patron_id: int, student_number: str) -> None:
     save_overlay(
@@ -157,6 +163,50 @@ def test_export_unknown_status_raises_invalid_search(db):
             filters={"status": "bogus"},
         )
     assert exc.value.code == "invalid_search"
+
+
+def test_export_unknown_category_id_raises_invalid_search(db):
+    with pytest.raises(ImportExportError) as exc:
+        export_dataset(
+            db,
+            FakeKoha(),
+            dataset="student_academic",
+            format="csv",
+            filters={"category_id": "NOTACAT"},
+        )
+    assert exc.value.code == "invalid_search"
+    assert exc.value.message == "That search is not valid."
+
+
+def test_export_unknown_library_id_raises_invalid_search(db):
+    with pytest.raises(ImportExportError) as exc:
+        export_dataset(
+            db,
+            FakeKoha(),
+            dataset="student_academic",
+            format="csv",
+            filters={"library_id": "NOTALIB"},
+        )
+    assert exc.value.code == "invalid_search"
+    assert exc.value.message == "That search is not valid."
+
+
+def test_export_padded_academic_department_exports_matching_rows(db):
+    _save_college(db, 99007, "SN-99007")
+    fake_koha = FakeKoha(
+        {99007: {"patron_id": 99007, "surname": "Pad", "firstname": "Ded"}}
+    )
+    content, _, _, count = export_dataset(
+        db,
+        fake_koha,
+        dataset="student_academic",
+        format="csv",
+        filters={"academic_department": "CLA "},
+    )
+    assert count == 1
+    reader = csv.DictReader(io.StringIO(content.decode("utf-8-sig")))
+    row = next(reader)
+    assert row["student_number"] == "SN-99007"
 
 
 def test_export_unknown_academic_department_raises_invalid_search(db):

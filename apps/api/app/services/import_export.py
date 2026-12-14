@@ -37,9 +37,11 @@ from app.services.patron_academics import (
 )
 from app.services.patrons import (
     PatronError,
+    _load_label_maps,
     _manila_today,
     _row_matches_patron_query,
     _validate_academic_search_catalog,
+    _year_or_grade_filter,
 )
 
 _MAX_FILE_BYTES = 5 * 1024 * 1024
@@ -354,7 +356,39 @@ def _optional_export_filter_text(value: Any) -> str | None:
     return text or None
 
 
-def _validate_export_academic_filters(db: Session, filters: dict[str, Any]) -> None:
+def _patron_error_to_import(exc: PatronError) -> ImportExportError:
+    if exc.code == "invalid_search":
+        return _invalid_search()
+    if exc.code == "patrons_unavailable":
+        return _patrons_unavailable()
+    return ImportExportError(exc.status_code, exc.code, exc.message)
+
+
+def _student_export_search_params(filter_map: dict[str, Any]) -> PatronSearchParams:
+    return PatronSearchParams(
+        academic_level=filter_map.get("academic_level"),
+        academic_department=filter_map.get("academic_department"),
+        program_code=filter_map.get("program_code"),
+        year_or_grade=filter_map.get("year_or_grade"),
+        strand=filter_map.get("strand"),
+        category_id=filter_map.get("category_id"),
+        library_id=filter_map.get("library_id"),
+        status=filter_map.get("status"),
+    )
+
+
+def _validate_export_student_filters(
+    db: Session,
+    client: KohaPatronHydration,
+    filter_map: dict[str, Any],
+) -> None:
+    params = _student_export_search_params(filter_map)
+    if params.category_id is not None or params.library_id is not None:
+        try:
+            _load_label_maps(client, params)
+        except PatronError as exc:
+            raise _patron_error_to_import(exc) from exc
+
     academic_keys = (
         "academic_level",
         "academic_department",
@@ -362,21 +396,12 @@ def _validate_export_academic_filters(db: Session, filters: dict[str, Any]) -> N
         "year_or_grade",
         "strand",
     )
-    if not any(_optional_export_filter_text(filters.get(key)) for key in academic_keys):
+    if not any(filter_map.get(key) for key in academic_keys):
         return
-    params = PatronSearchParams(
-        academic_level=_optional_export_filter_text(filters.get("academic_level")),
-        academic_department=_optional_export_filter_text(filters.get("academic_department")),
-        program_code=_optional_export_filter_text(filters.get("program_code")),
-        year_or_grade=_optional_export_filter_text(filters.get("year_or_grade")),
-        strand=_optional_export_filter_text(filters.get("strand")),
-    )
     try:
         _validate_academic_search_catalog(db, params)
     except PatronError as exc:
-        if exc.code == "invalid_search":
-            raise _invalid_search() from exc
-        raise ImportExportError(exc.status_code, exc.code, exc.message) from exc
+        raise _patron_error_to_import(exc) from exc
 
 
 def _normalize_export_filters(filters: dict[str, Any]) -> dict[str, Any]:
@@ -386,6 +411,18 @@ def _normalize_export_filters(filters: dict[str, Any]) -> dict[str, Any]:
         raise _invalid_search()
     if status == "":
         normalized["status"] = None
+    else:
+        normalized["status"] = _optional_export_filter_text(status)
+    for key in (
+        "academic_level",
+        "academic_department",
+        "program_code",
+        "year_or_grade",
+        "strand",
+        "category_id",
+        "library_id",
+    ):
+        normalized[key] = _optional_export_filter_text(normalized.get(key))
     return normalized
 
 
@@ -1921,15 +1958,6 @@ def build_template(
     return _write_template_workbook(db, dataset, headers)
 
 
-def _year_or_grade_export_filter(value: Any) -> int | str | None:
-    if value is None or value == "":
-        return None
-    text = str(value).strip()
-    if text.isdigit():
-        return int(text)
-    return text
-
-
 def _student_export_row(
     patron_id: int,
     patron: dict[str, Any],
@@ -1974,7 +2002,7 @@ def _export_student_academic_rows(
             academic_level=filter_map.get("academic_level"),
             academic_department=filter_map.get("academic_department"),
             program_code=filter_map.get("program_code"),
-            year_or_grade=_year_or_grade_export_filter(filter_map.get("year_or_grade")),
+            year_or_grade=_year_or_grade_filter(filter_map.get("year_or_grade")),
             strand=filter_map.get("strand"),
         )
     else:
@@ -2125,7 +2153,7 @@ def export_dataset(
     filter_map = _normalize_export_filters(filters)
 
     if dataset == "student_academic":
-        _validate_export_academic_filters(db, filter_map)
+        _validate_export_student_filters(db, client, filter_map)
         columns = _STUDENT_EXPORT_COLUMNS
         rows = _export_student_academic_rows(db, client, filter_map)
     elif dataset == "academic_departments":
