@@ -1,4 +1,6 @@
 import io
+import re
+import zipfile
 
 import openpyxl
 import pytest
@@ -133,3 +135,60 @@ def test_normalize_leaves_unknown_unchanged():
 def test_case_insensitive_extension():
     table = parse_tabular_file("DATA.CsV", b"Student Number\n1\n")
     assert table.headers == ["Student Number"]
+
+
+def test_college_csv_skips_leading_blank_row():
+    content = (
+        "\n"
+        "Student No.,Surname,First Name,Middle Name,Sex,Year Level,Program Code,Program Name\n"
+        "202621671,Añes,Francis Jeff,Selga,Male,1,ABCOM,Bachelor of Arts in Communication\n"
+    ).encode("utf-8")
+    table = parse_tabular_file("college.csv", content)
+    mapping = suggest_mapping(table.headers, "student_academic")
+    assert mapping["Student No."] == "student_id"
+    assert table.rows[0]["Student No."] == "202621671"
+
+
+def test_basic_education_skips_leading_blank_line_before_title():
+    content = (
+        "\n"
+        "ENROLLED STUDENTS,,,,,\n"
+        "Student Number,Name of Student,Sex,Grade Level,Strand,Date Enlisted\n"
+        "227151443,\"Ababa, Marjho\",F,Grade 11,NMRC,2026-05-21\n"
+    ).encode("utf-8")
+    table = parse_tabular_file("shs.csv", content)
+    mapping = suggest_mapping(table.headers, "student_academic")
+    assert mapping["Student Number"] == "student_id"
+    assert mapping["Grade Level"] == "grade_level"
+    assert table.rows[0]["Student Number"] == "227151443"
+
+
+def _xlsx_bytes_without_sheets() -> bytes:
+    wb = openpyxl.Workbook()
+    saved = io.BytesIO()
+    wb.save(saved)
+    in_buf = io.BytesIO(saved.getvalue())
+    out_buf = io.BytesIO()
+    with zipfile.ZipFile(in_buf, "r") as zin, zipfile.ZipFile(out_buf, "w") as zout:
+        for item in zin.infolist():
+            data = zin.read(item.filename)
+            if item.filename == "xl/workbook.xml":
+                text = data.decode("utf-8")
+                text = re.sub(
+                    r"<sheets>.*?</sheets>",
+                    "<sheets/>",
+                    text,
+                    count=1,
+                    flags=re.DOTALL,
+                )
+                data = text.encode("utf-8")
+            zout.writestr(item, data)
+    return out_buf.getvalue()
+
+
+def test_xlsx_with_no_worksheets_is_invalid():
+    with pytest.raises(ImportExportError) as exc:
+        parse_tabular_file("empty.xlsx", _xlsx_bytes_without_sheets())
+    assert exc.value.status_code == 422
+    assert exc.value.code == "invalid_import_file"
+    assert exc.value.message == "That import file is not valid."

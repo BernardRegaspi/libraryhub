@@ -94,13 +94,24 @@ def _is_title_row(row: list[str]) -> bool:
     return False
 
 
+def _first_nonempty_row_index(matrix: list[list[str]]) -> int | None:
+    for index, row in enumerate(matrix):
+        if any(_cell_str(cell) for cell in row):
+            return index
+    return None
+
+
 def _rows_from_matrix(matrix: list[list[str]]) -> ParsedTable:
     if not matrix:
         return ParsedTable(headers=[], rows=[])
 
-    start = 0
-    if _is_title_row(matrix[0]):
-        start = 1
+    first = _first_nonempty_row_index(matrix)
+    if first is None:
+        return ParsedTable(headers=[], rows=[])
+
+    start = first
+    if _is_title_row(matrix[start]):
+        start += 1
         if start >= len(matrix):
             return ParsedTable(headers=[], rows=[])
 
@@ -131,17 +142,18 @@ def _parse_csv(content: bytes) -> ParsedTable:
 
 
 def _parse_xlsx(content: bytes) -> ParsedTable:
+    workbook = None
     try:
         workbook = load_workbook(io.BytesIO(content), read_only=True, data_only=True)
-    except Exception as exc:
-        raise _invalid_import_file() from exc
-    try:
         sheet = workbook.worksheets[0]
         matrix: list[list[str]] = []
         for row in sheet.iter_rows(values_only=True):
             matrix.append([_cell_str(cell) for cell in row])
+    except Exception as exc:
+        raise _invalid_import_file() from exc
     finally:
-        workbook.close()
+        if workbook is not None:
+            workbook.close()
     return _rows_from_matrix(matrix)
 
 
