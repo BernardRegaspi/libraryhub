@@ -12,6 +12,12 @@ from app.services.patron_academics import (
 )
 
 
+def _clear_academic_overlays(db) -> None:
+    """Hide committed overlays for this test; db fixture rollback restores them."""
+    db.query(PatronAcademicRecord).delete()
+    db.flush()
+
+
 def _college_write(
     *,
     department: str = "CLA",
@@ -103,6 +109,7 @@ def test_overlays_for_patrons_batch_load(db):
 
 
 def test_matching_patron_ids_filter_academic_level(db):
+    _clear_academic_overlays(db)
     _save_college(db, 88101, "SN-88101")
     _save_shs(db, 88102, "SN-88102")
     assert matching_patron_ids(db, academic_level="COLLEGE") == [88101]
@@ -110,6 +117,7 @@ def test_matching_patron_ids_filter_academic_level(db):
 
 
 def test_matching_patron_ids_filter_academic_department(db):
+    _clear_academic_overlays(db)
     _save_college(db, 88201, "SN-88201", department="CLA")
     _save_college(db, 88202, "SN-88202", department="COA", course_code="BSA")
     assert matching_patron_ids(db, academic_department="CLA") == [88201]
@@ -117,6 +125,7 @@ def test_matching_patron_ids_filter_academic_department(db):
 
 
 def test_matching_patron_ids_filter_program_code(db):
+    _clear_academic_overlays(db)
     _save_college(db, 88301, "SN-88301", course_code="ABCOM")
     _save_college(db, 88302, "SN-88302", department="COA", course_code="BSA")
     assert matching_patron_ids(db, program_code="ABCOM") == [88301]
@@ -124,6 +133,7 @@ def test_matching_patron_ids_filter_program_code(db):
 
 
 def test_matching_patron_ids_filter_strand(db):
+    _clear_academic_overlays(db)
     _save_shs(db, 88401, "SN-88401", strand="STEM")
     _save_shs(db, 88402, "SN-88402", strand="HUMSS")
     assert matching_patron_ids(db, strand="STEM") == [88401]
@@ -131,6 +141,7 @@ def test_matching_patron_ids_filter_strand(db):
 
 
 def test_matching_patron_ids_year_or_grade_int_and_digit_string(db):
+    _clear_academic_overlays(db)
     _save_college(db, 88501, "SN-88501", year_level=1)
     _save_college(db, 88502, "SN-88502", year_level=2)
     ids = matching_patron_ids(db, year_or_grade=1)
@@ -140,6 +151,7 @@ def test_matching_patron_ids_year_or_grade_int_and_digit_string(db):
 
 
 def test_matching_patron_ids_year_or_grade_grade_code(db):
+    _clear_academic_overlays(db)
     _save_shs(db, 88601, "SN-88601")
     _save_college(db, 88602, "SN-88602", year_level=1)
     assert matching_patron_ids(db, year_or_grade="Grade 11") == [88601]

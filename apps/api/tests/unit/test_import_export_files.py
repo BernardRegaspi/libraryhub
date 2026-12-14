@@ -13,7 +13,14 @@ from app.services.import_export import (
     list_import_jobs,
     parse_tabular_file,
 )
+from app.models.academic import PatronAcademicRecord
 from app.services.patron_academics import save_overlay
+
+
+def _clear_academic_overlays(db) -> None:
+    """Hide committed overlays for this test; db fixture rollback restores them."""
+    db.query(PatronAcademicRecord).delete()
+    db.flush()
 
 
 class FakeKoha:
@@ -24,7 +31,7 @@ class FakeKoha:
         if patron_id not in self._patrons:
             from app.integrations.koha.exceptions import KohaNotFound
 
-            raise KohaNotFound("missing")
+            raise KohaNotFound()
         return dict(self._patrons[patron_id])
 
     def search_patrons(self, params: dict, *, embed: str | None = None) -> list[dict]:
@@ -89,6 +96,7 @@ def test_parse_student_xlsx_template_sees_student_id_header(db):
 
 
 def test_export_omits_sensitive_fields(db):
+    _clear_academic_overlays(db)
     _save_college(db, 99001, "SN-99001")
     fake_koha = FakeKoha(
         {
@@ -112,6 +120,7 @@ def test_export_omits_sensitive_fields(db):
 
 
 def test_export_escapes_formula_cells(db):
+    _clear_academic_overlays(db)
     _save_college(db, 99002, "=CMD")
     fake_koha = FakeKoha(
         {99002: {"patron_id": 99002, "surname": "+evil", "firstname": "@bad"}}
@@ -130,6 +139,7 @@ def test_export_escapes_formula_cells(db):
 def test_export_xlsx_headers_row_count_and_formula_escape(db):
     from openpyxl import load_workbook
 
+    _clear_academic_overlays(db)
     _save_college(db, 99004, "=XLSX")
     fake_koha = FakeKoha(
         {99004: {"patron_id": 99004, "surname": "+x", "firstname": "Pat"}}
@@ -238,6 +248,7 @@ def test_export_unknown_program_code_raises_invalid_search(db):
 def test_get_export_job_detail_returns_header(db):
     from app.models.academic import DataTransferJob
 
+    _clear_academic_overlays(db)
     _save_college(db, 99006, "SN-99006")
     fake_koha = FakeKoha({99006: {"patron_id": 99006, "surname": "Kay", "firstname": "Mo"}})
     export_dataset(
@@ -267,6 +278,7 @@ def test_get_export_job_detail_returns_header(db):
 def test_successful_export_persisted_in_history(db):
     from app.models.academic import DataTransferJob
 
+    _clear_academic_overlays(db)
     _save_college(db, 99005, "SN-99005")
     fake_koha = FakeKoha({99005: {"patron_id": 99005, "surname": "Lee", "firstname": "Sam"}})
     export_dataset(
@@ -278,13 +290,15 @@ def test_successful_export_persisted_in_history(db):
         user_id=None,
     )
     db.flush()
+    job = (
+        db.query(DataTransferJob)
+        .filter_by(direction="export")
+        .order_by(DataTransferJob.created_at.desc())
+        .first()
+    )
+    assert job is not None
     history = list_import_jobs(db)
-    export_items = [
-        item
-        for item in history["items"]
-        if db.get(DataTransferJob, item["id"]) is not None
-        and db.get(DataTransferJob, item["id"]).direction == "export"
-    ]
+    export_items = [item for item in history["items"] if item["id"] == str(job.id)]
     assert len(export_items) == 1
     item = export_items[0]
     assert item["dataset"] == "student_academic"
