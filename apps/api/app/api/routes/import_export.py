@@ -17,6 +17,7 @@ from app.services.auth import AuthError, assert_csrf
 from app.services.import_export import (
     ImportExportError,
     apply_mapping,
+    confirm_job,
     create_preview_job,
     get_import_job,
     import_summary,
@@ -149,5 +150,30 @@ def put_job_mapping(
         return result
     except ImportExportError as exc:
         db.rollback()
+        _raise_import(exc)
+    raise AssertionError("unreachable")
+
+
+@router.post("/jobs/{job_id}/confirm")
+def post_job_confirm(
+    job_id: uuid.UUID,
+    request: Request,
+    db: Annotated[Session, Depends(get_db_session)],
+    user_and_session: Annotated[
+        tuple[CurrentUserOut, UserSession],
+        Depends(require_import_permission("imports.execute")),
+    ],
+) -> dict:
+    user, session_row = user_and_session
+    _assert_write_csrf(request, session_row)
+    try:
+        result = confirm_job(db, job_id, user_id=user.user.id)
+        db.commit()
+        return result
+    except ImportExportError as exc:
+        if exc.code == "import_expired":
+            db.commit()
+        else:
+            db.rollback()
         _raise_import(exc)
     raise AssertionError("unreachable")

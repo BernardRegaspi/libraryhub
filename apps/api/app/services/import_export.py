@@ -24,7 +24,8 @@ from app.models.academic import (
 )
 from app.schemas.academic import AcademicWrite
 from app.services.academic_catalog import AcademicError, validate_academic_selection
-from app.services.patron_academics import overlay_for_patron
+from app.models.identity import AuditLog
+from app.services.patron_academics import overlay_for_patron, save_overlay
 
 _MAX_FILE_BYTES = 5 * 1024 * 1024
 _ALLOWED_EXTENSIONS = frozenset({".csv", ".xlsx"})
@@ -318,6 +319,22 @@ def _patrons_unavailable() -> ImportExportError:
 
 def _not_found() -> ImportExportError:
     return ImportExportError(404, "not_found", "That job was not found.")
+
+
+def _import_not_ready() -> ImportExportError:
+    return ImportExportError(
+        409,
+        "import_not_ready",
+        "That import is not ready to confirm.",
+    )
+
+
+def _import_expired() -> ImportExportError:
+    return ImportExportError(
+        409,
+        "import_expired",
+        "That import preview has expired.",
+    )
 
 
 def _required_mapped_fields(dataset: str) -> set[str]:
@@ -1272,6 +1289,139 @@ def apply_mapping(
         job_academic_year=job_academic_year,
     )
     return _job_payload(job, rows=rows, include_tabs=True)
+
+
+def _academic_write_from_preview(preview: dict[str, Any]) -> AcademicWrite:
+    return AcademicWrite(
+        educational_level=preview.get("educational_level"),
+        department=preview.get("department"),
+        course_code=preview.get("course_code"),
+        year_level=preview.get("year_level"),
+        grade_level=preview.get("grade_level"),
+        strand=preview.get("strand"),
+        academic_year=preview.get("academic_year"),
+    )
+
+
+def _expire_preview_job(db: Session, job: DataTransferJob) -> None:
+    job.status = "expired"
+    job.preview_expires_at = None
+    (
+        db.query(DataTransferJobRow)
+        .filter_by(job_id=job.id)
+        .delete(synchronize_session=False)
+    )
+    db.flush()
+
+
+def _confirm_department_row(db: Session, preview: dict[str, Any]) -> None:
+    level = db.query(AcademicLevel).filter_by(code=preview["educational_level"]).one()
+    code = preview["code"]
+    department = db.query(AcademicDepartment).filter_by(code=code).one_or_none()
+    if department is None:
+        db.add(
+            AcademicDepartment(
+                code=code,
+                name=preview["name"],
+                level_id=level.id,
+            )
+        )
+    else:
+        department.name = preview["name"]
+        department.level_id = level.id
+    db.flush()
+
+
+def confirm_job(
+    db: Session,
+    job_id: uuid.UUID,
+    *,
+    user_id: uuid.UUID | None,
+) -> dict[str, Any]:
+    job = db.get(DataTransferJob, job_id)
+    if job is None or job.direction != "import":
+        raise _not_found()
+
+    if job.status != "preview":
+        raise _import_not_ready()
+
+    now = datetime.now(UTC)
+    if job.preview_expires_at is not None and job.preview_expires_at <= now:
+        _expire_preview_job(db, job)
+        raise _import_expired()
+
+    if job.dataset_type in {"academic_programs", "academic_structure"}:
+        raise _import_not_ready()
+
+    stored_rows = (
+        db.query(DataTransferJobRow)
+        .filter_by(job_id=job.id)
+        .order_by(DataTransferJobRow.row_number)
+        .all()
+    )
+    writable = [row for row in stored_rows if row.classification in {"valid", "update"}]
+
+    written = 0
+    try:
+        for row in writable:
+            payload = row.row_payload or {}
+            preview = payload.get("preview")
+            if not preview:
+                raise _import_not_ready()
+            if job.dataset_type == "student_academic":
+                patron_id = payload.get("patron_id")
+                if patron_id is None:
+                    raise _import_not_ready()
+                save_overlay(
+                    db,
+                    patron_id=int(patron_id),
+                    student_number=str(preview["student_number"]),
+                    payload=_academic_write_from_preview(preview),
+                    user_id=user_id,
+                    job_id=job.id,
+                )
+                written += 1
+            elif job.dataset_type == "academic_departments":
+                _confirm_department_row(db, preview)
+                written += 1
+            else:
+                raise _import_not_ready()
+
+        counts = dict(job.counts or _empty_counts())
+        counts["successfully_written_rows"] = written
+        job.counts = counts
+        job.status = "completed"
+        job.completed_at = now
+        job.preview_expires_at = None
+        db.add(
+            AuditLog(
+                user_id=user_id,
+                action="imports.confirm",
+                module="import_export",
+                entity_type="data_transfer_job",
+                entity_id=str(job.id),
+                details={
+                    "job_id": str(job.id),
+                    "dataset": job.dataset_type,
+                    "counts": {
+                        "successfully_written_rows": written,
+                        "processed": counts.get("processed", 0),
+                    },
+                },
+            )
+        )
+        db.flush()
+    except ImportExportError:
+        raise
+    except Exception:
+        db.rollback()
+        job = db.get(DataTransferJob, job_id)
+        if job is not None:
+            job.status = "failed"
+            db.flush()
+        raise
+
+    return _job_payload(job, include_tabs=False)
 
 
 def get_import_job(db: Session, job_id: uuid.UUID) -> dict[str, Any]:

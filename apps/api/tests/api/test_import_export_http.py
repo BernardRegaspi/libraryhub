@@ -149,3 +149,92 @@ def test_auditor_can_read_jobs_but_not_upload(auth_client, db, monkeypatch):
     history = auth_client.get("/api/v1/import-export/jobs")
     assert history.status_code == 200
     assert any(item["id"] == job_id for item in history.json()["items"])
+
+
+def _koha_college_handler(request: httpx.Request) -> httpx.Response:
+    if request.url.path.endswith("/oauth/token"):
+        return httpx.Response(200, json={"access_token": "token-1", "expires_in": 3600})
+    if request.url.path.endswith("/patrons"):
+        params = dict(request.url.params)
+        query = json.loads(params["q"])
+        if query.get("cardnumber") == "202621671":
+            return httpx.Response(
+                200,
+                json=[
+                    {
+                        "patron_id": 17333,
+                        "cardnumber": "202621671",
+                        "firstname": "Francis",
+                        "surname": "Añes",
+                    }
+                ],
+            )
+        return httpx.Response(200, json=[])
+    return httpx.Response(404)
+
+
+def _admin_college_preview(auth_client, db, monkeypatch) -> str:
+    _patch_koha(monkeypatch, _koha_college_handler)
+    _login(auth_client, db, username="imp-confirm-admin", role_name="Library Administrator")
+    created = auth_client.post(
+        "/api/v1/import-export/jobs",
+        data={
+            "dataset": "student_academic",
+            "educational_level": "COLLEGE",
+        },
+        files={"file": ("college.csv", COLLEGE_CSV.encode("utf-8"), "text/csv")},
+        headers=csrf_headers(auth_client),
+    )
+    assert created.status_code == 200
+    return created.json()["id"]
+
+
+def test_library_administrator_confirm_writes_overlay(auth_client, db, monkeypatch):
+    from app.services.patron_academics import overlay_for_patron
+
+    job_id = _admin_college_preview(auth_client, db, monkeypatch)
+    response = auth_client.post(
+        f"/api/v1/import-export/jobs/{job_id}/confirm",
+        headers=csrf_headers(auth_client),
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["status"] == "completed"
+    assert body["counts"]["successfully_written_rows"] == 1
+    overlay = overlay_for_patron(db, 17333)
+    assert overlay is not None
+    assert overlay["course_code"] == "ABCOM"
+
+
+def test_librarian_confirm_is_forbidden(auth_client, db, monkeypatch):
+    job_id = _admin_college_preview(auth_client, db, monkeypatch)
+    _login(auth_client, db, username="imp-confirm-lib", role_name="Librarian")
+    response = auth_client.post(
+        f"/api/v1/import-export/jobs/{job_id}/confirm",
+        headers=csrf_headers(auth_client),
+    )
+    assert response.status_code == 403
+    assert response.json()["detail"]["code"] == "permission_denied"
+
+
+def test_confirm_without_csrf_fails(auth_client, db, monkeypatch):
+    job_id = _admin_college_preview(auth_client, db, monkeypatch)
+    response = auth_client.post(f"/api/v1/import-export/jobs/{job_id}/confirm")
+    assert response.status_code == 403
+    assert response.json()["detail"]["code"] == "csrf_failed"
+
+
+def test_confirm_completed_job_returns_import_not_ready(auth_client, db, monkeypatch):
+    job_id = _admin_college_preview(auth_client, db, monkeypatch)
+    first = auth_client.post(
+        f"/api/v1/import-export/jobs/{job_id}/confirm",
+        headers=csrf_headers(auth_client),
+    )
+    assert first.status_code == 200
+    again = auth_client.post(
+        f"/api/v1/import-export/jobs/{job_id}/confirm",
+        headers=csrf_headers(auth_client),
+    )
+    assert again.status_code == 409
+    assert again.json()["detail"]["code"] == "import_not_ready"
+    assert again.json()["detail"]["message"] == "That import is not ready to confirm."

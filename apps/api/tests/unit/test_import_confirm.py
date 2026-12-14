@@ -1,0 +1,112 @@
+import uuid
+from datetime import UTC, datetime, timedelta
+
+import pytest
+
+from app.models.academic import DataTransferJob, DataTransferJobRow
+from app.services.import_export import (
+    ImportExportError,
+    confirm_job,
+    create_preview_job,
+)
+from app.services.patron_academics import overlay_for_patron
+
+COLLEGE_CSV = (
+    "Student No.,Surname,First Name,Middle Name,Sex,Year Level,Program Code,Program Name\n"
+    "202621671,Añes,Francis Jeff,Selga,Male,1,ABCOM,Bachelor of Arts in Communication\n"
+).encode("utf-8")
+
+admin_id = None
+
+
+class FakeKoha:
+    def __init__(self, *, by_card: dict[str, list[dict]] | None = None) -> None:
+        self._by_card = by_card or {}
+
+    def search_patrons(self, params: dict, *, embed: str | None = None) -> list[dict]:
+        import json
+
+        query = json.loads(params["q"])
+        card = str(query.get("cardnumber", "")).strip()
+        return list(self._by_card.get(card, []))
+
+
+def fake_koha_with_card(cardnumber: str, *, patron_id: int) -> FakeKoha:
+    return FakeKoha(
+        by_card={
+            cardnumber: [
+                {
+                    "patron_id": patron_id,
+                    "cardnumber": cardnumber,
+                    "firstname": "Francis",
+                    "surname": "Añes",
+                }
+            ]
+        }
+    )
+
+
+def preview_college_job(db):
+    job = create_preview_job(
+        db,
+        client=fake_koha_with_card("202621671", patron_id=17333),
+        dataset="student_academic",
+        educational_level="COLLEGE",
+        academic_year=None,
+        filename="college.csv",
+        content=COLLEGE_CSV,
+        user_id=None,
+    )
+    return job
+
+
+def test_confirm_writes_only_insert_and_update_rows(db):
+    job = preview_college_job(db)
+    confirm_job(db, uuid.UUID(job["id"]), user_id=admin_id)
+    db.commit()
+    overlay = overlay_for_patron(db, 17333)
+    assert overlay is not None
+    assert overlay["course_code"] == "ABCOM"
+
+
+def test_failed_confirm_rolls_back(db, monkeypatch):
+    job = preview_college_job(db)
+    monkeypatch.setattr(
+        "app.services.import_export.save_overlay",
+        lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("boom")),
+    )
+    with pytest.raises(RuntimeError):
+        confirm_job(db, uuid.UUID(job["id"]), user_id=admin_id)
+    db.rollback()
+    assert overlay_for_patron(db, 17333) is None
+
+
+def test_confirm_non_preview_job_returns_import_not_ready(db):
+    job = preview_college_job(db)
+    row = db.get(DataTransferJob, uuid.UUID(job["id"]))
+    assert row is not None
+    row.status = "completed"
+    db.flush()
+    with pytest.raises(ImportExportError) as exc:
+        confirm_job(db, row.id, user_id=admin_id)
+    assert exc.value.status_code == 409
+    assert exc.value.code == "import_not_ready"
+    assert exc.value.message == "That import is not ready to confirm."
+
+
+def test_confirm_after_expiry_returns_import_expired(db):
+    job = preview_college_job(db)
+    row = db.get(DataTransferJob, uuid.UUID(job["id"]))
+    assert row is not None
+    row.preview_expires_at = datetime.now(UTC) - timedelta(hours=1)
+    db.flush()
+    with pytest.raises(ImportExportError) as exc:
+        confirm_job(db, row.id, user_id=admin_id)
+    assert exc.value.status_code == 409
+    assert exc.value.code == "import_expired"
+    assert exc.value.message == "That import preview has expired."
+    db.commit()
+    refreshed = db.get(DataTransferJob, row.id)
+    assert refreshed is not None
+    assert refreshed.status == "expired"
+    assert db.query(DataTransferJobRow).filter_by(job_id=row.id).count() == 0
