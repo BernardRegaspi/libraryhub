@@ -9,10 +9,11 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any, Protocol
 
-from openpyxl import load_workbook
+from openpyxl import Workbook, load_workbook
 from sqlalchemy.orm import Session
 
-from app.integrations.koha.exceptions import KohaError
+from app.integrations.koha.exceptions import KohaError, KohaNotFound, KohaTimeoutError
+from app.integrations.koha.patron_query import build_patron_query
 from app.models.academic import (
     AcademicDepartment,
     AcademicGradeLevel,
@@ -22,11 +23,18 @@ from app.models.academic import (
     AcademicStrand,
     DataTransferJob,
     DataTransferJobRow,
+    PatronAcademicRecord,
 )
 from app.schemas.academic import AcademicWrite
 from app.services.academic_catalog import AcademicError, validate_academic_selection
-from app.models.identity import AuditLog
-from app.services.patron_academics import overlay_for_patron, save_overlay
+from app.models.identity import AppUser, AuditLog
+from app.services.patron_academics import (
+    matching_patron_ids,
+    overlay_for_patron,
+    overlays_for_patrons,
+    save_overlay,
+)
+from app.services.patrons import _manila_today, _row_matches_patron_query
 
 _MAX_FILE_BYTES = 5 * 1024 * 1024
 _ALLOWED_EXTENSIONS = frozenset({".csv", ".xlsx"})
@@ -267,6 +275,10 @@ def normalize_academic_row(row: dict[str, str], *, level_code: str) -> dict[str,
 
 class KohaPatronLookup(Protocol):
     def search_patrons(self, params: dict, *, embed: str | None = None) -> list[dict]: ...
+
+
+class KohaPatronHydration(Protocol):
+    def get_patron(self, patron_id: int, *, embed: str | None = None) -> dict: ...
 
 
 _DATASETS = frozenset(
@@ -1551,6 +1563,27 @@ def get_import_job(db: Session, job_id: uuid.UUID) -> dict[str, Any]:
     return _job_payload(job, rows=rows, include_tabs=True)
 
 
+def _actor_for_job(db: Session, job: DataTransferJob) -> dict[str, str] | None:
+    if job.actor_user_id is None:
+        return None
+    user = db.get(AppUser, job.actor_user_id)
+    if user is None:
+        return None
+    return {"id": str(user.id), "display_name": user.display_name}
+
+
+def _history_job_item(db: Session, job: DataTransferJob) -> dict[str, Any]:
+    return {
+        "id": str(job.id),
+        "dataset": job.dataset_type,
+        "filename": job.filename,
+        "status": job.status,
+        "counts": job.counts or _empty_counts(),
+        "actor": _actor_for_job(db, job),
+        "created_at": job.created_at.isoformat(),
+    }
+
+
 def list_import_jobs(db: Session) -> dict[str, Any]:
     jobs = (
         db.query(DataTransferJob)
@@ -1558,19 +1591,7 @@ def list_import_jobs(db: Session) -> dict[str, Any]:
         .order_by(DataTransferJob.created_at.desc())
         .all()
     )
-    return {
-        "items": [
-            {
-                "id": str(job.id),
-                "dataset": job.dataset_type,
-                "filename": job.filename,
-                "status": job.status,
-                "counts": job.counts or _empty_counts(),
-                "created_at": job.created_at.isoformat(),
-            }
-            for job in jobs
-        ]
-    }
+    return {"items": [_history_job_item(db, job) for job in jobs]}
 
 
 def import_summary(db: Session) -> dict[str, Any]:
@@ -1586,15 +1607,515 @@ def import_summary(db: Session) -> dict[str, Any]:
     return {
         "preview_jobs": preview_count,
         "completed_jobs": completed_count,
-        "last_job": (
-            {
-                "id": str(last_job.id),
-                "dataset": last_job.dataset_type,
-                "filename": last_job.filename,
-                "status": last_job.status,
-                "created_at": last_job.created_at.isoformat(),
-            }
-            if last_job
-            else None
-        ),
+        "last_job": _history_job_item(db, last_job) if last_job is not None else None,
     }
+
+
+_FORMULA_PREFIX = re.compile(r"^[=+@]|^-(?!\d)")
+
+_DATASET_SLUGS = {
+    "student_academic": "student-academic",
+    "academic_departments": "academic-departments",
+    "academic_programs": "academic-programs",
+    "academic_structure": "academic-structure",
+}
+
+_STUDENT_TEMPLATE_HEADERS: tuple[str, ...] = (
+    "student_id",
+    "firstname",
+    "middlename",
+    "lastname",
+    "educational_level",
+    "department",
+    "course_code",
+    "course_name",
+    "year_level",
+    "grade_level",
+    "strand",
+    "academic_year",
+)
+
+_STUDENT_EXPORT_COLUMNS: tuple[str, ...] = (
+    "student_number",
+    "patron_id",
+    "surname",
+    "firstname",
+    "educational_level",
+    "department",
+    "course_code",
+    "course_name",
+    "year_or_grade",
+    "strand",
+    "academic_year",
+)
+
+_CATALOG_TEMPLATE_HEADERS: dict[str, tuple[str, ...]] = {
+    "academic_departments": ("code", "name", "educational_level"),
+    "academic_programs": ("code", "name", "educational_level", "department"),
+    "academic_structure": (
+        "educational_level",
+        "department",
+        "course_code",
+        "year_level",
+        "grade_level",
+        "strand",
+    ),
+}
+
+_ERROR_REPORT_COLUMNS: tuple[str, ...] = (
+    "source_file",
+    "row_number",
+    "student_id",
+    "field",
+    "reason",
+)
+
+
+def _escape_spreadsheet_cell(value: Any) -> str:
+    if value is None:
+        return ""
+    text = str(value)
+    if _FORMULA_PREFIX.match(text):
+        return f"'{text}"
+    return text
+
+
+def _normalize_export_format(format: str) -> str:
+    normalized = format.strip().lower()
+    if normalized in {"csv", "xlsx"}:
+        return normalized
+    raise _invalid_import_mapping()
+
+
+def _render_tabular(
+    columns: tuple[str, ...],
+    rows: list[dict[str, Any]],
+    *,
+    format: str,
+    filename_stem: str,
+) -> tuple[bytes, str, str]:
+    export_format = _normalize_export_format(format)
+    if export_format == "csv":
+        buf = io.StringIO()
+        writer = csv.DictWriter(buf, fieldnames=list(columns), extrasaction="ignore")
+        writer.writeheader()
+        for row in rows:
+            writer.writerow(
+                {column: _escape_spreadsheet_cell(row.get(column, "")) for column in columns}
+            )
+        return (
+            buf.getvalue().encode("utf-8-sig"),
+            "text/csv",
+            f"{filename_stem}.csv",
+        )
+
+    workbook = Workbook()
+    sheet = workbook.active
+    if sheet is None:
+        sheet = workbook.create_sheet("Data")
+    else:
+        sheet.title = "Data"
+    sheet.append(list(columns))
+    for row in rows:
+        sheet.append(
+            [_escape_spreadsheet_cell(row.get(column, "")) for column in columns]
+        )
+    out = io.BytesIO()
+    workbook.save(out)
+    return (
+        out.getvalue(),
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        f"{filename_stem}.xlsx",
+    )
+
+
+def _catalog_instruction_lines(db: Session) -> list[str]:
+    lines = ["Official catalog values:"]
+    levels = db.query(AcademicLevel).order_by(AcademicLevel.sort_order).all()
+    lines.append("Educational levels: " + ", ".join(level.code for level in levels))
+    departments = (
+        db.query(AcademicDepartment, AcademicLevel)
+        .join(AcademicLevel, AcademicDepartment.level_id == AcademicLevel.id)
+        .order_by(AcademicLevel.sort_order, AcademicDepartment.code)
+        .all()
+    )
+    lines.append(
+        "Departments: "
+        + "; ".join(f"{dept.code} ({level.code})" for dept, level in departments)
+    )
+    programs = (
+        db.query(AcademicProgram, AcademicLevel, AcademicDepartment)
+        .join(AcademicLevel, AcademicProgram.level_id == AcademicLevel.id)
+        .outerjoin(
+            AcademicDepartment,
+            AcademicProgram.department_id == AcademicDepartment.id,
+        )
+        .order_by(AcademicLevel.sort_order, AcademicProgram.code)
+        .all()
+    )
+    program_bits = []
+    for program, level, department in programs:
+        dept_code = department.code if department is not None else ""
+        program_bits.append(f"{program.code} ({level.code}/{dept_code})")
+    lines.append("Programs: " + "; ".join(program_bits))
+    grades = (
+        db.query(AcademicGradeLevel, AcademicLevel)
+        .join(AcademicLevel, AcademicGradeLevel.level_id == AcademicLevel.id)
+        .order_by(AcademicLevel.sort_order, AcademicGradeLevel.sort_order)
+        .all()
+    )
+    lines.append(
+        "Grade levels: "
+        + "; ".join(f"{grade.code} ({level.code})" for grade, level in grades)
+    )
+    strands = db.query(AcademicStrand).order_by(AcademicStrand.code).all()
+    lines.append("Strands: " + ", ".join(strand.code for strand in strands))
+    return lines
+
+
+def _template_instruction_lines(db: Session, dataset: str) -> list[str]:
+    lines = ["Required and optional fields"]
+    if dataset == "student_academic":
+        lines.extend(
+            [
+                "Required: student_id, educational_level",
+                "College and graduate rows also require course_code and year_level.",
+                "School rows require grade_level. Senior High rows also require strand.",
+                "Name fields are optional review aids.",
+                "Sample row: 202600001,Jane,,Doe,COLLEGE,CLA,ABCOM,Bachelor of Arts in Communication,1,,,2026-2027",
+            ]
+        )
+    elif dataset == "academic_departments":
+        lines.extend(
+            [
+                "Required: code, name, educational_level",
+                "Sample row: COA,College of Accountancy,COLLEGE",
+            ]
+        )
+    elif dataset == "academic_programs":
+        lines.extend(
+            [
+                "Required: code, name, educational_level. Department required except Caregiving NC II.",
+                "Sample row: ABCOM,Bachelor of Arts in Communication,COLLEGE,CLA",
+            ]
+        )
+    elif dataset == "academic_structure":
+        lines.extend(
+            [
+                "Required: educational_level and one of grade_level, course_code+year_level, or strand.",
+                "Sample program year row: COLLEGE,CLA,ABCOM,1,,",
+                "Sample grade row: SHS,,, ,Grade 11,STEM",
+            ]
+        )
+    lines.extend(_catalog_instruction_lines(db))
+    return lines
+
+
+def _write_template_workbook(
+    db: Session,
+    dataset: str,
+    headers: tuple[str, ...],
+) -> tuple[bytes, str, str]:
+    slug = _DATASET_SLUGS[dataset]
+    workbook = Workbook()
+    data_sheet = workbook.active
+    if data_sheet is None:
+        data_sheet = workbook.create_sheet("Template")
+    else:
+        data_sheet.title = "Template"
+    data_sheet.append(list(headers))
+
+    instructions = workbook.create_sheet("Instructions", 0)
+    for line in _template_instruction_lines(db, dataset):
+        instructions.append([line])
+
+    out = io.BytesIO()
+    workbook.save(out)
+    return (
+        out.getvalue(),
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        f"{slug}-template.xlsx",
+    )
+
+
+def build_template(
+    dataset: str,
+    format: str,
+    db: Session | None = None,
+) -> tuple[bytes, str, str]:
+    if dataset not in _DATASETS:
+        raise _invalid_import_mapping()
+    export_format = _normalize_export_format(format)
+    slug = _DATASET_SLUGS[dataset]
+    if dataset == "student_academic":
+        headers = _STUDENT_TEMPLATE_HEADERS
+    else:
+        headers = _CATALOG_TEMPLATE_HEADERS[dataset]
+    if export_format == "csv":
+        return _render_tabular(
+            headers,
+            [],
+            format="csv",
+            filename_stem=f"{slug}-template",
+        )
+    if db is None:
+        raise _invalid_import_mapping()
+    return _write_template_workbook(db, dataset, headers)
+
+
+def _year_or_grade_export_filter(value: Any) -> int | str | None:
+    if value is None or value == "":
+        return None
+    text = str(value).strip()
+    if text.isdigit():
+        return int(text)
+    return text
+
+
+def _student_export_row(
+    patron_id: int,
+    patron: dict[str, Any],
+    overlay: dict[str, Any],
+) -> dict[str, Any]:
+    year_or_grade = ""
+    if overlay.get("year_level") is not None:
+        year_or_grade = str(overlay["year_level"])
+    elif overlay.get("grade_level"):
+        year_or_grade = str(overlay["grade_level"])
+    return {
+        "student_number": overlay.get("student_number", ""),
+        "patron_id": str(patron_id),
+        "surname": patron.get("surname", ""),
+        "firstname": patron.get("firstname", ""),
+        "educational_level": overlay.get("educational_level", ""),
+        "department": overlay.get("department") or "",
+        "course_code": overlay.get("course_code") or "",
+        "course_name": overlay.get("course_name") or "",
+        "year_or_grade": year_or_grade,
+        "strand": overlay.get("strand") or "",
+        "academic_year": overlay.get("academic_year") or "",
+    }
+
+
+def _export_student_academic_rows(
+    db: Session,
+    client: KohaPatronHydration,
+    filters: dict[str, Any],
+) -> list[dict[str, Any]]:
+    filter_map = filters or {}
+    academic_filter_keys = (
+        "academic_level",
+        "academic_department",
+        "program_code",
+        "year_or_grade",
+        "strand",
+    )
+    if any(filter_map.get(key) for key in academic_filter_keys):
+        patron_ids = matching_patron_ids(
+            db,
+            academic_level=filter_map.get("academic_level"),
+            academic_department=filter_map.get("academic_department"),
+            program_code=filter_map.get("program_code"),
+            year_or_grade=_year_or_grade_export_filter(filter_map.get("year_or_grade")),
+            strand=filter_map.get("strand"),
+        )
+    else:
+        patron_ids = [
+            int(record.koha_patron_id)
+            for record in db.query(PatronAcademicRecord)
+            .order_by(PatronAcademicRecord.student_number)
+            .all()
+        ]
+
+    query = build_patron_query(
+        "",
+        category_id=filter_map.get("category_id"),
+        library_id=filter_map.get("library_id"),
+        status=filter_map.get("status"),
+        today=_manila_today(),
+    )
+    today = _manila_today()
+    overlays = overlays_for_patrons(db, patron_ids)
+    rows: list[dict[str, Any]] = []
+    for patron_id in patron_ids:
+        overlay = overlays.get(patron_id)
+        if overlay is None:
+            continue
+        try:
+            patron = client.get_patron(patron_id)
+        except KohaNotFound:
+            continue
+        except KohaTimeoutError as exc:
+            raise _patrons_unavailable() from exc
+        except KohaError as exc:
+            raise _patrons_unavailable() from exc
+        if query is not None and not _row_matches_patron_query(patron, query, today):
+            continue
+        rows.append(_student_export_row(patron_id, patron, overlay))
+    return rows
+
+
+def _export_academic_departments(db: Session) -> list[dict[str, Any]]:
+    rows: list[dict[str, Any]] = []
+    query = (
+        db.query(AcademicDepartment, AcademicLevel)
+        .join(AcademicLevel, AcademicDepartment.level_id == AcademicLevel.id)
+        .order_by(AcademicLevel.sort_order, AcademicDepartment.code)
+    )
+    for department, level in query:
+        rows.append(
+            {
+                "code": department.code,
+                "name": department.name,
+                "educational_level": level.code,
+            }
+        )
+    return rows
+
+
+def _export_academic_programs(db: Session) -> list[dict[str, Any]]:
+    rows: list[dict[str, Any]] = []
+    query = (
+        db.query(AcademicProgram, AcademicLevel, AcademicDepartment)
+        .join(AcademicLevel, AcademicProgram.level_id == AcademicLevel.id)
+        .outerjoin(
+            AcademicDepartment,
+            AcademicProgram.department_id == AcademicDepartment.id,
+        )
+        .order_by(AcademicLevel.sort_order, AcademicProgram.code)
+    )
+    for program, level, department in query:
+        rows.append(
+            {
+                "code": program.code,
+                "name": program.name,
+                "educational_level": level.code,
+                "department": department.code if department is not None else "",
+            }
+        )
+    return rows
+
+
+def _export_academic_structure(db: Session) -> list[dict[str, Any]]:
+    rows: list[dict[str, Any]] = []
+    program_years = (
+        db.query(AcademicProgramYear, AcademicProgram, AcademicLevel, AcademicDepartment)
+        .join(AcademicProgram, AcademicProgramYear.program_id == AcademicProgram.id)
+        .join(AcademicLevel, AcademicProgram.level_id == AcademicLevel.id)
+        .outerjoin(
+            AcademicDepartment,
+            AcademicProgram.department_id == AcademicDepartment.id,
+        )
+        .order_by(AcademicLevel.sort_order, AcademicProgram.code, AcademicProgramYear.year_level)
+    )
+    for year_row, program, level, department in program_years:
+        rows.append(
+            {
+                "educational_level": level.code,
+                "department": department.code if department is not None else "",
+                "course_code": program.code,
+                "year_level": str(year_row.year_level),
+                "grade_level": "",
+                "strand": "",
+            }
+        )
+
+    grades = (
+        db.query(AcademicGradeLevel, AcademicLevel)
+        .join(AcademicLevel, AcademicGradeLevel.level_id == AcademicLevel.id)
+        .order_by(AcademicLevel.sort_order, AcademicGradeLevel.sort_order)
+    )
+    for grade, level in grades:
+        rows.append(
+            {
+                "educational_level": level.code,
+                "department": "",
+                "course_code": "",
+                "year_level": "",
+                "grade_level": grade.code,
+                "strand": "",
+            }
+        )
+
+    strands = db.query(AcademicStrand).order_by(AcademicStrand.code).all()
+    for strand in strands:
+        rows.append(
+            {
+                "educational_level": "SHS",
+                "department": "",
+                "course_code": "",
+                "year_level": "",
+                "grade_level": "",
+                "strand": strand.code,
+            }
+        )
+    return rows
+
+
+def export_dataset(
+    db: Session,
+    client: KohaPatronHydration,
+    *,
+    dataset: str,
+    format: str,
+    filters: dict[str, Any],
+) -> tuple[bytes, str, str, int]:
+    if dataset not in _DATASETS:
+        raise _invalid_import_mapping()
+
+    if dataset == "student_academic":
+        columns = _STUDENT_EXPORT_COLUMNS
+        rows = _export_student_academic_rows(db, client, filters)
+    elif dataset == "academic_departments":
+        columns = _CATALOG_TEMPLATE_HEADERS["academic_departments"]
+        rows = _export_academic_departments(db)
+    elif dataset == "academic_programs":
+        columns = _CATALOG_TEMPLATE_HEADERS["academic_programs"]
+        rows = _export_academic_programs(db)
+    else:
+        columns = _CATALOG_TEMPLATE_HEADERS["academic_structure"]
+        rows = _export_academic_structure(db)
+
+    slug = _DATASET_SLUGS[dataset]
+    content, media_type, filename = _render_tabular(
+        columns,
+        rows,
+        format=format,
+        filename_stem=f"{slug}-export",
+    )
+    return content, media_type, filename, len(rows)
+
+
+def error_report(db: Session, job_id: uuid.UUID) -> tuple[bytes, str, str]:
+    job = db.get(DataTransferJob, job_id)
+    if job is None or job.direction != "import":
+        raise _not_found()
+
+    stored_rows = (
+        db.query(DataTransferJobRow)
+        .filter_by(job_id=job.id)
+        .order_by(DataTransferJobRow.row_number)
+        .all()
+    )
+    error_rows: list[dict[str, Any]] = []
+    for row in stored_rows:
+        for item in row.errors or []:
+            error_rows.append(
+                {
+                    "source_file": item.get("source_file", job.filename),
+                    "row_number": item.get("row_number", row.row_number),
+                    "student_id": item.get("student_id", ""),
+                    "field": item.get("field", ""),
+                    "reason": item.get("reason", ""),
+                }
+            )
+
+    slug = _DATASET_SLUGS.get(job.dataset_type, job.dataset_type)
+    short_id = str(job.id).split("-")[0]
+    content, media_type, _filename = _render_tabular(
+        _ERROR_REPORT_COLUMNS,
+        error_rows,
+        format="csv",
+        filename_stem=f"{slug}-{short_id}-errors",
+    )
+    return content, media_type, f"{slug}-{short_id}-errors.csv"
