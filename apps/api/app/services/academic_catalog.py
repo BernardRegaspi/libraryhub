@@ -323,7 +323,7 @@ def update_program(
             },
         ),
     )
-    db.flush()
+    db.commit()
 
     return {
         "code": program.code,

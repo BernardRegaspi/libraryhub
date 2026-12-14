@@ -1,7 +1,15 @@
 import pytest
+from sqlalchemy import text
+from sqlalchemy.orm import Session
 
 from app.schemas.academic import AcademicWrite
-from app.services.academic_catalog import AcademicError, catalog_options, validate_academic_selection
+from app.services.academic_catalog import (
+    AcademicError,
+    catalog_options,
+    update_program,
+    validate_academic_selection,
+)
+from tests.api.test_auth import add_user
 
 
 def test_college_accountancy_lists_only_its_programs(db):
@@ -39,3 +47,37 @@ def test_senior_high_requires_strand(db):
                 grade_level="Grade 11",
             ),
         )
+
+
+def test_update_program_survives_session_close(db):
+    user = add_user(
+        db,
+        username="acad-commit",
+        email="acad-commit@usant.edu.ph",
+        display_name="Acad Commit",
+        password="local-secret",
+        role_name="Library Administrator",
+        department_code="COLLEGE",
+    )
+    connection = db.connection()
+    work = Session(bind=connection, join_transaction_mode="create_savepoint")
+    try:
+        update_program(work, "CAREGIVING-II", "CHE", [1], user.id)
+    finally:
+        work.close()
+
+    verify = Session(bind=connection, join_transaction_mode="create_savepoint")
+    try:
+        row = verify.execute(
+            text(
+                """
+                SELECT d.code AS department_code
+                FROM libraryhub.academic_programs p
+                LEFT JOIN libraryhub.academic_departments d ON d.id = p.department_id
+                WHERE p.code = 'CAREGIVING-II'
+                """
+            ),
+        ).one()
+    finally:
+        verify.close()
+    assert row.department_code == "CHE"

@@ -1,4 +1,5 @@
 from sqlalchemy import text
+from sqlalchemy.orm import Session
 
 from tests.api.test_auth import add_user, csrf_headers, establish_session
 
@@ -50,14 +51,63 @@ def test_admin_assigns_caregiving_to_che(auth_client, db):
     assert body["department_code"] == "CHE"
     assert body["years"] == [1]
 
-    row = db.execute(
-        text(
-            """
-            SELECT d.code AS department_code
-            FROM libraryhub.academic_programs p
-            LEFT JOIN libraryhub.academic_departments d ON d.id = p.department_id
-            WHERE p.code = 'CAREGIVING-II'
-            """
-        ),
-    ).one()
+    connection = db.connection()
+    db.close()
+    verify = Session(bind=connection, join_transaction_mode="create_savepoint")
+    try:
+        row = verify.execute(
+            text(
+                """
+                SELECT d.code AS department_code
+                FROM libraryhub.academic_programs p
+                LEFT JOIN libraryhub.academic_departments d ON d.id = p.department_id
+                WHERE p.code = 'CAREGIVING-II'
+                """
+            ),
+        ).one()
+    finally:
+        verify.close()
     assert row.department_code == "CHE"
+
+
+def test_put_unknown_program_returns_not_found(auth_client, db):
+    _login(auth_client, db, username="acad-404", role_name="Library Administrator")
+    response = auth_client.put(
+        "/api/v1/academic/programs/UNKNOWN-PROGRAM",
+        json={"department_code": "CHE", "years": [1]},
+        headers=csrf_headers(auth_client),
+    )
+    assert response.status_code == 404
+    assert response.json()["detail"]["code"] == "not_found"
+
+
+def test_put_invalid_years_returns_invalid_academic(auth_client, db):
+    _login(auth_client, db, username="acad-years", role_name="Library Administrator")
+    response = auth_client.put(
+        "/api/v1/academic/programs/CAREGIVING-II",
+        json={"department_code": "CHE", "years": [1, 1]},
+        headers=csrf_headers(auth_client),
+    )
+    assert response.status_code == 422
+    assert response.json()["detail"]["code"] == "invalid_academic"
+
+
+def test_put_invalid_department_returns_invalid_academic(auth_client, db):
+    _login(auth_client, db, username="acad-dept", role_name="Library Administrator")
+    response = auth_client.put(
+        "/api/v1/academic/programs/BSN",
+        json={"department_code": "COA", "years": [1, 2, 3, 4]},
+        headers=csrf_headers(auth_client),
+    )
+    assert response.status_code == 422
+    assert response.json()["detail"]["code"] == "invalid_academic"
+
+
+def test_put_requires_csrf(auth_client, db):
+    _login(auth_client, db, username="acad-csrf", role_name="Library Administrator")
+    response = auth_client.put(
+        "/api/v1/academic/programs/CAREGIVING-II",
+        json={"department_code": "CHE", "years": [1]},
+    )
+    assert response.status_code == 403
+    assert response.json()["detail"]["code"] == "csrf_failed"
