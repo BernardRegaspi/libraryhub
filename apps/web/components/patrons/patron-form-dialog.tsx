@@ -337,7 +337,7 @@ export function PatronFormDialog({
 }: PatronFormDialogProps) {
   const [promotedEdit, setPromotedEdit] = useState<{
     patronId: number;
-    initial: PatronDetail;
+    initial?: PatronDetail;
   } | null>(null);
 
   useEffect(() => {
@@ -349,21 +349,23 @@ export function PatronFormDialog({
   const effectiveMode = promotedEdit ? "edit" : mode;
   const effectivePatronId = promotedEdit?.patronId ?? patronId;
   const effectiveInitial = promotedEdit?.initial ?? initial;
-  const sessionKey =
-    effectiveMode === "edit" && effectivePatronId != null
-      ? `edit-${effectivePatronId}`
-      : "create";
+  const mountKey =
+    mode === "edit" && patronId != null ? `edit-${patronId}` : "create";
 
   async function promoteToEdit(nextPatronId: number) {
-    const detail = await fetchApi<PatronDetail>(`/patrons/${nextPatronId}`);
-    setPromotedEdit({ patronId: nextPatronId, initial: detail });
+    try {
+      const detail = await fetchApi<PatronDetail>(`/patrons/${nextPatronId}`);
+      setPromotedEdit({ patronId: nextPatronId, initial: detail });
+    } catch {
+      setPromotedEdit({ patronId: nextPatronId });
+    }
   }
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       {open ? (
         <PatronFormDialogContent
-          key={sessionKey}
+          key={mountKey}
           mode={effectiveMode}
           patronId={effectivePatronId}
           initial={effectiveInitial}
@@ -806,6 +808,10 @@ function PatronFormDialogContent({
                       if (value == null) {
                         return;
                       }
+                      if (value === "") {
+                        setAcademic({ ...EMPTY_ACADEMIC });
+                        return;
+                      }
                       const cleared = clearDependentAcademicFilters(
                         academicFilterSlice(academic),
                         "academicLevel",
@@ -834,6 +840,7 @@ function PatronFormDialogContent({
                       </SelectValue>
                     </SelectTrigger>
                     <SelectContent alignItemWithTrigger={false}>
+                      <SelectItem value="">None</SelectItem>
                       {academicLevels.map((level) => (
                         <SelectItem key={level.code} value={level.code}>
                           {level.name}
@@ -853,6 +860,17 @@ function PatronFormDialogContent({
                       disabled={submitting || academicOptionsUnavailable}
                       onValueChange={(value) => {
                         if (value == null) {
+                          return;
+                        }
+                        if (value === "") {
+                          const cleared = clearDependentAcademicFilters(
+                            academicFilterSlice(academic),
+                            "academicDepartment",
+                          );
+                          setAcademic({
+                            ...mergeAcademicClears(academic, cleared),
+                            department: "",
+                          });
                           return;
                         }
                         const cleared = clearDependentAcademicFilters(
@@ -881,6 +899,7 @@ function PatronFormDialogContent({
                         </SelectValue>
                       </SelectTrigger>
                       <SelectContent alignItemWithTrigger={false}>
+                        <SelectItem value="">None</SelectItem>
                         {academicDepartments.map((dept) => (
                           <SelectItem key={dept.code} value={dept.code}>
                             {dept.name}
@@ -901,6 +920,17 @@ function PatronFormDialogContent({
                       disabled={submitting || academicOptionsUnavailable}
                       onValueChange={(value) => {
                         if (value == null) {
+                          return;
+                        }
+                        if (value === "") {
+                          const cleared = clearDependentAcademicFilters(
+                            academicFilterSlice(academic),
+                            "programCode",
+                          );
+                          setAcademic({
+                            ...mergeAcademicClears(academic, cleared),
+                            course_code: "",
+                          });
                           return;
                         }
                         const cleared = clearDependentAcademicFilters(
@@ -929,6 +959,7 @@ function PatronFormDialogContent({
                         </SelectValue>
                       </SelectTrigger>
                       <SelectContent alignItemWithTrigger={false}>
+                        <SelectItem value="">None</SelectItem>
                         {academicPrograms.map((program) => (
                           <SelectItem key={program.code} value={program.code}>
                             {program.name}
@@ -953,7 +984,7 @@ function PatronFormDialogContent({
                         }
                         setAcademic((prev) => ({
                           ...prev,
-                          year_level: value,
+                          year_level: value === "" ? "" : value,
                         }));
                       }}
                     >
@@ -969,6 +1000,7 @@ function PatronFormDialogContent({
                         </SelectValue>
                       </SelectTrigger>
                       <SelectContent alignItemWithTrigger={false}>
+                        <SelectItem value="">None</SelectItem>
                         {academicYears.map((year) => (
                           <SelectItem key={year} value={String(year)}>
                             Year {year}
@@ -993,7 +1025,7 @@ function PatronFormDialogContent({
                         }
                         setAcademic((prev) => ({
                           ...prev,
-                          grade_level: value,
+                          grade_level: value === "" ? "" : value,
                         }));
                       }}
                     >
@@ -1013,6 +1045,7 @@ function PatronFormDialogContent({
                         </SelectValue>
                       </SelectTrigger>
                       <SelectContent alignItemWithTrigger={false}>
+                        <SelectItem value="">None</SelectItem>
                         {academicGrades.map((grade) => (
                           <SelectItem key={grade.code} value={grade.code}>
                             {grade.name}
@@ -1035,7 +1068,10 @@ function PatronFormDialogContent({
                         if (value == null) {
                           return;
                         }
-                        setAcademic((prev) => ({ ...prev, strand: value }));
+                        setAcademic((prev) => ({
+                          ...prev,
+                          strand: value === "" ? "" : value,
+                        }));
                       }}
                     >
                       <SelectTrigger
@@ -1053,6 +1089,7 @@ function PatronFormDialogContent({
                         </SelectValue>
                       </SelectTrigger>
                       <SelectContent alignItemWithTrigger={false}>
+                        <SelectItem value="">None</SelectItem>
                         {academicStrands.map((strand) => (
                           <SelectItem key={strand.code} value={strand.code}>
                             {strand.name}
