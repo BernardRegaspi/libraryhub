@@ -1418,7 +1418,7 @@ def confirm_job(
         job = db.get(DataTransferJob, job_id)
         if job is not None:
             job.status = "failed"
-            db.flush()
+            db.commit()
         raise
 
     return _job_payload(job, include_tabs=False)

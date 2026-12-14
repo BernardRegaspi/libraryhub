@@ -81,6 +81,24 @@ def test_failed_confirm_rolls_back(db, monkeypatch):
     assert overlay_for_patron(db, 17333) is None
 
 
+def test_failed_confirm_persists_failed_status_after_rollback(db, monkeypatch):
+    """Matches confirm route: no commit on write failure; session may roll back afterward."""
+    job = preview_college_job(db)
+    job_id = uuid.UUID(job["id"])
+    db.commit()
+    monkeypatch.setattr(
+        "app.services.import_export.save_overlay",
+        lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("boom")),
+    )
+    with pytest.raises(RuntimeError):
+        confirm_job(db, job_id, user_id=admin_id)
+    db.rollback()
+    assert overlay_for_patron(db, 17333) is None
+    refreshed = db.get(DataTransferJob, job_id)
+    assert refreshed is not None
+    assert refreshed.status == "failed"
+
+
 def test_confirm_non_preview_job_returns_import_not_ready(db):
     job = preview_college_job(db)
     row = db.get(DataTransferJob, uuid.UUID(job["id"]))
