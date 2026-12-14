@@ -4,6 +4,7 @@ import httpx
 import pytest
 
 from app.integrations.koha.client import KohaClient
+from app.models.academic import PatronAcademicRecord
 from app.schemas.academic import AcademicWrite
 from app.services.patron_academics import save_overlay
 from tests.api.test_auth import add_user, csrf_headers, establish_session
@@ -25,6 +26,8 @@ def _patch_koha(monkeypatch: pytest.MonkeyPatch, handler) -> None:
 def test_librarian_search_program_code_returns_overlay_without_email(
     auth_client, db, monkeypatch
 ):
+    db.query(PatronAcademicRecord).delete()
+    db.flush()
     save_overlay(
         db,
         patron_id=4,

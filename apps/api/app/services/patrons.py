@@ -573,9 +573,9 @@ def _patron_rows_from_list(client, patron_ids: list[int]) -> list[dict]:
     return rows
 
 
-def _hydrated_academic_patrons(client, db: Session, params: PatronSearchParams) -> list[dict]:
+def _academic_match_ids(db: Session, params: PatronSearchParams) -> list[int]:
     _validate_academic_search_catalog(db, params)
-    patron_ids = matching_patron_ids(
+    return matching_patron_ids(
         db,
         academic_level=params.academic_level,
         academic_department=params.academic_department,
@@ -583,24 +583,53 @@ def _hydrated_academic_patrons(client, db: Session, params: PatronSearchParams) 
         year_or_grade=_year_or_grade_filter(params.year_or_grade),
         strand=params.strand,
     )
-    try:
-        rows = _patron_rows_from_list(client, patron_ids)
-    except KohaTimeoutError as exc:
-        raise _TIMEOUT from exc
-    except KohaError as exc:
-        raise _UNAVAILABLE from exc
-    query = build_patron_query(
+
+
+def _koha_directory_query(params: PatronSearchParams) -> dict | None:
+    return build_patron_query(
         params.q,
         category_id=params.category_id,
         library_id=params.library_id,
         status=params.status,
         today=_manila_today(),
     )
+
+
+def _list_academic_patron_rows(client, patron_ids: list[int]) -> list[dict]:
+    try:
+        return _patron_rows_from_list(client, patron_ids)
+    except KohaTimeoutError as exc:
+        raise _TIMEOUT from exc
+    except KohaError as exc:
+        raise _UNAVAILABLE from exc
+
+
+def _hydrated_academic_patrons(client, db: Session, params: PatronSearchParams) -> list[dict]:
+    patron_ids = _academic_match_ids(db, params)
+    rows = _list_academic_patron_rows(client, patron_ids)
+    query = _koha_directory_query(params)
     if query is not None:
         today = _manila_today()
         rows = [row for row in rows if _row_matches_patron_query(row, query, today)]
     _sort_patron_rows(rows, params.sort, params.direction)
     return rows
+
+
+def _academic_directory_page(
+    client,
+    db: Session,
+    params: PatronSearchParams,
+) -> tuple[list[dict], int]:
+    query = _koha_directory_query(params)
+    start = (params.page - 1) * params.per_page
+    if query is None:
+        patron_ids = _academic_match_ids(db, params)
+        page_ids = patron_ids[start : start + params.per_page]
+        rows = _list_academic_patron_rows(client, page_ids)
+        _sort_patron_rows(rows, params.sort, params.direction)
+        return rows, len(patron_ids)
+    rows = _hydrated_academic_patrons(client, db, params)
+    return rows[start : start + params.per_page], len(rows)
 
 
 def _raise_academic_error(exc: AcademicError, *, patron_id: int) -> None:
@@ -701,8 +730,14 @@ def _sum_category_role(
 def patron_summary(client, params: PatronSearchParams, db: Session) -> dict:
     validate_search(params)
     if _has_academic_filter(params):
-        rows = _hydrated_academic_patrons(client, db, params)
-        total = len(rows)
+        query = _koha_directory_query(params)
+        if query is None:
+            patron_ids = _academic_match_ids(db, params)
+            total = len(patron_ids)
+            rows = _list_academic_patron_rows(client, patron_ids)
+        else:
+            rows = _hydrated_academic_patrons(client, db, params)
+            total = len(rows)
         students: int | None = None
         faculty_staff: int | None = None
         try:
@@ -800,10 +835,7 @@ def search_patrons(client, params: PatronSearchParams, db: Session) -> dict:
     validate_search(params)
     categories, libraries = _load_label_maps(client, params)
     if _has_academic_filter(params):
-        rows = _hydrated_academic_patrons(client, db, params)
-        total = len(rows)
-        start = (params.page - 1) * params.per_page
-        page_rows = rows[start : start + params.per_page]
+        page_rows, total = _academic_directory_page(client, db, params)
         items = [directory_item(row, categories, libraries) for row in page_rows]
         _attach_academics(db, items)
         return {

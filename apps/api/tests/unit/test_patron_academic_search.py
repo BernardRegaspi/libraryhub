@@ -1,6 +1,7 @@
 import json
 
 from app.integrations.koha.exceptions import KohaError, KohaNotFound
+from app.models.academic import PatronAcademicRecord
 from app.schemas.academic import AcademicWrite
 from app.schemas.patrons import PatronSearchParams
 from app.services.patron_academics import save_overlay
@@ -104,7 +105,14 @@ class HydrateClient:
         return dict(row)
 
 
+def _clear_academic_overlays(db) -> None:
+    """Hide committed overlays for this test; db fixture rollback restores them."""
+    db.query(PatronAcademicRecord).delete()
+    db.flush()
+
+
 def _seed_bsn_and_abcom(db):
+    _clear_academic_overlays(db)
     save_overlay(
         db,
         patron_id=901,
@@ -162,18 +170,32 @@ def _seed_extra_bsn(db, patron_id: int, student_number: str) -> None:
     )
 
 
-def test_academic_filter_page_does_not_call_koha_once_per_overlay_id(db):
-    _seed_bsn_and_abcom(db)
-    _seed_extra_bsn(db, 903, "S-903")
-    _seed_extra_bsn(db, 904, "S-904")
-    db.commit()
-    rows = {
+def _listed_patron_ids(calls: list[dict]) -> set[int]:
+    ids: set[int] = set()
+    for call in calls:
+        if not call.get("q"):
+            continue
+        found = _query_patron_ids(json.loads(call["q"]))
+        if found:
+            ids.update(found)
+    return ids
+
+
+def _three_bsn_rows() -> dict[int, dict]:
+    return {
         901: ROW_BSN,
         902: ROW_ABCOM,
         903: {**ROW_BSN, "patron_id": 903, "cardnumber": "S-903", "surname": "Santos"},
         904: {**ROW_BSN, "patron_id": 904, "cardnumber": "S-904", "surname": "Tan"},
     }
-    client = HydrateClient(rows)
+
+
+def test_academic_filter_page_does_not_call_koha_once_per_overlay_id(db):
+    _seed_bsn_and_abcom(db)
+    _seed_extra_bsn(db, 903, "S-903")
+    _seed_extra_bsn(db, 904, "S-904")
+    db.commit()
+    client = HydrateClient(_three_bsn_rows())
     result = search_patrons(
         client,
         PatronSearchParams(program_code="BSN", page=1, per_page=1),
@@ -188,6 +210,29 @@ def test_academic_filter_page_does_not_call_koha_once_per_overlay_id(db):
             single_id_calls += 1
     assert single_id_calls < 3
     assert len(client.list_calls) < 3
+
+
+def test_bsn_page_does_not_hydrate_every_matching_overlay_patron(db):
+    _seed_bsn_and_abcom(db)
+    _seed_extra_bsn(db, 903, "S-903")
+    _seed_extra_bsn(db, 904, "S-904")
+    db.commit()
+    client = HydrateClient(_three_bsn_rows())
+    result = search_patrons(
+        client,
+        PatronSearchParams(program_code="BSN", page=1, per_page=1),
+        db=db,
+    )
+    assert result["total"] == 3
+    assert len(result["items"]) == 1
+    hydrated = _listed_patron_ids(client.list_calls)
+    assert 902 not in hydrated
+    assert len(hydrated) < 3
+    assert len(hydrated) <= 1
+    requested_rows = 0
+    for call in client.list_calls:
+        requested_rows += int(call.get("_per_page") or 0)
+    assert requested_rows <= 1
 
 
 def test_academic_filter_hydrates_via_list_when_get_patron_embed_fails(db):
@@ -300,6 +345,23 @@ def test_numeric_year_without_program_must_exist_in_catalog(db):
     else:
         raise AssertionError("expected invalid_search")
     assert client.list_calls == []
+
+
+def test_academic_summary_total_matches_filtered_directory_total(db):
+    _seed_bsn_and_abcom(db)
+    _seed_extra_bsn(db, 903, "S-903")
+    _seed_extra_bsn(db, 904, "S-904")
+    db.commit()
+    client = HydrateClient(_three_bsn_rows())
+    params = PatronSearchParams(program_code="BSN", page=1, per_page=1)
+    directory = search_patrons(client, params, db=db)
+    summary = patron_summary(
+        HydrateClient(_three_bsn_rows()),
+        PatronSearchParams(program_code="BSN"),
+        db=db,
+    )
+    assert directory["total"] == 3
+    assert summary["total"] == directory["total"]
 
 
 def test_academic_summary_counts_when_categories_load(db):
