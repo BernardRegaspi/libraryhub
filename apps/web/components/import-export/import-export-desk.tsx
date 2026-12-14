@@ -46,6 +46,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { CatalogPagination } from "@/components/catalog/catalog-pagination";
+import { ProgramCatalogEditor } from "@/components/import-export/program-catalog-editor";
 import { StudentAcademicExportFilters } from "@/components/import-export/student-academic-export-filters";
 import { fetchApi } from "@/lib/api";
 import type { AcademicOptionsResponse } from "@/lib/academic/types";
@@ -137,6 +138,7 @@ function rowSummary(row: PreviewTabRow): string {
 export function ImportExportDesk({ permissions }: ImportExportDeskProps) {
   const canImport = permissions.includes("imports.execute");
   const canExport = permissions.includes("exports.execute");
+  const canUpdatePrograms = permissions.includes("patrons.update");
 
   const [summary, setSummary] = useState<ImportExportSummary | null>(null);
   const [history, setHistory] = useState<ImportExportHistoryResponse | null>(null);
@@ -1000,6 +1002,8 @@ export function ImportExportDesk({ permissions }: ImportExportDeskProps) {
               ))}
             </ul>
           </div>
+
+          {canUpdatePrograms ? <ProgramCatalogEditor /> : null}
 
           <div className="rounded-xl border border-border bg-card p-6">
             <div className="flex items-center gap-2">

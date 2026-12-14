@@ -39,6 +39,26 @@ ROW_ABCOM = {
 _COUNT_EMBED = "checkouts+count,overdues+count"
 
 
+def _query_patron_ids(clause) -> set[int] | None:
+    if not isinstance(clause, dict):
+        return None
+    if "patron_id" in clause and not isinstance(clause["patron_id"], dict):
+        return {int(clause["patron_id"])}
+    ids: set[int] = set()
+    found = False
+    for key in ("-or", "-and"):
+        parts = clause.get(key)
+        if not isinstance(parts, list):
+            continue
+        for part in parts:
+            nested = _query_patron_ids(part)
+            if nested is None:
+                continue
+            found = True
+            ids.update(nested)
+    return ids if found else None
+
+
 class HydrateClient:
     def __init__(self, rows: dict[int, dict]):
         self.rows = rows
@@ -48,15 +68,26 @@ class HydrateClient:
         self.list_calls.append(dict(params))
         q_raw = params.get("q")
         if not q_raw:
-            return [], {}
-        query = json.loads(q_raw)
-        patron_id = query.get("patron_id")
-        if patron_id is None:
-            return [], {}
-        row = self.rows.get(int(patron_id))
-        if row is None:
-            return [], {}
-        return [dict(row)], {}
+            listed = [dict(row) for row in self.rows.values()]
+        else:
+            query = json.loads(q_raw)
+            patron_ids = _query_patron_ids(query)
+            if patron_ids is None:
+                listed = [dict(row) for row in self.rows.values()]
+            else:
+                listed = [
+                    dict(self.rows[patron_id])
+                    for patron_id in patron_ids
+                    if patron_id in self.rows
+                ]
+        per_page = params.get("_per_page")
+        page = params.get("_page")
+        if per_page is not None:
+            size = int(per_page)
+            index = int(page or "1")
+            start = (index - 1) * size
+            listed = listed[start : start + size]
+        return listed, {"X-Total-Count": str(len(listed))}
 
     def list_patron_categories(self):
         return [{"patron_category_id": "ST", "name": "Student"}]
@@ -112,10 +143,51 @@ def test_academic_filter_pages_hydrated_matches(db):
     assert result["items"][0]["checkouts_count"] == 3
     assert result["items"][0]["overdues_count"] == 1
     assert "email" not in result["items"][0]
-    assert any(
-        json.loads(call["q"]) == {"patron_id": 901} and call["_per_page"] == "5"
-        for call in client.list_calls
+    assert client.list_calls
+    assert all("q" in call for call in client.list_calls)
+
+
+def _seed_extra_bsn(db, patron_id: int, student_number: str) -> None:
+    save_overlay(
+        db,
+        patron_id=patron_id,
+        student_number=student_number,
+        payload=AcademicWrite(
+            educational_level="COLLEGE",
+            department="CHE",
+            course_code="BSN",
+            year_level=1,
+        ),
+        user_id=None,
     )
+
+
+def test_academic_filter_page_does_not_call_koha_once_per_overlay_id(db):
+    _seed_bsn_and_abcom(db)
+    _seed_extra_bsn(db, 903, "S-903")
+    _seed_extra_bsn(db, 904, "S-904")
+    db.commit()
+    rows = {
+        901: ROW_BSN,
+        902: ROW_ABCOM,
+        903: {**ROW_BSN, "patron_id": 903, "cardnumber": "S-903", "surname": "Santos"},
+        904: {**ROW_BSN, "patron_id": 904, "cardnumber": "S-904", "surname": "Tan"},
+    }
+    client = HydrateClient(rows)
+    result = search_patrons(
+        client,
+        PatronSearchParams(program_code="BSN", page=1, per_page=1),
+        db=db,
+    )
+    assert result["total"] == 3
+    assert len(result["items"]) == 1
+    single_id_calls = 0
+    for call in client.list_calls:
+        query = json.loads(call["q"]) if call.get("q") else {}
+        if query.get("patron_id") is not None and "-or" not in query:
+            single_id_calls += 1
+    assert single_id_calls < 3
+    assert len(client.list_calls) < 3
 
 
 def test_academic_filter_hydrates_via_list_when_get_patron_embed_fails(db):

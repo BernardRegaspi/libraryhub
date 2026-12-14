@@ -60,11 +60,19 @@ def test_librarian_search_program_code_returns_overlay_without_email(
         if request.url.path.rstrip("/").endswith("/patrons"):
             q = request.url.params.get("q")
             if q:
-                patron_id = json.loads(q).get("patron_id")
-                row = rows.get(int(patron_id)) if patron_id is not None else None
-                if row is None:
-                    return httpx.Response(200, json=[], headers={"X-Total-Count": "0"})
-                return httpx.Response(200, json=[rows[int(patron_id)]], headers={"X-Total-Count": "1"})
+                query = json.loads(q)
+                patron_ids: list[int] = []
+                if query.get("patron_id") is not None:
+                    patron_ids.append(int(query["patron_id"]))
+                for part in query.get("-or") or []:
+                    if isinstance(part, dict) and part.get("patron_id") is not None:
+                        patron_ids.append(int(part["patron_id"]))
+                matched = [rows[patron_id] for patron_id in patron_ids if patron_id in rows]
+                return httpx.Response(
+                    200,
+                    json=matched,
+                    headers={"X-Total-Count": str(len(matched))},
+                )
         if request.url.path.endswith("/patron_categories"):
             return httpx.Response(200, json=[{"patron_category_id": "ST", "name": "Student"}])
         if request.url.path.endswith("/libraries"):

@@ -53,3 +53,25 @@ test("grade school requires grade only", () => {
   };
   assert.deepEqual(validateAcademicForSubmit(ok), {});
 });
+
+test("college caregiving save allows an empty department", () => {
+  const overlay: AcademicFormSlice = {
+    ...EMPTY,
+    educational_level: "COLLEGE",
+    department: "",
+    course_code: "CAREGIVING-II",
+    year_level: "1",
+  };
+  assert.deepEqual(validateAcademicForSubmit(overlay), {});
+});
+
+test("college caregiving save still allows a selected department", () => {
+  const overlay: AcademicFormSlice = {
+    ...EMPTY,
+    educational_level: "COLLEGE",
+    department: "CHE",
+    course_code: "CAREGIVING-II",
+    year_level: "1",
+  };
+  assert.deepEqual(validateAcademicForSubmit(overlay), {});
+});

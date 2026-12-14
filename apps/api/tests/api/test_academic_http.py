@@ -27,6 +27,26 @@ def test_librarian_can_read_options(auth_client, db):
     assert any(level["code"] == "COLLEGE" for level in body["levels"])
 
 
+def test_college_options_include_unmapped_caregiving(auth_client, db):
+    _login(auth_client, db, username="acad-lib-cg", role_name="Librarian")
+    without_department = auth_client.get(
+        "/api/v1/academic/options",
+        params={"level": "COLLEGE"},
+    )
+    assert without_department.status_code == 200
+    programs = without_department.json()["programs"]
+    assert any(row["code"] == "CAREGIVING-II" for row in programs)
+
+    with_department = auth_client.get(
+        "/api/v1/academic/options",
+        params={"level": "COLLEGE", "department": "CHE"},
+    )
+    assert with_department.status_code == 200
+    che_programs = with_department.json()["programs"]
+    assert any(row["code"] == "CAREGIVING-II" for row in che_programs)
+    assert any(row["code"] == "BSN" for row in che_programs)
+
+
 def test_librarian_cannot_update_program(auth_client, db):
     _login(auth_client, db, username="acad-lib-write", role_name="Librarian")
     response = auth_client.put(

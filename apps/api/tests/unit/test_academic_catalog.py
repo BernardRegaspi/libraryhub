@@ -15,7 +15,15 @@ from tests.api.test_auth import add_user
 def test_college_accountancy_lists_only_its_programs(db):
     options = catalog_options(db, level_code="COLLEGE", department_code="COA")
     codes = {row["code"] for row in options["programs"]}
-    assert codes == {"BSA", "BSAIS", "BSMA"}
+    assert codes == {"BSA", "BSAIS", "BSMA", "CAREGIVING-II"}
+
+
+def test_college_options_include_unmapped_caregiving_without_department(db):
+    options = catalog_options(db, level_code="COLLEGE")
+    codes = {row["code"] for row in options["programs"]}
+    assert "CAREGIVING-II" in codes
+    caregiving = next(row for row in options["programs"] if row["code"] == "CAREGIVING-II")
+    assert caregiving["name"] == "Caregiving NC II"
 
 
 def test_architecture_years_include_five(db):

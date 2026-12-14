@@ -18,6 +18,7 @@ from app.schemas.academic import AcademicSelection, AcademicWrite
 
 _SCHOOL_LEVELS = frozenset({"PRESCHOOL", "GRADE", "JHS", "SHS"})
 _DEGREE_LEVELS = frozenset({"COLLEGE", "GRADUATE"})
+_CAREGIVING_CODE = "CAREGIVING-II"
 
 
 class AcademicError(Exception):
@@ -109,6 +110,24 @@ def catalog_options(
             payload["programs"] = [
                 _row(program.code, program.name) for program in programs
             ]
+
+    college_level = level_row is not None and level_row.code == "COLLEGE"
+    if not college_level and department_row is not None:
+        department_level = db.get(AcademicLevel, department_row.level_id)
+        college_level = department_level is not None and department_level.code == "COLLEGE"
+    if college_level:
+        caregiving = (
+            db.query(AcademicProgram)
+            .filter_by(code=_CAREGIVING_CODE)
+            .one_or_none()
+        )
+        if (
+            caregiving is not None
+            and caregiving.department_id is None
+            and not any(row["code"] == _CAREGIVING_CODE for row in payload["programs"])
+        ):
+            payload["programs"].append(_row(caregiving.code, caregiving.name))
+            payload["programs"].sort(key=lambda row: row["code"])
 
     if program_code:
         program = db.query(AcademicProgram).filter_by(code=program_code).one_or_none()

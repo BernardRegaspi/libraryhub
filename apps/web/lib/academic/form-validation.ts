@@ -59,12 +59,18 @@ export function validateAcademicForSubmit(
     return errors;
   }
 
-  requireField(
-    errors,
-    "department",
-    "Select a department.",
-    academic.department,
-  );
+  const caregivingWithoutDepartment =
+    academic.educational_level === "COLLEGE" &&
+    academic.course_code === "CAREGIVING-II";
+
+  if (!caregivingWithoutDepartment) {
+    requireField(
+      errors,
+      "department",
+      "Select a department.",
+      academic.department,
+    );
+  }
 
   if (PROGRAM_LEVEL_CODES.has(academic.educational_level)) {
     requireField(errors, "course_code", "Select a program.", academic.course_code);

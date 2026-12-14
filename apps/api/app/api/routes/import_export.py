@@ -13,6 +13,7 @@ from app.integrations.koha.client import KohaClient
 from app.models.identity import UserSession
 from app.schemas.auth import CurrentUserOut
 from app.schemas.import_export import ExportIn, ImportMappingIn
+from app.services.academic_catalog import AcademicError
 from app.services.auth import AuthError, assert_csrf
 from app.services.import_export import (
     ImportExportError,
@@ -87,7 +88,9 @@ def get_job(
     ],
 ) -> dict:
     try:
-        return get_import_job(db, job_id)
+        result = get_import_job(db, job_id)
+        db.commit()
+        return result
     except ImportExportError as exc:
         _raise_import(exc)
     raise AssertionError("unreachable")
@@ -152,7 +155,10 @@ def put_job_mapping(
         db.commit()
         return result
     except ImportExportError as exc:
-        db.rollback()
+        if exc.code == "import_expired":
+            db.commit()
+        else:
+            db.rollback()
         _raise_import(exc)
     raise AssertionError("unreachable")
 
@@ -173,6 +179,11 @@ def post_job_confirm(
         result = confirm_job(db, job_id, user_id=user.user.id)
         db.commit()
         return result
+    except AcademicError as exc:
+        raise HTTPException(
+            status_code=exc.status_code,
+            detail={"code": exc.code, "message": exc.message},
+        ) from exc
     except ImportExportError as exc:
         if exc.code == "import_expired":
             db.commit()
@@ -254,6 +265,8 @@ def get_job_errors(
     try:
         content, media_type, filename = error_report(db, job_id)
     except ImportExportError as exc:
+        if exc.code == "import_expired":
+            db.commit()
         _raise_import(exc)
     return Response(
         content=content,

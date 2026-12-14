@@ -1366,6 +1366,11 @@ def apply_mapping(
     job = db.get(DataTransferJob, job_id)
     if job is None or job.direction != "import":
         raise _not_found()
+    if job.status != "preview":
+        raise _import_not_ready()
+    if _preview_is_overdue(job):
+        _expire_preview_job(db, job)
+        raise _import_expired()
     if not _mapping_usable(job.dataset_type, mapping):
         raise _invalid_import_mapping()
 
@@ -1407,6 +1412,12 @@ def _academic_write_from_preview(preview: dict[str, Any]) -> AcademicWrite:
         strand=preview.get("strand"),
         academic_year=preview.get("academic_year"),
     )
+
+
+def _preview_is_overdue(job: DataTransferJob) -> bool:
+    if job.preview_expires_at is None:
+        return False
+    return job.preview_expires_at <= datetime.now(UTC)
 
 
 def _expire_preview_job(db: Session, job: DataTransferJob) -> None:
@@ -1640,6 +1651,8 @@ def get_import_job(db: Session, job_id: uuid.UUID) -> dict[str, Any]:
         return _job_payload(job, include_tabs=False)
     if job.direction != "import":
         raise _not_found()
+    if job.status == "preview" and _preview_is_overdue(job):
+        _expire_preview_job(db, job)
     stored_rows = (
         db.query(DataTransferJobRow)
         .filter_by(job_id=job.id)
@@ -2211,6 +2224,11 @@ def error_report(db: Session, job_id: uuid.UUID) -> tuple[bytes, str, str]:
     job = db.get(DataTransferJob, job_id)
     if job is None or job.direction != "import":
         raise _not_found()
+    if job.status == "preview" and _preview_is_overdue(job):
+        _expire_preview_job(db, job)
+        raise _import_expired()
+    if job.status == "expired":
+        raise _import_expired()
 
     stored_rows = (
         db.query(DataTransferJobRow)

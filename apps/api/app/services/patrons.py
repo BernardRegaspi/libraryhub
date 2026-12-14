@@ -541,20 +541,36 @@ def _year_or_grade_filter(
     return year_or_grade
 
 
-def _patron_row_from_list(client, patron_id: int) -> dict | None:
-    koha_params = {
-        "q": json.dumps({"patron_id": patron_id}),
-        "_page": "1",
-        "_per_page": "5",
-    }
-    listed, _headers = client.list_patrons(koha_params)
-    if not listed:
-        return None
-    for row in listed:
-        row_id = row.get("patron_id")
-        if row_id is not None and int(row_id) == patron_id:
-            return row
-    return None
+_ACADEMIC_LIST_CHUNK = 50
+
+
+def _patron_id_query(patron_ids: list[int]) -> dict:
+    if len(patron_ids) == 1:
+        return {"patron_id": patron_ids[0]}
+    return {"-or": [{"patron_id": patron_id} for patron_id in patron_ids]}
+
+
+def _patron_rows_from_list(client, patron_ids: list[int]) -> list[dict]:
+    rows: list[dict] = []
+    for start in range(0, len(patron_ids), _ACADEMIC_LIST_CHUNK):
+        chunk = patron_ids[start : start + _ACADEMIC_LIST_CHUNK]
+        koha_params = {
+            "q": json.dumps(_patron_id_query(chunk)),
+            "_page": "1",
+            "_per_page": str(len(chunk)),
+        }
+        listed, _headers = client.list_patrons(koha_params)
+        by_id: dict[int, dict] = {}
+        for row in listed:
+            row_id = row.get("patron_id")
+            if row_id is None:
+                continue
+            by_id[int(row_id)] = row
+        for patron_id in chunk:
+            row = by_id.get(patron_id)
+            if row is not None:
+                rows.append(row)
+    return rows
 
 
 def _hydrated_academic_patrons(client, db: Session, params: PatronSearchParams) -> list[dict]:
@@ -567,17 +583,12 @@ def _hydrated_academic_patrons(client, db: Session, params: PatronSearchParams) 
         year_or_grade=_year_or_grade_filter(params.year_or_grade),
         strand=params.strand,
     )
-    rows: list[dict] = []
-    for patron_id in patron_ids:
-        try:
-            row = _patron_row_from_list(client, patron_id)
-        except KohaTimeoutError as exc:
-            raise _TIMEOUT from exc
-        except KohaError as exc:
-            raise _UNAVAILABLE from exc
-        if row is None:
-            continue
-        rows.append(row)
+    try:
+        rows = _patron_rows_from_list(client, patron_ids)
+    except KohaTimeoutError as exc:
+        raise _TIMEOUT from exc
+    except KohaError as exc:
+        raise _UNAVAILABLE from exc
     query = build_patron_query(
         params.q,
         category_id=params.category_id,

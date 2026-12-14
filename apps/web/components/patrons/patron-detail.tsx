@@ -570,6 +570,11 @@ export function PatronDetailView({
                 {fieldValue(patron.academic.student_number)}
               </DetailField>
             ) : null}
+            {patron.academic.needs_department_review ? (
+              <DetailField label="Department review">
+                This Caregiving NC II record needs a department assignment.
+              </DetailField>
+            ) : null}
           </dl>
         ) : (
           <p className="text-sm text-muted-foreground">

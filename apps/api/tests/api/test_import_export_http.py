@@ -228,6 +228,118 @@ def test_confirm_without_csrf_fails(auth_client, db, monkeypatch):
     assert response.json()["detail"]["code"] == "csrf_failed"
 
 
+def test_mapping_completed_job_returns_import_not_ready(auth_client, db, monkeypatch):
+    job_id = _admin_college_preview(auth_client, db, monkeypatch)
+    detail = auth_client.get(f"/api/v1/import-export/jobs/{job_id}")
+    assert detail.status_code == 200
+    mapping = detail.json()["mapping"]
+    confirm = auth_client.post(
+        f"/api/v1/import-export/jobs/{job_id}/confirm",
+        headers=csrf_headers(auth_client),
+    )
+    assert confirm.status_code == 200
+    mapped = auth_client.put(
+        f"/api/v1/import-export/jobs/{job_id}/mapping",
+        json={"mapping": mapping},
+        headers=csrf_headers(auth_client),
+    )
+    assert mapped.status_code == 409
+    assert mapped.json()["detail"]["code"] == "import_not_ready"
+    assert mapped.json()["detail"]["message"] == "That import is not ready to confirm."
+
+
+def test_mapping_expired_preview_returns_import_expired(auth_client, db, monkeypatch):
+    from datetime import UTC, datetime, timedelta
+
+    from app.models.academic import DataTransferJob, DataTransferJobRow
+
+    job_id = _admin_college_preview(auth_client, db, monkeypatch)
+    detail = auth_client.get(f"/api/v1/import-export/jobs/{job_id}")
+    mapping = detail.json()["mapping"]
+    row = db.get(DataTransferJob, job_id)
+    assert row is not None
+    row.preview_expires_at = datetime.now(UTC) - timedelta(hours=1)
+    db.commit()
+
+    mapped = auth_client.put(
+        f"/api/v1/import-export/jobs/{job_id}/mapping",
+        json={"mapping": mapping},
+        headers=csrf_headers(auth_client),
+    )
+    assert mapped.status_code == 409
+    assert mapped.json()["detail"]["code"] == "import_expired"
+    assert mapped.json()["detail"]["message"] == "That import preview has expired."
+    db.refresh(row)
+    assert row.status == "expired"
+    remaining = db.query(DataTransferJobRow).filter_by(job_id=row.id).count()
+    assert remaining == 0
+
+
+def test_overdue_preview_get_expires_job_and_keeps_header(auth_client, db, monkeypatch):
+    from datetime import UTC, datetime, timedelta
+
+    from app.models.academic import DataTransferJob, DataTransferJobRow
+
+    job_id = _admin_college_preview(auth_client, db, monkeypatch)
+    row = db.get(DataTransferJob, job_id)
+    assert row is not None
+    assert db.query(DataTransferJobRow).filter_by(job_id=row.id).count() >= 1
+    row.preview_expires_at = datetime.now(UTC) - timedelta(hours=1)
+    db.commit()
+
+    detail = auth_client.get(f"/api/v1/import-export/jobs/{job_id}")
+    assert detail.status_code == 200
+    body = detail.json()
+    assert body["id"] == job_id
+    assert body["status"] == "expired"
+    tabs = body.get("tabs") or []
+    assert all(len(tab.get("rows") or []) == 0 for tab in tabs)
+    db.refresh(row)
+    assert row.status == "expired"
+    assert db.query(DataTransferJobRow).filter_by(job_id=row.id).count() == 0
+
+    history = auth_client.get("/api/v1/import-export/jobs")
+    assert history.status_code == 200
+    assert any(item["id"] == job_id for item in history.json()["items"])
+
+
+def test_confirm_overlay_conflict_returns_academic_envelope(auth_client, db, monkeypatch):
+    from app.models.academic import DataTransferJob
+    from app.schemas.academic import AcademicWrite
+    from app.services.patron_academics import overlay_for_patron, save_overlay
+
+    job_id = _admin_college_preview(auth_client, db, monkeypatch)
+    save_overlay(
+        db,
+        patron_id=99901,
+        student_number="202621671",
+        payload=AcademicWrite(
+            educational_level="COLLEGE",
+            department="CLA",
+            course_code="ABCOM",
+            year_level=1,
+        ),
+        user_id=None,
+    )
+    db.commit()
+
+    response = auth_client.post(
+        f"/api/v1/import-export/jobs/{job_id}/confirm",
+        headers=csrf_headers(auth_client),
+    )
+    assert response.status_code == 409
+    detail = response.json()["detail"]
+    assert detail["code"] == "academic_conflict"
+    assert detail["message"] == "That student number is already linked to another patron."
+    job = db.get(DataTransferJob, job_id)
+    assert job is not None
+    assert job.status == "failed"
+    assert overlay_for_patron(db, 17333) is None
+    other = overlay_for_patron(db, 99901)
+    assert other is not None
+    assert other["course_code"] == "ABCOM"
+
+
 def test_confirm_completed_job_returns_import_not_ready(auth_client, db, monkeypatch):
     job_id = _admin_college_preview(auth_client, db, monkeypatch)
     first = auth_client.post(
