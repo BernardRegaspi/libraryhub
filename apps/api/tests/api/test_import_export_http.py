@@ -1,0 +1,151 @@
+import json
+
+import httpx
+import pytest
+
+from app.integrations.koha.client import KohaClient
+from tests.api.test_auth import add_user, csrf_headers, establish_session
+
+PASSWORD = "local-secret"
+
+COLLEGE_CSV = (
+    "Student No.,Surname,First Name,Middle Name,Sex,Year Level,Program Code,Program Name\n"
+    "202621671,Añes,Francis Jeff,Selga,Male,1,ABCOM,Bachelor of Arts in Communication\n"
+)
+
+
+def _login(client, db, *, username: str, role_name: str) -> None:
+    add_user(
+        db,
+        username=username,
+        email=f"{username}@usant.edu.ph",
+        display_name=username,
+        password=PASSWORD,
+        role_name=role_name,
+        department_code="COLLEGE",
+    )
+    establish_session(client, db, username)
+
+
+def _patch_koha(monkeypatch: pytest.MonkeyPatch, handler) -> None:
+    monkeypatch.setattr(
+        "app.api.routes.import_export.KohaClient",
+        lambda settings: KohaClient(settings, transport=httpx.MockTransport(handler)),
+    )
+
+
+def test_librarian_cannot_upload(auth_client, db, monkeypatch):
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/oauth/token"):
+            return httpx.Response(200, json={"access_token": "token-1", "expires_in": 3600})
+        return httpx.Response(404)
+
+    _patch_koha(monkeypatch, handler)
+    _login(auth_client, db, username="imp-lib", role_name="Librarian")
+    response = auth_client.post(
+        "/api/v1/import-export/jobs",
+        data={
+            "dataset": "student_academic",
+            "educational_level": "COLLEGE",
+        },
+        files={"file": ("college.csv", COLLEGE_CSV.encode("utf-8"), "text/csv")},
+        headers=csrf_headers(auth_client),
+    )
+    assert response.status_code == 403
+    assert response.json()["detail"]["code"] == "permission_denied"
+    assert "import and export" in response.json()["detail"]["message"]
+
+
+def test_admin_upload_returns_preview_counts(auth_client, db, monkeypatch):
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/oauth/token"):
+            return httpx.Response(200, json={"access_token": "token-1", "expires_in": 3600})
+        if request.url.path.endswith("/patrons"):
+            params = dict(request.url.params)
+            query = json.loads(params["q"])
+            if query.get("cardnumber") == "202621671":
+                return httpx.Response(
+                    200,
+                    json=[
+                        {
+                            "patron_id": 17333,
+                            "cardnumber": "202621671",
+                            "firstname": "Francis",
+                            "surname": "Añes",
+                        }
+                    ],
+                )
+            return httpx.Response(200, json=[])
+        return httpx.Response(404)
+
+    _patch_koha(monkeypatch, handler)
+    _login(auth_client, db, username="imp-admin", role_name="Library Administrator")
+    response = auth_client.post(
+        "/api/v1/import-export/jobs",
+        data={
+            "dataset": "student_academic",
+            "educational_level": "COLLEGE",
+        },
+        files={"file": ("college.csv", COLLEGE_CSV.encode("utf-8"), "text/csv")},
+        headers=csrf_headers(auth_client),
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["status"] == "preview"
+    assert body["counts"]["processed"] == 1
+    assert body["counts"]["matched"] == 1
+    assert "preview_expires_at" in body
+    job_id = body["id"]
+    get_resp = auth_client.get(f"/api/v1/import-export/jobs/{job_id}")
+    assert get_resp.status_code == 200
+    detail = get_resp.json()
+    assert "tabs" in detail
+    assert any(tab["key"] == "valid" for tab in detail["tabs"])
+
+
+def test_auditor_can_read_jobs_but_not_upload(auth_client, db, monkeypatch):
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/oauth/token"):
+            return httpx.Response(200, json={"access_token": "token-1", "expires_in": 3600})
+        if request.url.path.endswith("/patrons"):
+            return httpx.Response(
+                200,
+                json=[
+                    {
+                        "patron_id": 17333,
+                        "cardnumber": "202621671",
+                    }
+                ],
+            )
+        return httpx.Response(404)
+
+    _patch_koha(monkeypatch, handler)
+    _login(auth_client, db, username="imp-auditor-upload", role_name="Auditor")
+    upload = auth_client.post(
+        "/api/v1/import-export/jobs",
+        data={
+            "dataset": "student_academic",
+            "educational_level": "COLLEGE",
+        },
+        files={"file": ("college.csv", COLLEGE_CSV.encode("utf-8"), "text/csv")},
+        headers=csrf_headers(auth_client),
+    )
+    assert upload.status_code == 403
+
+    _login(auth_client, db, username="imp-aud-admin", role_name="Library Administrator")
+    created = auth_client.post(
+        "/api/v1/import-export/jobs",
+        data={
+            "dataset": "student_academic",
+            "educational_level": "COLLEGE",
+        },
+        files={"file": ("college.csv", COLLEGE_CSV.encode("utf-8"), "text/csv")},
+        headers=csrf_headers(auth_client),
+    )
+    assert created.status_code == 200
+    job_id = created.json()["id"]
+
+    _login(auth_client, db, username="imp-auditor-read", role_name="Auditor")
+    history = auth_client.get("/api/v1/import-export/jobs")
+    assert history.status_code == 200
+    assert any(item["id"] == job_id for item in history.json()["items"])

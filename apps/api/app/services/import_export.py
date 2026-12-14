@@ -2,10 +2,29 @@ from __future__ import annotations
 
 import csv
 import io
+import json
 import re
+import uuid
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from typing import Any, Protocol
 
 from openpyxl import load_workbook
+from sqlalchemy.orm import Session
+
+from app.integrations.koha.exceptions import KohaConnectionError, KohaResponseError
+from app.models.academic import (
+    AcademicDepartment,
+    AcademicGradeLevel,
+    AcademicLevel,
+    AcademicProgram,
+    AcademicStrand,
+    DataTransferJob,
+    DataTransferJobRow,
+)
+from app.schemas.academic import AcademicWrite
+from app.services.academic_catalog import AcademicError, validate_academic_selection
+from app.services.patron_academics import overlay_for_patron
 
 _MAX_FILE_BYTES = 5 * 1024 * 1024
 _ALLOWED_EXTENSIONS = frozenset({".csv", ".xlsx"})
@@ -169,11 +188,34 @@ def parse_tabular_file(filename: str, content: bytes) -> ParsedTable:
 
 
 def suggest_mapping(headers: list[str], dataset: str) -> dict[str, str]:
-    del dataset  # reserved for future dataset-specific rules
+    catalog_aliases: dict[str, str] = {}
+    if dataset == "academic_departments":
+        catalog_aliases = {"code": "code", "name": "name"}
+    elif dataset == "academic_programs":
+        catalog_aliases = {
+            "code": "code",
+            "program_code": "code",
+            "name": "name",
+            "program_name": "name",
+            "department": "department",
+            "department_code": "department",
+        }
+    elif dataset == "academic_structure":
+        catalog_aliases = {
+            "grade_level": "grade_level",
+            "year_level": "year_level",
+            "strand": "strand",
+            "course_code": "course_code",
+            "program_code": "course_code",
+            "department": "department",
+        }
+
     mapping: dict[str, str] = {}
     for header in headers:
         key = _normalize_header_key(header)
-        field = _FIELD_ALIASES.get(key)
+        field = catalog_aliases.get(key)
+        if field is None:
+            field = _FIELD_ALIASES.get(key)
         if field is not None:
             mapping[header] = field
     return mapping
@@ -219,3 +261,890 @@ def normalize_academic_row(row: dict[str, str], *, level_code: str) -> dict[str,
         else:
             normalized[key] = stripped
     return normalized
+
+
+class KohaPatronLookup(Protocol):
+    def search_patrons(self, params: dict, *, embed: str | None = None) -> list[dict]: ...
+
+
+_DATASETS = frozenset(
+    {
+        "student_academic",
+        "academic_departments",
+        "academic_programs",
+        "academic_structure",
+    }
+)
+
+_CAREGIVING_CODE = "CAREGIVING-II"
+_STUDENT_ID_PATTERN = re.compile(r"^[A-Za-z0-9]{1,32}$")
+
+_TAB_CLASSIFICATIONS: dict[str, frozenset[str]] = {
+    "all": frozenset(
+        {
+            "valid",
+            "update",
+            "unchanged",
+            "duplicate",
+            "invalid",
+            "unmatched",
+            "conflict",
+        }
+    ),
+    "valid": frozenset({"valid", "unchanged"}),
+    "to_update": frozenset({"update"}),
+    "duplicate": frozenset({"duplicate"}),
+    "invalid": frozenset({"invalid"}),
+    "unmatched": frozenset({"unmatched"}),
+    "conflict": frozenset({"conflict"}),
+}
+
+
+def _invalid_import_mapping() -> ImportExportError:
+    return ImportExportError(
+        422,
+        "invalid_import_mapping",
+        "That column mapping is not valid.",
+    )
+
+
+def _patrons_unavailable() -> ImportExportError:
+    return ImportExportError(
+        503,
+        "patrons_unavailable",
+        "Patron records are unavailable. Try again.",
+    )
+
+
+def _not_found() -> ImportExportError:
+    return ImportExportError(404, "not_found", "That job was not found.")
+
+
+def _required_mapped_fields(dataset: str) -> set[str]:
+    if dataset == "student_academic":
+        return {"student_id"}
+    if dataset == "academic_departments":
+        return {"code", "name", "educational_level"}
+    if dataset == "academic_programs":
+        return {"code", "name", "educational_level", "department"}
+    if dataset == "academic_structure":
+        return {"educational_level"}
+    return set()
+
+
+def _mapping_usable(dataset: str, mapping: dict[str, str]) -> bool:
+    if dataset not in _DATASETS:
+        return False
+    mapped_values = set(mapping.values())
+    required = _required_mapped_fields(dataset)
+    if not required.issubset(mapped_values):
+        return False
+    if dataset == "academic_structure":
+        structure_fields = {"grade_level", "year_level", "strand", "course_code"}
+        if not mapped_values & structure_fields:
+            return False
+    return True
+
+
+def _preview_expires_at() -> datetime:
+    return datetime.now(UTC) + timedelta(hours=24)
+
+
+def _resolve_level(db: Session, raw: str) -> AcademicLevel | None:
+    trimmed = raw.strip()
+    if not trimmed:
+        return None
+    upper = trimmed.upper()
+    level = db.query(AcademicLevel).filter_by(code=upper).one_or_none()
+    if level is not None:
+        return level
+    for row in db.query(AcademicLevel).all():
+        if row.name.casefold() == trimmed.casefold():
+            return row
+    return None
+
+
+def _resolve_department(
+    db: Session,
+    *,
+    level_id: uuid.UUID,
+    raw: str,
+) -> AcademicDepartment | None:
+    trimmed = raw.strip()
+    if not trimmed:
+        return None
+    department = db.query(AcademicDepartment).filter_by(code=trimmed.upper()).one_or_none()
+    if department is not None and department.level_id == level_id:
+        return department
+    for row in db.query(AcademicDepartment).filter_by(level_id=level_id).all():
+        if row.code.casefold() == trimmed.casefold() or row.name.casefold() == trimmed.casefold():
+            return row
+    return None
+
+
+def _resolve_program(
+    db: Session,
+    *,
+    level_id: uuid.UUID,
+    raw: str,
+) -> AcademicProgram | None:
+    trimmed = raw.strip()
+    if not trimmed:
+        return None
+    program = db.query(AcademicProgram).filter_by(code=trimmed.upper()).one_or_none()
+    if program is not None and program.level_id == level_id:
+        return program
+    for row in db.query(AcademicProgram).filter_by(level_id=level_id).all():
+        if row.code.casefold() == trimmed.casefold() or row.name.casefold() == trimmed.casefold():
+            return row
+    return None
+
+
+def _resolve_grade(db: Session, *, level_id: uuid.UUID, raw: str) -> AcademicGradeLevel | None:
+    trimmed = raw.strip()
+    if not trimmed:
+        return None
+    for row in db.query(AcademicGradeLevel).filter_by(level_id=level_id).all():
+        if row.code.casefold() == trimmed.casefold() or row.name.casefold() == trimmed.casefold():
+            return row
+    return None
+
+
+def _resolve_strand(db: Session, raw: str) -> AcademicStrand | None:
+    trimmed = raw.strip()
+    if not trimmed:
+        return None
+    strand = db.query(AcademicStrand).filter_by(code=trimmed.upper()).one_or_none()
+    if strand is not None:
+        return strand
+    for row in db.query(AcademicStrand).all():
+        if row.code.casefold() == trimmed.casefold() or row.name.casefold() == trimmed.casefold():
+            return row
+    return None
+
+
+def _map_source_row(
+    source: dict[str, str],
+    mapping: dict[str, str],
+) -> dict[str, str]:
+    mapped: dict[str, str] = {}
+    for header, field in mapping.items():
+        if header in source:
+            mapped[field] = source[header]
+    return mapped
+
+
+def _row_errors(errors: list[dict[str, str]]) -> list[dict[str, str]]:
+    return [{"field": item["field"], "reason": item["reason"]} for item in errors]
+
+
+def _academic_signature(preview: dict[str, Any]) -> tuple[Any, ...]:
+    return (
+        preview.get("educational_level"),
+        preview.get("department"),
+        preview.get("course_code"),
+        preview.get("year_level"),
+        preview.get("grade_level"),
+        preview.get("strand"),
+        preview.get("academic_year"),
+    )
+
+
+def _overlay_matches(existing: dict[str, Any], proposed: dict[str, Any]) -> bool:
+    keys = (
+        "student_number",
+        "educational_level",
+        "department",
+        "course_code",
+        "year_level",
+        "grade_level",
+        "strand",
+        "academic_year",
+    )
+    return all(existing.get(key) == proposed.get(key) for key in keys)
+
+
+def _parse_year_level(raw: str) -> int | None:
+    trimmed = raw.strip()
+    if not trimmed:
+        return None
+    if trimmed.isdigit():
+        return int(trimmed)
+    return None
+
+
+def _search_patrons_by_card(client: KohaPatronLookup, cardnumber: str) -> list[dict]:
+    trimmed = cardnumber.strip()
+    params = {
+        "q": json.dumps({"cardnumber": trimmed}),
+        "_per_page": 5,
+    }
+    try:
+        return client.search_patrons(params)
+    except (KohaConnectionError, KohaResponseError):
+        raise _patrons_unavailable() from None
+
+
+def _validate_student_row(
+    db: Session,
+    *,
+    mapped: dict[str, str],
+    job_level: str,
+    job_academic_year: str | None,
+) -> tuple[list[dict[str, str]], dict[str, Any] | None, AcademicWrite | None, bool]:
+    errors: list[dict[str, str]] = []
+    missing_academic = False
+
+    student_raw = mapped.get("student_id", "").strip()
+    if not student_raw:
+        errors.append({"field": "student_id", "reason": "Student number is required."})
+        missing_academic = True
+        return errors, None, None, missing_academic
+
+    if not _STUDENT_ID_PATTERN.fullmatch(student_raw):
+        errors.append(
+            {
+                "field": "student_id",
+                "reason": "Student number must be 1-32 letters or digits.",
+            }
+        )
+
+    level_code = job_level.strip().upper()
+    level = _resolve_level(db, level_code)
+    if level is None:
+        errors.append({"field": "educational_level", "reason": "Unknown educational level."})
+        return errors, None, None, missing_academic
+
+    mapped_level = mapped.get("educational_level", "").strip()
+    if mapped_level:
+        resolved_level = _resolve_level(db, mapped_level)
+        if resolved_level is None:
+            errors.append({"field": "educational_level", "reason": "Unknown educational level."})
+        elif resolved_level.code != level.code:
+            errors.append(
+                {
+                    "field": "educational_level",
+                    "reason": "Educational level does not match this import job.",
+                }
+            )
+
+    normalized = normalize_academic_row(mapped, level_code=level.code)
+
+    academic_year = job_academic_year
+    if normalized.get("academic_year"):
+        academic_year = normalized["academic_year"]
+
+    write = AcademicWrite(
+        educational_level=level.code,
+        academic_year=academic_year,
+    )
+
+    if level.code in _DEGREE_LEVEL_CODES:
+        course_raw = normalized.get("course_code", "")
+        if not course_raw:
+            errors.append({"field": "course_code", "reason": "Program code is required."})
+            missing_academic = True
+        year_raw = normalized.get("year_level", "")
+        if not year_raw:
+            errors.append({"field": "year_level", "reason": "Year level is required."})
+            missing_academic = True
+        year_value = _parse_year_level(year_raw) if year_raw else None
+        if year_raw and year_value is None:
+            errors.append({"field": "year_level", "reason": "Year level is not allowed."})
+
+        program = _resolve_program(db, level_id=level.id, raw=course_raw) if course_raw else None
+        if course_raw and program is None:
+            errors.append({"field": "course_code", "reason": "Unknown program."})
+
+        department = None
+        if program is not None:
+            if program.department_id is not None:
+                department = db.get(AcademicDepartment, program.department_id)
+            mapped_department = normalized.get("department", "").strip()
+            if mapped_department:
+                resolved_department = _resolve_department(
+                    db,
+                    level_id=level.id,
+                    raw=mapped_department,
+                )
+                if resolved_department is None:
+                    errors.append({"field": "department", "reason": "Unknown department."})
+                elif department is not None and resolved_department.id != department.id:
+                    errors.append(
+                        {
+                            "field": "department",
+                            "reason": "Department does not match the selected program.",
+                        }
+                    )
+            write.department = department.code if department else None
+            write.course_code = program.code
+            write.year_level = year_value
+        elif course_raw:
+            write.course_code = course_raw
+            write.year_level = year_value
+
+    elif level.code in _SCHOOL_LEVEL_CODES:
+        if normalized.get("course_code") or normalized.get("year_level"):
+            errors.append(
+                {"field": "course_code", "reason": "Program is not used for this level."}
+            )
+        grade_raw = normalized.get("grade_level", "")
+        if not grade_raw:
+            errors.append({"field": "grade_level", "reason": "Grade level is required."})
+            missing_academic = True
+        grade = _resolve_grade(db, level_id=level.id, raw=grade_raw) if grade_raw else None
+        if grade_raw and grade is None:
+            errors.append({"field": "grade_level", "reason": "Unknown grade level."})
+        strand_raw = normalized.get("strand", "").strip()
+        if level.code == "SHS":
+            if not strand_raw:
+                errors.append({"field": "strand", "reason": "Strand is required."})
+                missing_academic = True
+            strand = _resolve_strand(db, strand_raw) if strand_raw else None
+            if strand_raw and strand is None:
+                errors.append({"field": "strand", "reason": "Unknown strand."})
+            if strand is not None:
+                write.strand = strand.code
+        elif strand_raw:
+            errors.append({"field": "strand", "reason": "Strand is not used for this level."})
+        if grade is not None:
+            write.grade_level = grade.code
+    else:
+        errors.append({"field": "educational_level", "reason": "Unknown educational level."})
+
+    if errors:
+        return errors, None, None, missing_academic
+
+    try:
+        selection = validate_academic_selection(db, write)
+    except AcademicError:
+        errors.append({"field": "academic", "reason": "That academic selection is not valid."})
+        return errors, None, None, missing_academic
+
+    preview = {
+        "student_number": student_raw,
+        "educational_level": selection.level_code,
+        "educational_level_name": selection.level_name,
+        "department": selection.department_code,
+        "department_name": selection.department_name,
+        "course_code": selection.course_code,
+        "course_name": selection.course_name,
+        "year_level": selection.year_level,
+        "grade_level": selection.grade_level,
+        "strand": selection.strand,
+        "academic_year": selection.academic_year,
+        "needs_department_review": (
+            selection.course_code == _CAREGIVING_CODE and selection.department_code is None
+        ),
+    }
+    return errors, preview, write, missing_academic
+
+
+def _validate_catalog_row(
+    dataset: str,
+    mapped: dict[str, str],
+    db: Session,
+) -> tuple[list[dict[str, str]], dict[str, Any] | None]:
+    errors: list[dict[str, str]] = []
+    if dataset == "academic_departments":
+        code = mapped.get("code", "").strip()
+        name = mapped.get("name", "").strip()
+        level_raw = mapped.get("educational_level", "").strip()
+        if not code:
+            errors.append({"field": "code", "reason": "Department code is required."})
+        if not name:
+            errors.append({"field": "name", "reason": "Department name is required."})
+        if not level_raw:
+            errors.append({"field": "educational_level", "reason": "Educational level is required."})
+        elif _resolve_level(db, level_raw) is None:
+            errors.append({"field": "educational_level", "reason": "Unknown educational level."})
+        if errors:
+            return errors, None
+        level = _resolve_level(db, level_raw)
+        assert level is not None
+        return [], {
+            "code": code.upper(),
+            "name": name,
+            "educational_level": level.code,
+        }
+
+    if dataset == "academic_programs":
+        code = mapped.get("code", "").strip()
+        name = mapped.get("name", "").strip()
+        level_raw = mapped.get("educational_level", "").strip()
+        department_raw = mapped.get("department", "").strip()
+        if not code:
+            errors.append({"field": "code", "reason": "Program code is required."})
+        if not name:
+            errors.append({"field": "name", "reason": "Program name is required."})
+        if not level_raw:
+            errors.append({"field": "educational_level", "reason": "Educational level is required."})
+        if not department_raw:
+            errors.append({"field": "department", "reason": "Department is required."})
+        level = _resolve_level(db, level_raw) if level_raw else None
+        if level_raw and level is None:
+            errors.append({"field": "educational_level", "reason": "Unknown educational level."})
+        department = (
+            _resolve_department(db, level_id=level.id, raw=department_raw)
+            if level is not None and department_raw
+            else None
+        )
+        if department_raw and department is None:
+            errors.append({"field": "department", "reason": "Unknown department."})
+        if errors:
+            return errors, None
+        assert level is not None and department is not None
+        return [], {
+            "code": code.upper(),
+            "name": name,
+            "educational_level": level.code,
+            "department": department.code,
+        }
+
+    if dataset == "academic_structure":
+        level_raw = mapped.get("educational_level", "").strip()
+        if not level_raw:
+            errors.append({"field": "educational_level", "reason": "Educational level is required."})
+            return errors, None
+        level = _resolve_level(db, level_raw)
+        if level is None:
+            errors.append({"field": "educational_level", "reason": "Unknown educational level."})
+            return errors, None
+        preview: dict[str, Any] = {"educational_level": level.code}
+        for field in ("grade_level", "year_level", "strand", "course_code", "department"):
+            value = mapped.get(field, "").strip()
+            if value:
+                preview[field] = value
+        if len(preview) == 1:
+            errors.append(
+                {
+                    "field": "structure",
+                    "reason": "A structure row needs a grade, year, strand, or program value.",
+                }
+            )
+            return errors, None
+        return [], preview
+
+    errors.append({"field": "dataset", "reason": "Unknown dataset."})
+    return errors, None
+
+
+def _empty_counts() -> dict[str, int]:
+    return {
+        "processed": 0,
+        "valid": 0,
+        "matched": 0,
+        "to_update": 0,
+        "unmatched": 0,
+        "duplicate": 0,
+        "invalid": 0,
+        "missing_academic_information": 0,
+        "conflicts": 0,
+    }
+
+
+def _build_counts(rows: list[DataTransferJobRow]) -> dict[str, int]:
+    counts = _empty_counts()
+    counts["processed"] = len(rows)
+    for row in rows:
+        classification = row.classification
+        if classification in {"valid", "unchanged"}:
+            counts["valid"] += 1
+        if classification == "update":
+            counts["to_update"] += 1
+        if classification in {"valid", "update", "unchanged"}:
+            counts["matched"] += 1
+        if classification == "unmatched":
+            counts["unmatched"] += 1
+        if classification == "duplicate":
+            counts["duplicate"] += 1
+        if classification == "invalid":
+            counts["invalid"] += 1
+        if classification == "conflict":
+            counts["conflicts"] += 1
+        if row.errors:
+            for err in row.errors:
+                if isinstance(err, dict) and err.get("missing_academic"):
+                    counts["missing_academic_information"] += 1
+                    break
+    return counts
+
+
+def _rows_to_tab_payload(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    payload: list[dict[str, Any]] = []
+    for key, classifications in _TAB_CLASSIFICATIONS.items():
+        if key == "conflict":
+            continue
+        tab_rows = [row for row in rows if row["classification"] in classifications]
+        payload.append({"key": key, "count": len(tab_rows), "rows": tab_rows})
+    conflict_rows = [row for row in rows if row["classification"] == "conflict"]
+    payload.append({"key": "conflict", "count": len(conflict_rows), "rows": conflict_rows})
+    return payload
+
+
+def _job_payload(
+    job: DataTransferJob,
+    *,
+    rows: list[dict[str, Any]] | None = None,
+    include_tabs: bool = False,
+) -> dict[str, Any]:
+    mapping_blob = job.column_mapping or {}
+    mapping = mapping_blob.get("mapping", {})
+    headers = mapping_blob.get("headers", [])
+    counts = job.counts or _empty_counts()
+    payload: dict[str, Any] = {
+        "id": str(job.id),
+        "dataset": job.dataset_type,
+        "filename": job.filename,
+        "status": job.status,
+        "educational_level": job.educational_level_code,
+        "academic_year": mapping_blob.get("academic_year"),
+        "mapping": mapping,
+        "headers": headers,
+        "counts": counts,
+        "created_at": job.created_at.isoformat(),
+        "preview_expires_at": (
+            job.preview_expires_at.isoformat() if job.preview_expires_at else None
+        ),
+    }
+    if include_tabs and rows is not None:
+        payload["tabs"] = _rows_to_tab_payload(rows)
+    return payload
+
+
+def _delete_job_rows(db: Session, job_id: uuid.UUID) -> None:
+    db.query(DataTransferJobRow).filter_by(job_id=job_id).delete()
+
+
+def _process_preview(
+    db: Session,
+    job: DataTransferJob,
+    *,
+    client: KohaPatronLookup,
+    table: ParsedTable,
+    mapping: dict[str, str],
+    job_academic_year: str | None,
+) -> list[dict[str, Any]]:
+    _delete_job_rows(db, job.id)
+
+    if job.dataset_type == "student_academic":
+        assert job.educational_level_code is not None
+        job_level = job.educational_level_code
+    else:
+        job_level = ""
+
+    prepared: list[dict[str, Any]] = []
+    for index, source in enumerate(table.rows, start=1):
+        mapped = _map_source_row(source, mapping)
+        prepared.append({"row_number": index, "mapped": mapped, "source": source})
+
+    validated: dict[int, dict[str, Any]] = {}
+    if job.dataset_type == "student_academic":
+        for item in prepared:
+            errors, preview, _write, _missing = _validate_student_row(
+                db,
+                mapped=item["mapped"],
+                job_level=job_level,
+                job_academic_year=job_academic_year,
+            )
+            validated[item["row_number"]] = {"errors": errors, "preview": preview}
+
+    student_groups: dict[str, list[int]] = {}
+    for item in prepared:
+        student_id = item["mapped"].get("student_id", "").strip()
+        if student_id:
+            student_groups.setdefault(student_id, []).append(item["row_number"])
+
+    row_flags: dict[int, str] = {}
+    for _student_id, row_numbers in student_groups.items():
+        if len(row_numbers) < 2:
+            continue
+        preview_signatures: list[tuple[Any, ...]] = []
+        for row_number in row_numbers:
+            preview = validated.get(row_number, {}).get("preview")
+            if preview is None:
+                preview_signatures.append((None,))
+            else:
+                preview_signatures.append(_academic_signature(preview))
+        if len(set(preview_signatures)) > 1:
+            for row_number in row_numbers:
+                row_flags[row_number] = "conflict"
+        else:
+            for row_number in row_numbers[1:]:
+                row_flags[row_number] = "duplicate"
+
+    rendered_rows: list[dict[str, Any]] = []
+    db_rows: list[DataTransferJobRow] = []
+
+    for item in prepared:
+        row_number = item["row_number"]
+        mapped = item["mapped"]
+        flag = row_flags.get(row_number)
+        errors: list[dict[str, str]] = []
+        preview: dict[str, Any] | None = None
+        missing_academic = False
+        patron_id: int | None = None
+        classification = "invalid"
+
+        if flag == "conflict":
+            errors = [
+                {
+                    "field": "student_id",
+                    "reason": "Conflicting academic values for this student number.",
+                }
+            ]
+            classification = "conflict"
+        elif flag == "duplicate":
+            errors = [
+                {
+                    "field": "student_id",
+                    "reason": "Duplicate student number in this file.",
+                }
+            ]
+            classification = "duplicate"
+        elif job.dataset_type == "student_academic":
+            cached = validated.get(row_number, {})
+            errors = list(cached.get("errors", []))
+            preview = cached.get("preview")
+            missing_academic = any(
+                err.get("field")
+                in {"student_id", "course_code", "year_level", "grade_level", "strand"}
+                for err in errors
+            )
+            if errors:
+                classification = "invalid"
+            elif preview is not None:
+                matches = _search_patrons_by_card(client, preview["student_number"])
+                if len(matches) == 0:
+                    classification = "unmatched"
+                    errors = [
+                        {
+                            "field": "student_id",
+                            "reason": "No Koha patron matches this student number.",
+                        }
+                    ]
+                elif len(matches) > 1:
+                    classification = "conflict"
+                    errors = [
+                        {
+                            "field": "student_id",
+                            "reason": "More than one Koha patron matches this student number.",
+                        }
+                    ]
+                else:
+                    patron_id = int(matches[0]["patron_id"])
+                    existing = overlay_for_patron(db, patron_id)
+                    if existing is None:
+                        classification = "valid"
+                    elif _overlay_matches(existing, preview):
+                        classification = "unchanged"
+                    else:
+                        classification = "update"
+        else:
+            errors, preview = _validate_catalog_row(job.dataset_type, mapped, db)
+            classification = "invalid" if errors else "valid"
+
+        stored_errors = _row_errors(errors)
+        if missing_academic:
+            stored_errors = [
+                {**err, "missing_academic": True} for err in stored_errors
+            ]
+
+        row_payload = {
+            "row_number": row_number,
+            "classification": classification,
+            "student_id": mapped.get("student_id"),
+            "patron_id": patron_id,
+            "preview": preview,
+            "errors": stored_errors,
+        }
+        rendered_rows.append(row_payload)
+        db_rows.append(
+            DataTransferJobRow(
+                job_id=job.id,
+                row_number=row_number,
+                classification=classification,
+                row_payload={
+                    "student_id": mapped.get("student_id"),
+                    "patron_id": patron_id,
+                    "preview": preview,
+                    "source": item["source"],
+                },
+                errors=stored_errors or None,
+            )
+        )
+
+    db.add_all(db_rows)
+    job.counts = _build_counts(db_rows)
+    db.flush()
+    return rendered_rows
+
+
+def create_preview_job(
+    db: Session,
+    *,
+    client: KohaPatronLookup,
+    dataset: str,
+    educational_level: str | None,
+    academic_year: str | None,
+    filename: str,
+    content: bytes,
+    user_id: uuid.UUID | None,
+) -> dict[str, Any]:
+    if dataset not in _DATASETS:
+        raise _invalid_import_mapping()
+    if dataset == "student_academic" and not educational_level:
+        raise _invalid_import_mapping()
+
+    table = parse_tabular_file(filename, content)
+    mapping = suggest_mapping(table.headers, dataset)
+    if not _mapping_usable(dataset, mapping):
+        raise _invalid_import_mapping()
+
+    level_code = educational_level.strip().upper() if educational_level else None
+    if dataset == "student_academic":
+        level = _resolve_level(db, level_code or "")
+        if level is None:
+            raise _invalid_import_mapping()
+
+    job = DataTransferJob(
+        dataset_type=dataset,
+        direction="import",
+        filename=filename,
+        educational_level_code=level_code,
+        actor_user_id=user_id,
+        status="preview",
+        column_mapping={
+            "mapping": mapping,
+            "headers": table.headers,
+            "academic_year": academic_year,
+        },
+        counts=_empty_counts(),
+        preview_expires_at=_preview_expires_at(),
+    )
+    db.add(job)
+    db.flush()
+
+    rows = _process_preview(
+        db,
+        job,
+        client=client,
+        table=table,
+        mapping=mapping,
+        job_academic_year=academic_year,
+    )
+    return _job_payload(job, rows=rows, include_tabs=True)
+
+
+def apply_mapping(
+    db: Session,
+    job_id: uuid.UUID,
+    *,
+    mapping: dict[str, str],
+    client: KohaPatronLookup,
+) -> dict[str, Any]:
+    job = db.get(DataTransferJob, job_id)
+    if job is None or job.direction != "import":
+        raise _not_found()
+    if not _mapping_usable(job.dataset_type, mapping):
+        raise _invalid_import_mapping()
+
+    blob = dict(job.column_mapping or {})
+    headers = blob.get("headers", [])
+    blob["mapping"] = mapping
+    job.column_mapping = blob
+
+    db_rows = (
+        db.query(DataTransferJobRow)
+        .filter_by(job_id=job.id)
+        .order_by(DataTransferJobRow.row_number)
+        .all()
+    )
+    sources = [row.row_payload.get("source", {}) if row.row_payload else {} for row in db_rows]
+    if not headers and sources:
+        headers = list(sources[0].keys())
+    table = ParsedTable(headers=headers, rows=sources)
+
+    job_academic_year = blob.get("academic_year")
+    rows = _process_preview(
+        db,
+        job,
+        client=client,
+        table=table,
+        mapping=mapping,
+        job_academic_year=job_academic_year,
+    )
+    return _job_payload(job, rows=rows, include_tabs=True)
+
+
+def get_import_job(db: Session, job_id: uuid.UUID) -> dict[str, Any]:
+    job = db.get(DataTransferJob, job_id)
+    if job is None or job.direction != "import":
+        raise _not_found()
+    stored_rows = (
+        db.query(DataTransferJobRow)
+        .filter_by(job_id=job.id)
+        .order_by(DataTransferJobRow.row_number)
+        .all()
+    )
+    rows = [
+        {
+            "row_number": row.row_number,
+            "classification": row.classification,
+            "student_id": (row.row_payload or {}).get("student_id"),
+            "patron_id": (row.row_payload or {}).get("patron_id"),
+            "preview": (row.row_payload or {}).get("preview"),
+            "errors": row.errors or [],
+        }
+        for row in stored_rows
+    ]
+    return _job_payload(job, rows=rows, include_tabs=True)
+
+
+def list_import_jobs(db: Session) -> dict[str, Any]:
+    jobs = (
+        db.query(DataTransferJob)
+        .filter_by(direction="import")
+        .order_by(DataTransferJob.created_at.desc())
+        .all()
+    )
+    return {
+        "items": [
+            {
+                "id": str(job.id),
+                "dataset": job.dataset_type,
+                "filename": job.filename,
+                "status": job.status,
+                "counts": job.counts or _empty_counts(),
+                "created_at": job.created_at.isoformat(),
+            }
+            for job in jobs
+        ]
+    }
+
+
+def import_summary(db: Session) -> dict[str, Any]:
+    jobs = (
+        db.query(DataTransferJob)
+        .filter_by(direction="import")
+        .order_by(DataTransferJob.created_at.desc())
+        .all()
+    )
+    last_job = jobs[0] if jobs else None
+    preview_count = sum(1 for job in jobs if job.status == "preview")
+    completed_count = sum(1 for job in jobs if job.status == "completed")
+    return {
+        "preview_jobs": preview_count,
+        "completed_jobs": completed_count,
+        "last_job": (
+            {
+                "id": str(last_job.id),
+                "dataset": last_job.dataset_type,
+                "filename": last_job.filename,
+                "status": last_job.status,
+                "created_at": last_job.created_at.isoformat(),
+            }
+            if last_job
+            else None
+        ),
+    }

@@ -1,0 +1,221 @@
+import json
+import uuid
+
+import pytest
+
+from app.integrations.koha.exceptions import KohaConnectionError
+from app.schemas.academic import AcademicWrite
+from app.services.import_export import ImportExportError, create_preview_job, apply_mapping
+from app.services.patron_academics import overlay_for_patron, save_overlay
+
+COLLEGE_CSV = (
+    "Student No.,Surname,First Name,Middle Name,Sex,Year Level,Program Code,Program Name\n"
+    "202621671,Añes,Francis Jeff,Selga,Male,1,ABCOM,Bachelor of Arts in Communication\n"
+).encode("utf-8")
+
+UNKNOWN_PROGRAM_CSV = (
+    "Student No.,Year Level,Program Code,Program Name\n"
+    "202621671,1,NOTAREAL,Fake Program\n"
+).encode("utf-8")
+
+DEPARTMENTS_CSV = (
+    "code,name,educational_level\n"
+    "TESTDEPT,Test Department,COLLEGE\n"
+).encode("utf-8")
+
+
+class FakeKoha:
+    def __init__(self, *, by_card: dict[str, list[dict]] | None = None) -> None:
+        self._by_card = by_card or {}
+        self.search_calls: list[dict] = []
+
+    def search_patrons(self, params: dict, *, embed: str | None = None) -> list[dict]:
+        self.search_calls.append(params)
+        query = json.loads(params["q"])
+        card = str(query.get("cardnumber", "")).strip()
+        return list(self._by_card.get(card, []))
+
+
+def fake_koha_with_card(cardnumber: str, *, patron_id: int) -> FakeKoha:
+    return FakeKoha(
+        by_card={
+            cardnumber: [
+                {
+                    "patron_id": patron_id,
+                    "cardnumber": cardnumber,
+                    "firstname": "Francis",
+                    "surname": "Añes",
+                }
+            ]
+        }
+    )
+
+
+def test_preview_does_not_write_overlay(db):
+    job = create_preview_job(
+        db,
+        client=fake_koha_with_card("202621671", patron_id=17333),
+        dataset="student_academic",
+        educational_level="COLLEGE",
+        academic_year=None,
+        filename="college.csv",
+        content=COLLEGE_CSV,
+        user_id=None,
+    )
+    db.commit()
+    assert job["counts"]["matched"] == 1
+    assert overlay_for_patron(db, 17333) is None
+
+
+def test_unknown_program_is_invalid(db):
+    job = create_preview_job(
+        db,
+        client=fake_koha_with_card("202621671", patron_id=17333),
+        dataset="student_academic",
+        educational_level="COLLEGE",
+        academic_year=None,
+        filename="college.csv",
+        content=UNKNOWN_PROGRAM_CSV,
+        user_id=None,
+    )
+    db.commit()
+    assert job["counts"]["invalid"] == 1
+
+
+def test_matched_row_with_existing_overlay_classified_update(db):
+    save_overlay(
+        db,
+        patron_id=17333,
+        student_number="202621671",
+        payload=AcademicWrite(
+            educational_level="COLLEGE",
+            department="CLA",
+            course_code="ABCOM",
+            year_level=2,
+        ),
+        user_id=None,
+    )
+    db.commit()
+    job = create_preview_job(
+        db,
+        client=fake_koha_with_card("202621671", patron_id=17333),
+        dataset="student_academic",
+        educational_level="COLLEGE",
+        academic_year=None,
+        filename="college.csv",
+        content=COLLEGE_CSV,
+        user_id=None,
+    )
+    db.commit()
+    assert job["counts"]["to_update"] == 1
+
+
+def test_duplicate_student_number_in_job(db):
+    content = (
+        "Student No.,Year Level,Program Code\n"
+        "202621671,1,ABCOM\n"
+        "202621671,1,ABCOM\n"
+    ).encode("utf-8")
+    job = create_preview_job(
+        db,
+        client=fake_koha_with_card("202621671", patron_id=17333),
+        dataset="student_academic",
+        educational_level="COLLEGE",
+        academic_year=None,
+        filename="dup.csv",
+        content=content,
+        user_id=None,
+    )
+    db.commit()
+    assert job["counts"]["duplicate"] == 1
+
+
+def test_unmatched_when_no_koha_patron(db):
+    job = create_preview_job(
+        db,
+        client=FakeKoha(by_card={}),
+        dataset="student_academic",
+        educational_level="COLLEGE",
+        academic_year=None,
+        filename="college.csv",
+        content=COLLEGE_CSV,
+        user_id=None,
+    )
+    db.commit()
+    assert job["counts"]["unmatched"] == 1
+
+
+def test_koha_unavailable_raises_patrons_unavailable(db):
+    class FailingKoha:
+        def search_patrons(self, params: dict, *, embed: str | None = None) -> list[dict]:
+            raise KohaConnectionError
+
+    with pytest.raises(ImportExportError) as exc:
+        create_preview_job(
+            db,
+            client=FailingKoha(),
+            dataset="student_academic",
+            educational_level="COLLEGE",
+            academic_year=None,
+            filename="college.csv",
+            content=COLLEGE_CSV,
+            user_id=None,
+        )
+    assert exc.value.status_code == 503
+    assert exc.value.code == "patrons_unavailable"
+
+
+def test_catalog_department_preview_does_not_write_catalog(db):
+    before = db.execute(
+        __import__("sqlalchemy").text(
+            "SELECT count(*) FROM libraryhub.academic_departments WHERE code = 'TESTDEPT'"
+        )
+    ).scalar_one()
+    job = create_preview_job(
+        db,
+        client=FakeKoha(),
+        dataset="academic_departments",
+        educational_level=None,
+        academic_year=None,
+        filename="depts.csv",
+        content=DEPARTMENTS_CSV,
+        user_id=None,
+    )
+    db.commit()
+    after = db.execute(
+        __import__("sqlalchemy").text(
+            "SELECT count(*) FROM libraryhub.academic_departments WHERE code = 'TESTDEPT'"
+        )
+    ).scalar_one()
+    assert after == before
+    assert job["counts"]["processed"] == 1
+    assert job["status"] == "preview"
+
+
+def test_apply_mapping_revalidates(db):
+    job = create_preview_job(
+        db,
+        client=fake_koha_with_card("202621671", patron_id=17333),
+        dataset="student_academic",
+        educational_level="COLLEGE",
+        academic_year=None,
+        filename="college.csv",
+        content=UNKNOWN_PROGRAM_CSV,
+        user_id=None,
+    )
+    db.commit()
+    job_id = uuid.UUID(job["id"])
+    updated = apply_mapping(
+        db,
+        job_id,
+        mapping={
+            "Student No.": "student_id",
+            "Year Level": "year_level",
+            "Program Code": "course_code",
+            "Program Name": "course_name",
+        },
+        client=fake_koha_with_card("202621671", patron_id=17333),
+    )
+    db.commit()
+    assert updated["counts"]["invalid"] == 1
+    assert updated["id"] == job["id"]

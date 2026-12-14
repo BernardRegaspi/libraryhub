@@ -18,6 +18,7 @@ dependencies = [
   "psycopg[binary]>=3",
   "pwdlib[argon2]>=0.2",
   "openpyxl",
+  "python-multipart",
 ]
 
 [project.optional-dependencies]

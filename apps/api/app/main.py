@@ -14,6 +14,7 @@ from app.api.routes import (
     circulation_router,
     dashboard_router,
     health_router,
+    import_export_router,
     inventory_router,
     labels_router,
     patrons_router,
@@ -115,6 +116,7 @@ def create_app() -> FastAPI:
     app.include_router(attendance_analytics_router, prefix=settings.api_v1_prefix)
     app.include_router(inventory_router, prefix=settings.api_v1_prefix)
     app.include_router(staff_router, prefix=settings.api_v1_prefix)
+    app.include_router(import_export_router, prefix=settings.api_v1_prefix)
     return app
 
 
