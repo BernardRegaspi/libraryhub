@@ -46,12 +46,16 @@ export function countExpectedInserts(tabs: PreviewTab[] | undefined): number {
   if (!tabs?.length) {
     return 0;
   }
+  const sourceTab =
+    tabs.find((tab) => tab.key === "valid") ??
+    tabs.find((tab) => tab.key === "all");
+  if (!sourceTab) {
+    return 0;
+  }
   let inserts = 0;
-  for (const tab of tabs) {
-    for (const row of tab.rows) {
-      if (row.classification === "valid") {
-        inserts += 1;
-      }
+  for (const row of sourceTab.rows) {
+    if (row.classification === "valid") {
+      inserts += 1;
     }
   }
   return inserts;

@@ -45,6 +45,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { CatalogPagination } from "@/components/catalog/catalog-pagination";
 import { StudentAcademicExportFilters } from "@/components/import-export/student-academic-export-filters";
 import { fetchApi } from "@/lib/api";
 import type { AcademicOptionsResponse } from "@/lib/academic/types";
@@ -89,6 +90,8 @@ import {
 } from "@/lib/import-export/types";
 
 const MAX_UPLOAD_BYTES = 5 * 1024 * 1024;
+const HISTORY_JOBS_PER_PAGE = 25;
+const PREVIEW_ROWS_PER_PAGE = 50;
 
 const PAGE_DESCRIPTION =
   "Import academic catalog data and student overlays from CSV or XLSX files, or export ULMS-owned datasets. Koha stays the patron authority; imports match student numbers to card numbers.";
@@ -154,6 +157,8 @@ export function ImportExportDesk({ permissions }: ImportExportDeskProps) {
   const [historyDetailLoading, setHistoryDetailLoading] = useState(false);
   const [exportFilters, setExportFilters] =
     useState<StudentExportFilterState>(EMPTY_STUDENT_EXPORT_FILTERS);
+  const [historyPage, setHistoryPage] = useState(1);
+  const [previewPage, setPreviewPage] = useState(1);
 
   const patronOptionsQuery = useQuery({
     queryKey: ["patrons", "options"],
@@ -384,6 +389,70 @@ export function ImportExportDesk({ permissions }: ImportExportDeskProps) {
     }
     return previewRows.some((row) => row.errors.length > 0);
   }, [previewRows, previewTab]);
+
+  useEffect(() => {
+    setPreviewPage(1);
+  }, [previewTab, activeJob?.id]);
+
+  const historyItems = history?.items ?? [];
+  const historyPageCount = Math.max(
+    1,
+    Math.ceil(historyItems.length / HISTORY_JOBS_PER_PAGE),
+  );
+
+  useEffect(() => {
+    if (historyPage > historyPageCount) {
+      setHistoryPage(historyPageCount);
+    }
+  }, [historyPage, historyPageCount]);
+
+  const pagedHistoryItems = useMemo(() => {
+    const start = (historyPage - 1) * HISTORY_JOBS_PER_PAGE;
+    return historyItems.slice(start, start + HISTORY_JOBS_PER_PAGE);
+  }, [historyItems, historyPage]);
+
+  const previewTableEntries = useMemo(() => {
+    if (previewShowsErrorColumns) {
+      return previewRows.flatMap((row) =>
+        row.errors.length > 0
+          ? row.errors.map((error, index) => ({
+              kind: "error" as const,
+              row,
+              error,
+              key: `${row.row_number}-${index}`,
+            }))
+          : [
+              {
+                kind: "error" as const,
+                row,
+                error: null as PreviewRowError | null,
+                key: String(row.row_number),
+              },
+            ],
+      );
+    }
+    return previewRows.map((row) => ({
+      kind: "summary" as const,
+      row,
+      key: String(row.row_number),
+    }));
+  }, [previewRows, previewShowsErrorColumns]);
+
+  const previewPageCount = Math.max(
+    1,
+    Math.ceil(previewTableEntries.length / PREVIEW_ROWS_PER_PAGE),
+  );
+
+  useEffect(() => {
+    if (previewPage > previewPageCount) {
+      setPreviewPage(previewPageCount);
+    }
+  }, [previewPage, previewPageCount]);
+
+  const pagedPreviewTableEntries = useMemo(() => {
+    const start = (previewPage - 1) * PREVIEW_ROWS_PER_PAGE;
+    return previewTableEntries.slice(start, start + PREVIEW_ROWS_PER_PAGE);
+  }, [previewTableEntries, previewPage]);
 
   const preventFileDropNavigation = useCallback((event: DragEvent) => {
     event.preventDefault();
@@ -784,39 +853,52 @@ export function ImportExportDesk({ permissions }: ImportExportDeskProps) {
                         </TableCell>
                       </TableRow>
                     ) : previewShowsErrorColumns ? (
-                      previewRows.slice(0, 100).flatMap((row) =>
-                        row.errors.length > 0 ? (
-                          row.errors.map((error, index) => (
-                            <PreviewErrorRow
-                              key={`${row.row_number}-${index}`}
-                              row={row}
-                              error={error}
-                            />
-                          ))
-                        ) : (
+                      pagedPreviewTableEntries.map((entry) =>
+                        entry.kind === "error" ? (
                           <PreviewErrorRow
-                            key={row.row_number}
-                            row={row}
-                            error={null}
+                            key={entry.key}
+                            row={entry.row}
+                            error={entry.error}
                           />
-                        ),
+                        ) : null,
                       )
                     ) : (
-                      previewRows.slice(0, 100).map((row) => (
-                        <TableRow key={row.row_number}>
-                          <TableCell>{row.row_number}</TableCell>
-                          <TableCell className="max-w-md truncate text-xs">
-                            {rowSummary(row)}
-                          </TableCell>
-                          <TableCell className="capitalize text-xs">
-                            {row.classification}
-                          </TableCell>
-                        </TableRow>
-                      ))
+                      pagedPreviewTableEntries.map((entry) =>
+                        entry.kind === "summary" ? (
+                          <TableRow key={entry.key}>
+                            <TableCell>{entry.row.row_number}</TableCell>
+                            <TableCell className="max-w-md truncate text-xs">
+                              {rowSummary(entry.row)}
+                            </TableCell>
+                            <TableCell className="capitalize text-xs">
+                              {entry.row.classification}
+                            </TableCell>
+                          </TableRow>
+                        ) : null,
+                      )
                     )}
                   </TableBody>
                 </Table>
               </div>
+              {previewTableEntries.length > PREVIEW_ROWS_PER_PAGE ? (
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-xs text-muted-foreground">
+                    Rows {(previewPage - 1) * PREVIEW_ROWS_PER_PAGE + 1}–
+                    {Math.min(
+                      previewPage * PREVIEW_ROWS_PER_PAGE,
+                      previewTableEntries.length,
+                    )}{" "}
+                    of {previewTableEntries.length}
+                  </p>
+                  <CatalogPagination
+                    page={previewPage}
+                    total={previewTableEntries.length}
+                    perPage={PREVIEW_ROWS_PER_PAGE}
+                    hasNext={previewPage < previewPageCount}
+                    onPage={setPreviewPage}
+                  />
+                </div>
+              ) : null}
               <PreviewFooter
                 canImport={canImport}
                 onBack={() => setUiStep("map")}
@@ -979,7 +1061,7 @@ export function ImportExportDesk({ permissions }: ImportExportDeskProps) {
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {history?.items.slice(0, 20).map((item) => (
+                {pagedHistoryItems.map((item) => (
                   <TableRow key={item.id}>
                     <TableCell className="max-w-[8rem] truncate font-mono text-xs">
                       {item.id}
@@ -1014,6 +1096,25 @@ export function ImportExportDesk({ permissions }: ImportExportDeskProps) {
             </Table>
           </div>
         )}
+        {historyItems.length > HISTORY_JOBS_PER_PAGE ? (
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
+            <p className="text-xs text-muted-foreground">
+              Jobs {(historyPage - 1) * HISTORY_JOBS_PER_PAGE + 1}–
+              {Math.min(
+                historyPage * HISTORY_JOBS_PER_PAGE,
+                historyItems.length,
+              )}{" "}
+              of {historyItems.length}
+            </p>
+            <CatalogPagination
+              page={historyPage}
+              total={historyItems.length}
+              perPage={HISTORY_JOBS_PER_PAGE}
+              hasNext={historyPage < historyPageCount}
+              onPage={setHistoryPage}
+            />
+          </div>
+        ) : null}
 
         {selectedHistoryId ? (
           <div className="mt-6 rounded-lg border bg-muted/30 p-4">

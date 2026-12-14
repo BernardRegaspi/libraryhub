@@ -62,3 +62,16 @@ test("countExpectedInserts counts valid classification only not unchanged", () =
   ];
   assert.equal(countExpectedInserts(tabs), 2);
 });
+
+test("countExpectedInserts does not double-count valid rows on all and valid tabs", () => {
+  const sharedValidRows = [
+    { row_number: 1, classification: "valid", errors: [] },
+    { row_number: 2, classification: "valid", errors: [] },
+  ];
+  const tabs: PreviewTab[] = [
+    { key: "all", count: 2, rows: sharedValidRows },
+    { key: "valid", count: 2, rows: sharedValidRows },
+    { key: "to_update", count: 0, rows: [] },
+  ];
+  assert.equal(countExpectedInserts(tabs), 2);
+});
