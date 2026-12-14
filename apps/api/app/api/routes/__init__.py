@@ -1,3 +1,4 @@
+from app.api.routes.academic import router as academic_router
 from app.api.routes.attendance import router as attendance_router
 from app.api.routes.auth import router as auth_router
 from app.api.routes.catalog import router as catalog_router
@@ -10,6 +11,7 @@ from app.api.routes.patrons import router as patrons_router
 from app.api.routes.staff import router as staff_router
 
 __all__ = [
+    "academic_router",
     "attendance_router",
     "auth_router",
     "catalog_router",

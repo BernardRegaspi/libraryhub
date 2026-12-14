@@ -7,6 +7,7 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.routes import (
+    academic_router,
     attendance_router,
     auth_router,
     catalog_router,
@@ -107,6 +108,7 @@ def create_app() -> FastAPI:
     app.include_router(catalog_router, prefix=settings.api_v1_prefix)
     app.include_router(labels_router, prefix=settings.api_v1_prefix)
     app.include_router(patrons_router, prefix=settings.api_v1_prefix)
+    app.include_router(academic_router, prefix=settings.api_v1_prefix)
     app.include_router(circulation_router, prefix=settings.api_v1_prefix)
     app.include_router(dashboard_router, prefix=settings.api_v1_prefix)
     app.include_router(attendance_router, prefix=settings.api_v1_prefix)
