@@ -1364,6 +1364,14 @@ def _confirm_program_row(db: Session, preview: dict[str, Any]) -> None:
 def _confirm_structure_row(db: Session, preview: dict[str, Any]) -> None:
     level = db.query(AcademicLevel).filter_by(code=preview["educational_level"]).one()
 
+    has_writable_payload = (
+        "grade_level" in preview
+        or "strand" in preview
+        or ("course_code" in preview and "year_level" in preview)
+    )
+    if not has_writable_payload:
+        raise _import_not_ready()
+
     if "grade_level" in preview:
         normalized = normalize_academic_row(
             {"grade_level": preview["grade_level"]},

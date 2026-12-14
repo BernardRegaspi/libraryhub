@@ -74,6 +74,16 @@ STRUCTURE_UNKNOWN_PROGRAM_CSV = (
     "COLLEGE,NOTAREAL,1\n"
 ).encode("utf-8")
 
+STRUCTURE_DEPARTMENT_ONLY_CSV = (
+    "educational_level,department\n"
+    "COLLEGE,CLA\n"
+).encode("utf-8")
+
+STRUCTURE_PROGRAM_WITHOUT_YEAR_CSV = (
+    "educational_level,course_code\n"
+    "COLLEGE,ABCOM\n"
+).encode("utf-8")
+
 
 def fake_koha_with_card(cardnumber: str, *, patron_id: int) -> FakeKoha:
     return FakeKoha(
@@ -330,6 +340,64 @@ def test_confirm_academic_structure_year_only_row_fails_without_false_success(db
         user_id=None,
     )
     job_id = uuid.UUID(job["id"])
+    db.commit()
+    with pytest.raises(ImportExportError) as exc:
+        confirm_job(db, job_id, user_id=admin_id)
+    assert exc.value.code == "import_not_ready"
+    db.rollback()
+    refreshed = db.get(DataTransferJob, job_id)
+    assert refreshed is not None
+    assert refreshed.status == "failed"
+    assert refreshed.status != "completed"
+
+
+def test_confirm_academic_structure_department_only_row_fails_without_false_success(db):
+    job = create_preview_job(
+        db,
+        client=FakeKoha(),
+        dataset="academic_structure",
+        educational_level=None,
+        academic_year=None,
+        filename="structure.csv",
+        content=STRUCTURE_DEPARTMENT_ONLY_CSV,
+        user_id=None,
+    )
+    job_id = uuid.UUID(job["id"])
+    valid_tab = next(tab for tab in job["tabs"] if tab["key"] == "valid")
+    assert valid_tab["rows"]
+    preview = valid_tab["rows"][0]["preview"]
+    assert preview.get("department") == "CLA"
+    assert "grade_level" not in preview
+    assert "year_level" not in preview
+    assert "strand" not in preview
+    db.commit()
+    with pytest.raises(ImportExportError) as exc:
+        confirm_job(db, job_id, user_id=admin_id)
+    assert exc.value.code == "import_not_ready"
+    db.rollback()
+    refreshed = db.get(DataTransferJob, job_id)
+    assert refreshed is not None
+    assert refreshed.status == "failed"
+    assert refreshed.status != "completed"
+
+
+def test_confirm_academic_structure_program_without_year_fails_without_false_success(db):
+    job = create_preview_job(
+        db,
+        client=FakeKoha(),
+        dataset="academic_structure",
+        educational_level=None,
+        academic_year=None,
+        filename="structure.csv",
+        content=STRUCTURE_PROGRAM_WITHOUT_YEAR_CSV,
+        user_id=None,
+    )
+    job_id = uuid.UUID(job["id"])
+    valid_tab = next(tab for tab in job["tabs"] if tab["key"] == "valid")
+    assert valid_tab["rows"]
+    preview = valid_tab["rows"][0]["preview"]
+    assert preview.get("course_code") == "ABCOM"
+    assert "year_level" not in preview
     db.commit()
     with pytest.raises(ImportExportError) as exc:
         confirm_job(db, job_id, user_id=admin_id)
