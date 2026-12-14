@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { Button } from "@/components/ui/button";
@@ -340,11 +340,12 @@ export function PatronFormDialog({
     initial?: PatronDetail;
   } | null>(null);
 
-  useEffect(() => {
-    if (!open) {
+  function handleOpenChange(nextOpen: boolean) {
+    if (!nextOpen) {
       setPromotedEdit(null);
     }
-  }, [open]);
+    onOpenChange(nextOpen);
+  }
 
   const effectiveMode = promotedEdit ? "edit" : mode;
   const effectivePatronId = promotedEdit?.patronId ?? patronId;
@@ -362,14 +363,14 @@ export function PatronFormDialog({
   }
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={handleOpenChange}>
       {open ? (
         <PatronFormDialogContent
           key={mountKey}
           mode={effectiveMode}
           patronId={effectivePatronId}
           initial={effectiveInitial}
-          onOpenChange={onOpenChange}
+          onOpenChange={handleOpenChange}
           onPromoteToEdit={promoteToEdit}
           {...rest}
         />
