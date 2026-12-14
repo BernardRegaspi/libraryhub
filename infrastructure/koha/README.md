@@ -211,6 +211,25 @@ The following CI/CD variables are expected:
 
 ## How to use
 
+### LibraryHub (`infrastructure/koha`)
+
+From this directory:
+
+```powershell
+Copy-Item env\defaults.env .env
+docker compose --profile es up -d
+```
+
+- OPAC: http://localhost:8080
+- Staff: http://localhost:8081 (set root `.env` `KOHA_BASE_URL` to this URL for ULMS)
+- Instance name defaults to `kohadev`; bootstrap DB user/password are in `.env` (`KOHA_USER` / `KOHA_PASS` are for instance setup, not the staff REST API).
+
+ULMS uses OAuth client credentials (`KOHA_CLIENT_ID` / `KOHA_CLIENT_SECRET` in the repo root `.env`). Create those in Koha after the staff UI is up.
+
+Zebra instead of Elasticsearch: set `SEARCH_ENGINE=Zebra` in `.env`, then `docker compose --profile zebra up -d`.
+
+### Upstream koha-docker
+
 ```bash
 git clone https://gitlab.com/koha-community/docker/koha-docker.git --depth 1 --branch main
 cd koha-docker
