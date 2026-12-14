@@ -1,3 +1,5 @@
+import type { PatronAcademicOverlay } from "@/lib/academic/types";
+
 export type PatronDirectoryItem = {
   patron_id: number;
   firstname: string | null;
@@ -14,6 +16,7 @@ export type PatronDirectoryItem = {
   patron_card_lost: number;
   checkouts_count: number | null;
   overdues_count: number | null;
+  academic?: PatronAcademicOverlay | null;
 };
 
 export type PatronDetail = PatronDirectoryItem & {

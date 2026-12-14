@@ -6,6 +6,11 @@ export type PatronSearchState = {
   page: number;
   sort: "surname" | "firstname" | "cardnumber" | "category_id" | "expiry_date";
   direction: "asc" | "desc";
+  academicLevel: string;
+  academicDepartment: string;
+  programCode: string;
+  yearOrGrade: string;
+  strand: string;
 };
 
 const SORT_VALUES = new Set<PatronSearchState["sort"]>([
@@ -66,6 +71,11 @@ export function parsePatronSearch(params: URLSearchParams): PatronSearchState {
     page: parsePage(params.get("page")),
     sort: parseSort(params.get("sort")),
     direction: parseDirection(params.get("direction")),
+    academicLevel: trimParam(params.get("academic_level")),
+    academicDepartment: trimParam(params.get("academic_department")),
+    programCode: trimParam(params.get("program_code")),
+    yearOrGrade: trimParam(params.get("year_or_grade")),
+    strand: trimParam(params.get("strand")),
   };
 }
 
@@ -91,6 +101,21 @@ export function serializePatronSearch(state: PatronSearchState): string {
   }
   if (state.direction !== "asc") {
     params.set("direction", state.direction);
+  }
+  if (state.academicLevel) {
+    params.set("academic_level", state.academicLevel);
+  }
+  if (state.academicDepartment) {
+    params.set("academic_department", state.academicDepartment);
+  }
+  if (state.programCode) {
+    params.set("program_code", state.programCode);
+  }
+  if (state.yearOrGrade) {
+    params.set("year_or_grade", state.yearOrGrade);
+  }
+  if (state.strand) {
+    params.set("strand", state.strand);
   }
   return params.toString();
 }

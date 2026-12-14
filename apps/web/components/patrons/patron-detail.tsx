@@ -530,6 +530,54 @@ export function PatronDetailView({
         </dl>
       </SectionCard>
 
+      <SectionCard title="Academic information">
+        {patron.academic ? (
+          <dl className="grid gap-4 sm:grid-cols-2">
+            <DetailField label="Educational level">
+              {fieldValue(
+                patron.academic.educational_level_name ??
+                  patron.academic.educational_level,
+              )}
+            </DetailField>
+            <DetailField label="Department">
+              {fieldValue(
+                patron.academic.department_name ?? patron.academic.department,
+              )}
+            </DetailField>
+            {patron.academic.educational_level === "SHS" ? (
+              <DetailField label="Strand">
+                {fieldValue(patron.academic.strand)}
+              </DetailField>
+            ) : (
+              <DetailField label="Program">
+                {fieldValue(
+                  patron.academic.course_name ?? patron.academic.course_code,
+                )}
+              </DetailField>
+            )}
+            <DetailField label="Year or grade">
+              {patron.academic.year_level != null
+                ? String(patron.academic.year_level)
+                : fieldValue(patron.academic.grade_level)}
+            </DetailField>
+            {patron.academic.academic_year ? (
+              <DetailField label="Academic year">
+                {fieldValue(patron.academic.academic_year)}
+              </DetailField>
+            ) : null}
+            {patron.academic.student_number ? (
+              <DetailField label="Student number">
+                {fieldValue(patron.academic.student_number)}
+              </DetailField>
+            ) : null}
+          </dl>
+        ) : (
+          <p className="text-sm text-muted-foreground">
+            No academic information on file.
+          </p>
+        )}
+      </SectionCard>
+
       <SectionCard title="Holds">
         {holdsQuery.isPending ? (
           <Skeleton className="h-24 w-full" />
@@ -616,6 +664,7 @@ export function PatronDetailView({
           mode="edit"
           patronId={patron.patron_id}
           initial={patron}
+          canUpdate={canUpdate}
           canSensitive={canSensitive}
           open={editOpen}
           onOpenChange={setEditOpen}

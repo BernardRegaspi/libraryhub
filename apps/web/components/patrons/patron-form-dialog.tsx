@@ -22,6 +22,11 @@ import {
 } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { ApiError, fetchApi } from "@/lib/api";
+import { clearDependentAcademicFilters } from "@/lib/academic/dependent-filters";
+import {
+  PROGRAM_LEVEL_CODES,
+  type AcademicOptionsResponse,
+} from "@/lib/academic/types";
 import type {
   PatronDetail,
   PatronOptionsResponse,
@@ -48,12 +53,20 @@ export type PatronWrite = {
   country?: string | null;
   staff_notes?: string | null;
   confirm_duplicate?: boolean;
+  educational_level?: string | null;
+  department?: string | null;
+  course_code?: string | null;
+  year_level?: number | null;
+  grade_level?: string | null;
+  strand?: string | null;
+  academic_year?: string | null;
 };
 
 export type PatronFormDialogProps = {
   mode: "create" | "edit";
   patronId?: number;
   initial?: PatronDetail;
+  canUpdate: boolean;
   canSensitive: boolean;
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -81,6 +94,26 @@ type FormFields = {
   staff_notes: string;
 };
 
+type AcademicFormFields = {
+  educational_level: string;
+  department: string;
+  course_code: string;
+  year_level: string;
+  grade_level: string;
+  strand: string;
+  academic_year: string;
+};
+
+const EMPTY_ACADEMIC: AcademicFormFields = {
+  educational_level: "",
+  department: "",
+  course_code: "",
+  year_level: "",
+  grade_level: "",
+  strand: "",
+  academic_year: "",
+};
+
 const EMPTY_FORM: FormFields = {
   surname: "",
   firstname: "",
@@ -105,6 +138,73 @@ const EMPTY_FORM: FormFields = {
 
 function str(value: string | null | undefined): string {
   return value ?? "";
+}
+
+function academicFromPatron(patron: PatronDetail | undefined): AcademicFormFields {
+  if (!patron?.academic) {
+    return { ...EMPTY_ACADEMIC };
+  }
+  const overlay = patron.academic;
+  return {
+    educational_level: str(overlay.educational_level),
+    department: str(overlay.department),
+    course_code: str(overlay.course_code),
+    year_level:
+      overlay.year_level != null ? String(overlay.year_level) : "",
+    grade_level: str(overlay.grade_level),
+    strand: str(overlay.strand),
+    academic_year: str(overlay.academic_year),
+  };
+}
+
+function academicFilterSlice(academic: AcademicFormFields) {
+  return {
+    academicLevel: academic.educational_level,
+    academicDepartment: academic.department,
+    programCode: academic.course_code,
+    yearOrGrade: academic.year_level || academic.grade_level,
+    strand: academic.strand,
+  };
+}
+
+function mergeAcademicClears(
+  academic: AcademicFormFields,
+  cleared: ReturnType<typeof clearDependentAcademicFilters>,
+): AcademicFormFields {
+  return {
+    ...academic,
+    department: cleared.academicDepartment,
+    course_code: cleared.programCode,
+    year_level: "",
+    grade_level: "",
+    strand: cleared.strand,
+  };
+}
+
+function hasAcademicInput(academic: AcademicFormFields): boolean {
+  return (
+    academic.educational_level !== "" ||
+    academic.department !== "" ||
+    academic.course_code !== "" ||
+    academic.year_level !== "" ||
+    academic.grade_level !== "" ||
+    academic.strand !== "" ||
+    academic.academic_year !== ""
+  );
+}
+
+function buildAcademicOptionsQuery(academic: AcademicFormFields): string {
+  const params = new URLSearchParams();
+  if (academic.educational_level) {
+    params.set("level", academic.educational_level);
+  }
+  if (academic.department) {
+    params.set("department", academic.department);
+  }
+  if (academic.course_code) {
+    params.set("program", academic.course_code);
+  }
+  return params.toString();
 }
 
 function formFromPatron(patron: PatronDetail | undefined): FormFields {
@@ -134,9 +234,26 @@ function formFromPatron(patron: PatronDetail | undefined): FormFields {
   };
 }
 
+function appendAcademicPayload(
+  body: PatronWrite,
+  academic: AcademicFormFields,
+): void {
+  body.educational_level = academic.educational_level || null;
+  body.department = academic.department || null;
+  body.course_code = academic.course_code || null;
+  const year = Number.parseInt(academic.year_level, 10);
+  body.year_level =
+    academic.year_level !== "" && Number.isFinite(year) ? year : null;
+  body.grade_level = academic.grade_level || null;
+  body.strand = academic.strand || null;
+  body.academic_year = academic.academic_year || null;
+}
+
 function buildWritePayload(
   fields: FormFields,
+  academic: AcademicFormFields,
   canSensitive: boolean,
+  canUpdate: boolean,
 ): PatronWrite {
   const body: PatronWrite = {
     surname: fields.surname || null,
@@ -160,6 +277,9 @@ function buildWritePayload(
     body.postal_code = fields.postal_code || null;
     body.country = fields.country || null;
     body.staff_notes = fields.staff_notes || null;
+  }
+  if (canUpdate && hasAcademicInput(academic)) {
+    appendAcademicPayload(body, academic);
   }
   return body;
 }
@@ -250,11 +370,13 @@ function PatronFormDialogContent({
   mode,
   patronId,
   initial,
+  canUpdate,
   canSensitive,
   onOpenChange,
 }: Omit<PatronFormDialogProps, "open">) {
   const queryClient = useQueryClient();
   const [fields, setFields] = useState(() => formFromPatron(initial));
+  const [academic, setAcademic] = useState(() => academicFromPatron(initial));
   const [confirming, setConfirming] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [topMessage, setTopMessage] = useState<string | null>(null);
@@ -266,6 +388,18 @@ function PatronFormDialogContent({
     queryFn: () => fetchApi<PatronOptionsResponse>("/patrons/options"),
   });
 
+  const academicOptionsQueryString = buildAcademicOptionsQuery(academic);
+  const academicOptionsQuery = useQuery({
+    queryKey: ["academic", "options", "form", academicOptionsQueryString],
+    queryFn: () =>
+      fetchApi<AcademicOptionsResponse>(
+        academicOptionsQueryString
+          ? `/academic/options?${academicOptionsQueryString}`
+          : "/academic/options",
+      ),
+    enabled: canUpdate,
+  });
+
   const categories = optionsQuery.data?.categories ?? null;
   const libraries = optionsQuery.data?.libraries ?? null;
   const optionsPending = optionsQuery.isPending;
@@ -273,6 +407,23 @@ function PatronFormDialogContent({
     optionsQuery.isError ||
     categories === null ||
     libraries === null;
+
+  const academicLevels = academicOptionsQuery.data?.levels ?? [];
+  const academicDepartments = academicOptionsQuery.data?.departments ?? [];
+  const academicPrograms = academicOptionsQuery.data?.programs ?? [];
+  const academicYears = academicOptionsQuery.data?.years ?? [];
+  const academicGrades = academicOptionsQuery.data?.grades ?? [];
+  const academicStrands = academicOptionsQuery.data?.strands ?? [];
+  const academicOptionsUnavailable =
+    canUpdate && academicOptionsQuery.isError;
+  const showFormDepartment = academic.educational_level !== "";
+  const showFormProgram = academicPrograms.length > 0;
+  const showFormYear = academicYears.length > 0;
+  const showFormGrade = academicGrades.length > 0;
+  const showFormStrand = academic.educational_level === "SHS";
+  const usesProgramYears =
+    academic.educational_level !== "" &&
+    PROGRAM_LEVEL_CODES.has(academic.educational_level);
 
   function setField<K extends keyof FormFields>(key: K, value: FormFields[K]) {
     setFields((prev) => ({ ...prev, [key]: value }));
@@ -293,7 +444,12 @@ function PatronFormDialogContent({
       setFieldErrors({});
     }
     try {
-      const body = buildWritePayload(fields, canSensitive);
+      const body = buildWritePayload(
+        fields,
+        academic,
+        canSensitive,
+        canUpdate,
+      );
       if (mode === "create") {
         if (confirmDuplicate) {
           body.confirm_duplicate = true;
@@ -322,9 +478,16 @@ function PatronFormDialogContent({
           setDuplicateConflict(true);
           setTopMessage("Koha already has a patron with that identifier.");
           setConfirming(false);
-        } else if (code === "validation_error" || code === "patron_rejected") {
+        } else if (
+          code === "validation_error" ||
+          code === "patron_rejected" ||
+          code === "invalid_academic"
+        ) {
           setTopMessage(error.detail?.message ?? error.message);
           setFieldErrors(fieldErrorsFromDetail(error.detail));
+          setConfirming(false);
+        } else if (code === "academic_conflict") {
+          setTopMessage(error.detail?.message ?? error.message);
           setConfirming(false);
         } else {
           setTopMessage(error.detail?.message ?? error.message);
@@ -582,6 +745,306 @@ function PatronFormDialogContent({
                 disabled={submitting}
               />
             </FormField>
+
+            {canUpdate ? (
+              <>
+                <div className="sm:col-span-2">
+                  <p className="text-sm font-medium text-foreground">
+                    Academic information
+                  </p>
+                </div>
+                <FormField
+                  id="patron-educational-level"
+                  label="Educational level"
+                  error={fieldErrors.educational_level}
+                >
+                  <Select
+                    value={academic.educational_level}
+                    disabled={submitting || academicOptionsUnavailable}
+                    onValueChange={(value) => {
+                      if (value == null) {
+                        return;
+                      }
+                      const cleared = clearDependentAcademicFilters(
+                        academicFilterSlice(academic),
+                        "academicLevel",
+                      );
+                      setAcademic({
+                        ...mergeAcademicClears(academic, cleared),
+                        educational_level: value,
+                      });
+                    }}
+                  >
+                    <SelectTrigger
+                      id="patron-educational-level"
+                      className="w-full"
+                      aria-invalid={fieldErrors.educational_level != null}
+                    >
+                      <SelectValue placeholder="Select level">
+                        {(value: string | null) =>
+                          academicOptionsUnavailable
+                            ? "Unavailable"
+                            : value
+                              ? (academicLevels.find(
+                                  (level) => level.code === value,
+                                )?.name ?? value)
+                              : "Select level"
+                        }
+                      </SelectValue>
+                    </SelectTrigger>
+                    <SelectContent alignItemWithTrigger={false}>
+                      {academicLevels.map((level) => (
+                        <SelectItem key={level.code} value={level.code}>
+                          {level.name}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </FormField>
+                {showFormDepartment ? (
+                  <FormField
+                    id="patron-academic-department"
+                    label="Department"
+                    error={fieldErrors.department}
+                  >
+                    <Select
+                      value={academic.department}
+                      disabled={submitting || academicOptionsUnavailable}
+                      onValueChange={(value) => {
+                        if (value == null) {
+                          return;
+                        }
+                        const cleared = clearDependentAcademicFilters(
+                          academicFilterSlice(academic),
+                          "academicDepartment",
+                        );
+                        setAcademic({
+                          ...mergeAcademicClears(academic, cleared),
+                          department: value,
+                        });
+                      }}
+                    >
+                      <SelectTrigger
+                        id="patron-academic-department"
+                        className="w-full"
+                        aria-invalid={fieldErrors.department != null}
+                      >
+                        <SelectValue placeholder="Select department">
+                          {(value: string | null) =>
+                            value
+                              ? (academicDepartments.find(
+                                  (dept) => dept.code === value,
+                                )?.name ?? value)
+                              : "Select department"
+                          }
+                        </SelectValue>
+                      </SelectTrigger>
+                      <SelectContent alignItemWithTrigger={false}>
+                        {academicDepartments.map((dept) => (
+                          <SelectItem key={dept.code} value={dept.code}>
+                            {dept.name}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </FormField>
+                ) : null}
+                {showFormProgram ? (
+                  <FormField
+                    id="patron-course"
+                    label="Program"
+                    error={fieldErrors.course_code}
+                  >
+                    <Select
+                      value={academic.course_code}
+                      disabled={submitting || academicOptionsUnavailable}
+                      onValueChange={(value) => {
+                        if (value == null) {
+                          return;
+                        }
+                        const cleared = clearDependentAcademicFilters(
+                          academicFilterSlice(academic),
+                          "programCode",
+                        );
+                        setAcademic({
+                          ...mergeAcademicClears(academic, cleared),
+                          course_code: value,
+                        });
+                      }}
+                    >
+                      <SelectTrigger
+                        id="patron-course"
+                        className="w-full"
+                        aria-invalid={fieldErrors.course_code != null}
+                      >
+                        <SelectValue placeholder="Select program">
+                          {(value: string | null) =>
+                            value
+                              ? (academicPrograms.find(
+                                  (program) => program.code === value,
+                                )?.name ?? value)
+                              : "Select program"
+                          }
+                        </SelectValue>
+                      </SelectTrigger>
+                      <SelectContent alignItemWithTrigger={false}>
+                        {academicPrograms.map((program) => (
+                          <SelectItem key={program.code} value={program.code}>
+                            {program.name}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </FormField>
+                ) : null}
+                {showFormYear ? (
+                  <FormField
+                    id="patron-year-level"
+                    label="Year level"
+                    error={fieldErrors.year_level}
+                  >
+                    <Select
+                      value={academic.year_level}
+                      disabled={submitting || academicOptionsUnavailable}
+                      onValueChange={(value) => {
+                        if (value == null) {
+                          return;
+                        }
+                        setAcademic((prev) => ({
+                          ...prev,
+                          year_level: value,
+                        }));
+                      }}
+                    >
+                      <SelectTrigger
+                        id="patron-year-level"
+                        className="w-full"
+                        aria-invalid={fieldErrors.year_level != null}
+                      >
+                        <SelectValue placeholder="Select year">
+                          {(value: string | null) =>
+                            value ? `Year ${value}` : "Select year"
+                          }
+                        </SelectValue>
+                      </SelectTrigger>
+                      <SelectContent alignItemWithTrigger={false}>
+                        {academicYears.map((year) => (
+                          <SelectItem key={year} value={String(year)}>
+                            Year {year}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </FormField>
+                ) : null}
+                {showFormGrade ? (
+                  <FormField
+                    id="patron-grade-level"
+                    label="Grade level"
+                    error={fieldErrors.grade_level}
+                  >
+                    <Select
+                      value={academic.grade_level}
+                      disabled={submitting || academicOptionsUnavailable}
+                      onValueChange={(value) => {
+                        if (value == null) {
+                          return;
+                        }
+                        setAcademic((prev) => ({
+                          ...prev,
+                          grade_level: value,
+                        }));
+                      }}
+                    >
+                      <SelectTrigger
+                        id="patron-grade-level"
+                        className="w-full"
+                        aria-invalid={fieldErrors.grade_level != null}
+                      >
+                        <SelectValue placeholder="Select grade">
+                          {(value: string | null) =>
+                            value
+                              ? (academicGrades.find(
+                                  (grade) => grade.code === value,
+                                )?.name ?? value)
+                              : "Select grade"
+                          }
+                        </SelectValue>
+                      </SelectTrigger>
+                      <SelectContent alignItemWithTrigger={false}>
+                        {academicGrades.map((grade) => (
+                          <SelectItem key={grade.code} value={grade.code}>
+                            {grade.name}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </FormField>
+                ) : null}
+                {showFormStrand ? (
+                  <FormField
+                    id="patron-strand"
+                    label="Strand"
+                    error={fieldErrors.strand}
+                  >
+                    <Select
+                      value={academic.strand}
+                      disabled={submitting || academicOptionsUnavailable}
+                      onValueChange={(value) => {
+                        if (value == null) {
+                          return;
+                        }
+                        setAcademic((prev) => ({ ...prev, strand: value }));
+                      }}
+                    >
+                      <SelectTrigger
+                        id="patron-strand"
+                        className="w-full"
+                        aria-invalid={fieldErrors.strand != null}
+                      >
+                        <SelectValue placeholder="Select strand">
+                          {(value: string | null) =>
+                            value
+                              ? (academicStrands.find((s) => s.code === value)
+                                  ?.name ?? value)
+                              : "Select strand"
+                          }
+                        </SelectValue>
+                      </SelectTrigger>
+                      <SelectContent alignItemWithTrigger={false}>
+                        {academicStrands.map((strand) => (
+                          <SelectItem key={strand.code} value={strand.code}>
+                            {strand.name}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </FormField>
+                ) : null}
+                {!usesProgramYears && !showFormGrade ? (
+                  <div className="sm:col-span-2" />
+                ) : null}
+                <FormField
+                  id="patron-academic-year"
+                  label="Academic year"
+                  error={fieldErrors.academic_year}
+                >
+                  <Input
+                    id="patron-academic-year"
+                    value={academic.academic_year}
+                    onChange={(e) =>
+                      setAcademic((prev) => ({
+                        ...prev,
+                        academic_year: e.target.value,
+                      }))
+                    }
+                    aria-invalid={fieldErrors.academic_year != null}
+                    disabled={submitting}
+                    placeholder="Optional"
+                  />
+                </FormField>
+              </>
+            ) : null}
 
             {canSensitive ? (
               <>

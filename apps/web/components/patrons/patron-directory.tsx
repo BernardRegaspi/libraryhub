@@ -26,6 +26,8 @@ import {
 } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { fetchApi } from "@/lib/api";
+import { clearDependentAcademicFilters } from "@/lib/academic/dependent-filters";
+import type { AcademicOptionsResponse, PatronAcademicOverlay } from "@/lib/academic/types";
 import { displayName, initials, statusBadges } from "@/lib/patrons/display";
 import {
   parsePatronSearch,
@@ -63,7 +65,90 @@ function buildPatronApiQuery(state: PatronSearchState): string {
   params.set("per_page", "20");
   params.set("sort", state.sort);
   params.set("direction", state.direction);
+  if (state.academicLevel) {
+    params.set("academic_level", state.academicLevel);
+  }
+  if (state.academicDepartment) {
+    params.set("academic_department", state.academicDepartment);
+  }
+  if (state.programCode) {
+    params.set("program_code", state.programCode);
+  }
+  if (state.yearOrGrade) {
+    params.set("year_or_grade", state.yearOrGrade);
+  }
+  if (state.strand) {
+    params.set("strand", state.strand);
+  }
   return params.toString();
+}
+
+function buildAcademicOptionsQuery(state: PatronSearchState): string {
+  const params = new URLSearchParams();
+  if (state.academicLevel) {
+    params.set("level", state.academicLevel);
+  }
+  if (state.academicDepartment) {
+    params.set("department", state.academicDepartment);
+  }
+  if (state.programCode) {
+    params.set("program", state.programCode);
+  }
+  return params.toString();
+}
+
+function academicSlice(state: PatronSearchState) {
+  return {
+    academicLevel: state.academicLevel,
+    academicDepartment: state.academicDepartment,
+    programCode: state.programCode,
+    yearOrGrade: state.yearOrGrade,
+    strand: state.strand,
+  };
+}
+
+function overlayCell(value: string): string {
+  return value;
+}
+
+function academicLevelCell(overlay: PatronAcademicOverlay | null | undefined): string {
+  if (!overlay) {
+    return "";
+  }
+  return overlay.educational_level_name ?? overlay.educational_level ?? "";
+}
+
+function academicDepartmentCell(
+  overlay: PatronAcademicOverlay | null | undefined,
+): string {
+  if (!overlay) {
+    return "";
+  }
+  return overlay.department_name ?? overlay.department ?? "";
+}
+
+function academicProgramOrStrandCell(
+  overlay: PatronAcademicOverlay | null | undefined,
+): string {
+  if (!overlay) {
+    return "";
+  }
+  if (overlay.educational_level === "SHS" && overlay.strand) {
+    return overlay.strand;
+  }
+  return overlay.course_name ?? overlay.course_code ?? "";
+}
+
+function academicYearOrGradeCell(
+  overlay: PatronAcademicOverlay | null | undefined,
+): string {
+  if (!overlay) {
+    return "";
+  }
+  if (overlay.year_level != null) {
+    return String(overlay.year_level);
+  }
+  return overlay.grade_level ?? "";
 }
 
 function buildSummaryQuery(state: PatronSearchState): string {
@@ -108,7 +193,7 @@ function PatronTableSkeleton() {
     <>
       {Array.from({ length: 3 }, (_, index) => (
         <tr key={index} className="border-b border-border">
-          <td className="px-3 py-3" colSpan={7}>
+          <td className="px-3 py-3" colSpan={11}>
             <Skeleton className="h-10 w-full" />
           </td>
         </tr>
@@ -163,6 +248,18 @@ function PatronRow({
         {patron.library_name ?? (
           <span className="text-sm text-muted-foreground">—</span>
         )}
+      </td>
+      <td className="hidden px-3 py-3 text-sm text-foreground lg:table-cell">
+        {overlayCell(academicLevelCell(patron.academic))}
+      </td>
+      <td className="hidden px-3 py-3 text-sm text-foreground xl:table-cell">
+        {overlayCell(academicDepartmentCell(patron.academic))}
+      </td>
+      <td className="hidden px-3 py-3 text-sm text-foreground xl:table-cell">
+        {overlayCell(academicProgramOrStrandCell(patron.academic))}
+      </td>
+      <td className="hidden px-3 py-3 text-sm text-foreground lg:table-cell">
+        {overlayCell(academicYearOrGradeCell(patron.academic))}
       </td>
       <td className="px-3 py-3 text-sm text-foreground">
         {countCell(patron.checkouts_count)}
@@ -289,6 +386,17 @@ export function PatronDirectory({
     queryFn: () => fetchApi<PatronOptionsResponse>("/patrons/options"),
   });
 
+  const academicOptionsQueryString = buildAcademicOptionsQuery(state);
+  const academicOptionsQuery = useQuery({
+    queryKey: ["academic", "options", academicOptionsQueryString],
+    queryFn: () =>
+      fetchApi<AcademicOptionsResponse>(
+        academicOptionsQueryString
+          ? `/academic/options?${academicOptionsQueryString}`
+          : "/academic/options",
+      ),
+  });
+
   const patronsQuery = useQuery({
     queryKey: ["patrons", "search", searchKey],
     queryFn: () =>
@@ -315,6 +423,18 @@ export function PatronDirectory({
   const scopeHint = selectedLibrary ? `at ${selectedLibrary}` : "all libraries";
   const categoriesUnavailable = categories === null;
   const librariesUnavailable = libraries === null;
+  const academicLevels = academicOptionsQuery.data?.levels ?? [];
+  const academicDepartments = academicOptionsQuery.data?.departments ?? [];
+  const academicPrograms = academicOptionsQuery.data?.programs ?? [];
+  const academicYears = academicOptionsQuery.data?.years ?? [];
+  const academicGrades = academicOptionsQuery.data?.grades ?? [];
+  const academicStrands = academicOptionsQuery.data?.strands ?? [];
+  const academicOptionsUnavailable = academicOptionsQuery.isError;
+  const showAcademicDepartment = state.academicLevel !== "";
+  const showAcademicProgram = academicPrograms.length > 0;
+  const showAcademicYearOrGrade =
+    academicYears.length > 0 || academicGrades.length > 0;
+  const showAcademicStrand = state.academicLevel === "SHS";
 
   const results = patronsQuery.data;
   const page = results?.page ?? state.page;
@@ -332,6 +452,11 @@ export function PatronDirectory({
       categoryId: "",
       libraryId: "",
       status: "",
+      academicLevel: "",
+      academicDepartment: "",
+      programCode: "",
+      yearOrGrade: "",
+      strand: "",
       page: 1,
     });
   }
@@ -492,6 +617,204 @@ export function PatronDirectory({
               </Button>
             </div>
           </div>
+          <div className="mt-3 flex min-w-0 flex-col gap-2 border-t border-border pt-3 md:flex-row md:flex-wrap">
+            <Select
+              value={academicOptionsUnavailable ? "" : state.academicLevel}
+              disabled={academicOptionsUnavailable}
+              onValueChange={(academicLevel) => {
+                if (academicLevel == null) {
+                  return;
+                }
+                const cleared = clearDependentAcademicFilters(
+                  academicSlice(state),
+                  "academicLevel",
+                );
+                replaceState({
+                  ...state,
+                  ...cleared,
+                  academicLevel,
+                  page: 1,
+                });
+              }}
+            >
+              <SelectTrigger className="h-9 w-full min-w-0 text-sm md:w-auto md:min-w-40">
+                <SelectValue placeholder="Unavailable">
+                  {(value: string | null) =>
+                    academicOptionsUnavailable
+                      ? "Unavailable"
+                      : value
+                        ? (academicLevels.find((level) => level.code === value)
+                            ?.name ?? value)
+                        : "Any level"
+                  }
+                </SelectValue>
+              </SelectTrigger>
+              <SelectContent alignItemWithTrigger={false}>
+                <SelectItem value="">Any level</SelectItem>
+                {academicLevels.map((level) => (
+                  <SelectItem key={level.code} value={level.code}>
+                    {level.name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+
+            {showAcademicDepartment ? (
+              <Select
+                value={state.academicDepartment}
+                disabled={academicOptionsUnavailable}
+                onValueChange={(academicDepartment) => {
+                  if (academicDepartment == null) {
+                    return;
+                  }
+                  const cleared = clearDependentAcademicFilters(
+                    academicSlice(state),
+                    "academicDepartment",
+                  );
+                  replaceState({
+                    ...state,
+                    ...cleared,
+                    academicDepartment,
+                    page: 1,
+                  });
+                }}
+              >
+                <SelectTrigger className="h-9 w-full min-w-0 text-sm md:w-auto md:min-w-40">
+                  <SelectValue>
+                    {(value: string | null) =>
+                      value
+                        ? (academicDepartments.find(
+                            (dept) => dept.code === value,
+                          )?.name ?? value)
+                        : "Any department"
+                    }
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectContent alignItemWithTrigger={false}>
+                  <SelectItem value="">Any department</SelectItem>
+                  {academicDepartments.map((dept) => (
+                    <SelectItem key={dept.code} value={dept.code}>
+                      {dept.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            ) : null}
+
+            {showAcademicProgram ? (
+              <Select
+                value={state.programCode}
+                disabled={academicOptionsUnavailable}
+                onValueChange={(programCode) => {
+                  if (programCode == null) {
+                    return;
+                  }
+                  const cleared = clearDependentAcademicFilters(
+                    academicSlice(state),
+                    "programCode",
+                  );
+                  replaceState({
+                    ...state,
+                    ...cleared,
+                    programCode,
+                    page: 1,
+                  });
+                }}
+              >
+                <SelectTrigger className="h-9 w-full min-w-0 text-sm md:w-auto md:min-w-40">
+                  <SelectValue>
+                    {(value: string | null) =>
+                      value
+                        ? (academicPrograms.find(
+                            (program) => program.code === value,
+                          )?.name ?? value)
+                        : "Any program"
+                    }
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectContent alignItemWithTrigger={false}>
+                  <SelectItem value="">Any program</SelectItem>
+                  {academicPrograms.map((program) => (
+                    <SelectItem key={program.code} value={program.code}>
+                      {program.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            ) : null}
+
+            {showAcademicYearOrGrade ? (
+              <Select
+                value={state.yearOrGrade}
+                disabled={academicOptionsUnavailable}
+                onValueChange={(yearOrGrade) => {
+                  if (yearOrGrade == null) {
+                    return;
+                  }
+                  replaceState({ ...state, yearOrGrade, page: 1 });
+                }}
+              >
+                <SelectTrigger className="h-9 w-full min-w-0 text-sm md:w-auto md:min-w-36">
+                  <SelectValue>
+                    {(value: string | null) => {
+                      if (!value) {
+                        return "Any year or grade";
+                      }
+                      const grade = academicGrades.find(
+                        (g) => g.code === value,
+                      );
+                      return grade?.name ?? value;
+                    }}
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectContent alignItemWithTrigger={false}>
+                  <SelectItem value="">Any year or grade</SelectItem>
+                  {academicYears.map((year) => (
+                    <SelectItem key={`y-${year}`} value={String(year)}>
+                      Year {year}
+                    </SelectItem>
+                  ))}
+                  {academicGrades.map((grade) => (
+                    <SelectItem key={`g-${grade.code}`} value={grade.code}>
+                      {grade.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            ) : null}
+
+            {showAcademicStrand ? (
+              <Select
+                value={state.strand}
+                disabled={academicOptionsUnavailable}
+                onValueChange={(strand) => {
+                  if (strand == null) {
+                    return;
+                  }
+                  replaceState({ ...state, strand, page: 1 });
+                }}
+              >
+                <SelectTrigger className="h-9 w-full min-w-0 text-sm md:w-auto md:min-w-36">
+                  <SelectValue>
+                    {(value: string | null) =>
+                      value
+                        ? (academicStrands.find((s) => s.code === value)?.name ??
+                          value)
+                        : "Any strand"
+                    }
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectContent alignItemWithTrigger={false}>
+                  <SelectItem value="">Any strand</SelectItem>
+                  {academicStrands.map((strand) => (
+                    <SelectItem key={strand.code} value={strand.code}>
+                      {strand.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            ) : null}
+          </div>
         </div>
 
         <div className="flex flex-wrap items-baseline gap-2">
@@ -520,13 +843,25 @@ export function PatronDirectory({
           </div>
         ) : (
           <div className="overflow-x-auto rounded-lg border border-border bg-card">
-            <table className="w-full min-w-[640px] text-left text-sm">
+            <table className="w-full min-w-[960px] text-left text-sm">
               <thead>
                 <tr className="border-b border-border bg-muted/40 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
                   <th className="px-3 py-2 font-semibold">Patron</th>
                   <th className="px-3 py-2 font-semibold">Category</th>
                   <th className="hidden px-3 py-2 font-semibold md:table-cell">
                     Library
+                  </th>
+                  <th className="hidden px-3 py-2 font-semibold lg:table-cell">
+                    Level
+                  </th>
+                  <th className="hidden px-3 py-2 font-semibold xl:table-cell">
+                    Department
+                  </th>
+                  <th className="hidden px-3 py-2 font-semibold xl:table-cell">
+                    Program or strand
+                  </th>
+                  <th className="hidden px-3 py-2 font-semibold lg:table-cell">
+                    Year or grade
                   </th>
                   <th className="px-3 py-2 font-semibold">On loan</th>
                   <th className="px-3 py-2 font-semibold">Overdue</th>
@@ -541,7 +876,7 @@ export function PatronDirectory({
                   <tr>
                     <td
                       className="px-3 py-8 text-center text-sm text-muted-foreground"
-                      colSpan={7}
+                      colSpan={11}
                     >
                       No patrons matched.
                     </td>
@@ -575,6 +910,7 @@ export function PatronDirectory({
       {canCreate ? (
         <PatronFormDialog
           mode="create"
+          canUpdate={canUpdate}
           canSensitive={canSensitive}
           open={createOpen}
           onOpenChange={setCreateOpen}
@@ -585,6 +921,7 @@ export function PatronDirectory({
           mode="edit"
           patronId={editPatronId}
           initial={editInitial}
+          canUpdate={canUpdate}
           canSensitive={canSensitive}
           open={editOpen}
           onOpenChange={closePatronEdit}

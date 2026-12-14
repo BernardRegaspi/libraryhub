@@ -31,3 +31,27 @@ test("patron params round trip and drop invalid filters", () => {
     "surname",
   );
 });
+
+test("academic params round-trip and persist when page changes", () => {
+  const parsed = parsePatronSearch(
+    new URLSearchParams(
+      "academic_level=COLLEGE&academic_department=COA&program_code=BSA&year_or_grade=2&strand=STEM&page=2",
+    ),
+  );
+  assert.equal(parsed.academicLevel, "COLLEGE");
+  assert.equal(parsed.academicDepartment, "COA");
+  assert.equal(parsed.programCode, "BSA");
+  assert.equal(parsed.yearOrGrade, "2");
+  assert.equal(parsed.strand, "STEM");
+  assert.equal(parsed.page, 2);
+  const again = parsePatronSearch(new URLSearchParams(serializePatronSearch(parsed)));
+  assert.deepEqual(again, parsed);
+  const page3 = { ...parsed, page: 3 };
+  const serialized = serializePatronSearch(page3);
+  assert.match(serialized, /academic_level=COLLEGE/);
+  assert.match(serialized, /program_code=BSA/);
+  const reparsed = parsePatronSearch(new URLSearchParams(serialized));
+  assert.equal(reparsed.page, 3);
+  assert.equal(reparsed.academicLevel, "COLLEGE");
+  assert.equal(reparsed.programCode, "BSA");
+});
