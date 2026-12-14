@@ -18,6 +18,7 @@ from app.models.academic import (
     AcademicGradeLevel,
     AcademicLevel,
     AcademicProgram,
+    AcademicProgramYear,
     AcademicStrand,
     DataTransferJob,
     DataTransferJobRow,
@@ -1332,6 +1333,84 @@ def _confirm_department_row(db: Session, preview: dict[str, Any]) -> None:
     db.flush()
 
 
+def _confirm_program_row(db: Session, preview: dict[str, Any]) -> None:
+    level = db.query(AcademicLevel).filter_by(code=preview["educational_level"]).one()
+    code = preview["code"]
+    program = db.query(AcademicProgram).filter_by(code=code).one_or_none()
+
+    department_id: uuid.UUID | None = None
+    if "department" in preview:
+        dept_code = preview["department"]
+        if dept_code is not None:
+            department = db.query(AcademicDepartment).filter_by(code=dept_code).one()
+            department_id = department.id
+
+    if program is None:
+        db.add(
+            AcademicProgram(
+                code=code,
+                name=preview["name"],
+                level_id=level.id,
+                department_id=department_id,
+            )
+        )
+    else:
+        program.name = preview["name"]
+        program.level_id = level.id
+        program.department_id = department_id
+    db.flush()
+
+
+def _confirm_structure_row(db: Session, preview: dict[str, Any]) -> None:
+    level = db.query(AcademicLevel).filter_by(code=preview["educational_level"]).one()
+
+    if "grade_level" in preview:
+        normalized = normalize_academic_row(
+            {"grade_level": preview["grade_level"]},
+            level_code=level.code,
+        )["grade_level"]
+        grade = _resolve_grade(db, level_id=level.id, raw=normalized)
+        if grade is None:
+            max_sort_row = (
+                db.query(AcademicGradeLevel)
+                .filter_by(level_id=level.id)
+                .order_by(AcademicGradeLevel.sort_order.desc())
+                .first()
+            )
+            next_sort = (max_sort_row.sort_order + 1) if max_sort_row is not None else 1
+            db.add(
+                AcademicGradeLevel(
+                    level_id=level.id,
+                    code=normalized,
+                    name=normalized,
+                    sort_order=next_sort,
+                )
+            )
+
+    if "course_code" in preview and "year_level" in preview:
+        program = _resolve_program(db, level_id=level.id, raw=preview["course_code"])
+        if program is None:
+            raise _import_not_ready()
+        year_value = _parse_year_level(preview["year_level"])
+        if year_value is None:
+            raise _import_not_ready()
+        exists = (
+            db.query(AcademicProgramYear)
+            .filter_by(program_id=program.id, year_level=year_value)
+            .one_or_none()
+        )
+        if exists is None:
+            db.add(AcademicProgramYear(program_id=program.id, year_level=year_value))
+
+    if "strand" in preview:
+        raw = preview["strand"].strip()
+        strand = _resolve_strand(db, raw)
+        if strand is None:
+            db.add(AcademicStrand(code=raw.upper(), name=raw))
+
+    db.flush()
+
+
 def confirm_job(
     db: Session,
     job_id: uuid.UUID,
@@ -1349,9 +1428,6 @@ def confirm_job(
     if job.preview_expires_at is not None and job.preview_expires_at <= now:
         _expire_preview_job(db, job)
         raise _import_expired()
-
-    if job.dataset_type in {"academic_programs", "academic_structure"}:
-        raise _import_not_ready()
 
     stored_rows = (
         db.query(DataTransferJobRow)
@@ -1384,6 +1460,12 @@ def confirm_job(
             elif job.dataset_type == "academic_departments":
                 _confirm_department_row(db, preview)
                 written += 1
+            elif job.dataset_type == "academic_programs":
+                _confirm_program_row(db, preview)
+                written += 1
+            elif job.dataset_type == "academic_structure":
+                _confirm_structure_row(db, preview)
+                written += 1
             else:
                 raise _import_not_ready()
 
@@ -1403,6 +1485,7 @@ def confirm_job(
                 details={
                     "job_id": str(job.id),
                     "dataset": job.dataset_type,
+                    "status": "completed",
                     "counts": {
                         "successfully_written_rows": written,
                         "processed": counts.get("processed", 0),

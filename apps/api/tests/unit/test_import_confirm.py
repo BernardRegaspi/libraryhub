@@ -3,7 +3,15 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from app.models.academic import DataTransferJob, DataTransferJobRow
+from sqlalchemy import text
+
+from app.models.academic import (
+    AcademicDepartment,
+    AcademicProgram,
+    DataTransferJob,
+    DataTransferJobRow,
+)
+from app.models.identity import AuditLog
 from app.services.import_export import (
     ImportExportError,
     confirm_job,
@@ -29,6 +37,27 @@ class FakeKoha:
         query = json.loads(params["q"])
         card = str(query.get("cardnumber", "")).strip()
         return list(self._by_card.get(card, []))
+
+
+NEW_PROGRAM_CSV = (
+    "code,name,educational_level,department\n"
+    "NEWPROG,New Program Name,COLLEGE,CLA\n"
+).encode("utf-8")
+
+UPDATE_PROGRAM_CSV = (
+    "code,name,educational_level,department\n"
+    "ABCOM,Updated Communication Name,COLLEGE,CLA\n"
+).encode("utf-8")
+
+CAREGIVING_UPDATE_CSV = (
+    "code,name,educational_level\n"
+    "CAREGIVING-II,Caregiving NC II Updated,COLLEGE\n"
+).encode("utf-8")
+
+STRUCTURE_YEAR_CSV = (
+    "educational_level,course_code,year_level\n"
+    "COLLEGE,ABCOM,6\n"
+).encode("utf-8")
 
 
 def fake_koha_with_card(cardnumber: str, *, patron_id: int) -> FakeKoha:
@@ -128,3 +157,114 @@ def test_confirm_after_expiry_returns_import_expired(db):
     assert refreshed is not None
     assert refreshed.status == "expired"
     assert db.query(DataTransferJobRow).filter_by(job_id=row.id).count() == 0
+
+
+def test_confirm_academic_programs_preview_writes_new_program(db):
+    job = create_preview_job(
+        db,
+        client=FakeKoha(),
+        dataset="academic_programs",
+        educational_level=None,
+        academic_year=None,
+        filename="programs.csv",
+        content=NEW_PROGRAM_CSV,
+        user_id=None,
+    )
+    confirm_job(db, uuid.UUID(job["id"]), user_id=admin_id)
+    db.commit()
+    program = db.query(AcademicProgram).filter_by(code="NEWPROG").one_or_none()
+    assert program is not None
+    assert program.name == "New Program Name"
+    department = db.get(AcademicDepartment, program.department_id)
+    assert department is not None
+    assert department.code == "CLA"
+
+
+def test_confirm_academic_programs_preview_updates_program(db):
+    job = create_preview_job(
+        db,
+        client=FakeKoha(),
+        dataset="academic_programs",
+        educational_level=None,
+        academic_year=None,
+        filename="programs.csv",
+        content=UPDATE_PROGRAM_CSV,
+        user_id=None,
+    )
+    confirm_job(db, uuid.UUID(job["id"]), user_id=admin_id)
+    db.commit()
+    program = db.query(AcademicProgram).filter_by(code="ABCOM").one()
+    assert program.name == "Updated Communication Name"
+
+
+def test_confirm_caregiving_program_keeps_null_department(db):
+    job = create_preview_job(
+        db,
+        client=FakeKoha(),
+        dataset="academic_programs",
+        educational_level=None,
+        academic_year=None,
+        filename="programs.csv",
+        content=CAREGIVING_UPDATE_CSV,
+        user_id=None,
+    )
+    confirm_job(db, uuid.UUID(job["id"]), user_id=admin_id)
+    db.commit()
+    program = db.query(AcademicProgram).filter_by(code="CAREGIVING-II").one()
+    assert program.department_id is None
+    assert program.name == "Caregiving NC II Updated"
+
+
+def test_confirm_academic_structure_preview_writes_stored_year_level(db):
+    before = db.execute(
+        text(
+            """
+            SELECT count(*)
+            FROM libraryhub.academic_program_years y
+            JOIN libraryhub.academic_programs p ON p.id = y.program_id
+            WHERE p.code = 'ABCOM' AND y.year_level = 6
+            """
+        )
+    ).scalar_one()
+    assert before == 0
+    job = create_preview_job(
+        db,
+        client=FakeKoha(),
+        dataset="academic_structure",
+        educational_level=None,
+        academic_year=None,
+        filename="structure.csv",
+        content=STRUCTURE_YEAR_CSV,
+        user_id=None,
+    )
+    valid_tab = next(tab for tab in job["tabs"] if tab["key"] == "valid")
+    assert valid_tab["rows"][0]["preview"]["year_level"] == "6"
+    confirm_job(db, uuid.UUID(job["id"]), user_id=admin_id)
+    db.commit()
+    after = db.execute(
+        text(
+            """
+            SELECT count(*)
+            FROM libraryhub.academic_program_years y
+            JOIN libraryhub.academic_programs p ON p.id = y.program_id
+            WHERE p.code = 'ABCOM' AND y.year_level = 6
+            """
+        )
+    ).scalar_one()
+    assert after == 1
+
+
+def test_confirm_audit_details_include_completed_status(db):
+    job = preview_college_job(db)
+    confirm_job(db, uuid.UUID(job["id"]), user_id=admin_id)
+    db.commit()
+    audit = (
+        db.query(AuditLog)
+        .filter_by(action="imports.confirm")
+        .order_by(AuditLog.created_at.desc())
+        .first()
+    )
+    assert audit is not None
+    assert audit.details["status"] == "completed"
+    assert audit.details["dataset"] == "student_academic"
+    assert "student_id" not in str(audit.details)
