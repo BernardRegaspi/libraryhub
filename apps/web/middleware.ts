@@ -44,6 +44,7 @@ export const config = {
     "/reports",
     "/departments",
     "/staff",
+    "/import-export",
     "/audit",
     "/integrations",
     "/student",

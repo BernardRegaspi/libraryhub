@@ -1,0 +1,1010 @@
+/* eslint-disable react-hooks/set-state-in-effect -- desk loads summary and history on mount */
+"use client";
+
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { HugeiconsIcon } from "@hugeicons/react";
+import {
+  ArrowReloadHorizontalIcon,
+  Download04Icon,
+  Upload04Icon,
+} from "@hugeicons/core-free-icons";
+import { toast } from "sonner";
+
+import { apiErrorMessage } from "@/components/circulation/api-error";
+import { ModuleFrame } from "@/components/layout/module-frame";
+import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { Skeleton } from "@/components/ui/skeleton";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
+import { fetchApi } from "@/lib/api";
+import {
+  downloadAcademicExport,
+  downloadImportErrorReport,
+  downloadImportTemplate,
+} from "@/lib/import-export/downloads";
+import {
+  IMPORT_STEP_LABELS,
+  IMPORT_STEP_ORDER,
+  nextImportStep,
+  type ImportStep,
+} from "@/lib/import-export/stepper";
+import {
+  DATASET_OPTIONS,
+  datasetLabel,
+  EDUCATIONAL_LEVEL_OPTIONS,
+  formatCountsSummary,
+  MAPPING_FIELDS,
+  PREVIEW_TAB_LABELS,
+  type ExportFormat,
+  type ImportDataset,
+  type ImportExportHistoryResponse,
+  type ImportExportSummary,
+  type ImportJobDetail,
+  type PreviewTab,
+  type PreviewTabRow,
+} from "@/lib/import-export/types";
+
+const MAX_UPLOAD_BYTES = 5 * 1024 * 1024;
+
+const PAGE_DESCRIPTION =
+  "Import academic catalog data and student overlays from CSV or XLSX files, or export ULMS-owned datasets. Koha stays the patron authority; imports match student numbers to card numbers.";
+
+type ImportExportDeskProps = {
+  permissions: string[];
+};
+
+function formatWhen(iso: string): string {
+  try {
+    return new Date(iso).toLocaleString(undefined, {
+      dateStyle: "medium",
+      timeStyle: "short",
+    });
+  } catch {
+    return iso;
+  }
+}
+
+function rowSummary(row: PreviewTabRow): string {
+  const id = row.student_id ?? (row.patron_id != null ? String(row.patron_id) : "");
+  const preview = row.preview;
+  if (preview && typeof preview === "object") {
+    const program =
+      (preview.course_code as string | undefined) ??
+      (preview.grade_level as string | undefined) ??
+      "";
+    return [id, program, row.classification].filter(Boolean).join(" · ");
+  }
+  if (row.errors.length > 0) {
+    return `${id || `Row ${row.row_number}`}: ${row.errors[0]?.reason ?? "Error"}`;
+  }
+  return id || `Row ${row.row_number}`;
+}
+
+export function ImportExportDesk({ permissions }: ImportExportDeskProps) {
+  const canImport = permissions.includes("imports.execute");
+  const canExport = permissions.includes("exports.execute");
+
+  const [summary, setSummary] = useState<ImportExportSummary | null>(null);
+  const [history, setHistory] = useState<ImportExportHistoryResponse | null>(null);
+  const [loadingOverview, setLoadingOverview] = useState(true);
+  const [overviewError, setOverviewError] = useState<string | null>(null);
+
+  const [dataset, setDataset] = useState<ImportDataset>("student_academic");
+  const [educationalLevel, setEducationalLevel] = useState<string>("COLLEGE");
+  const [academicYear, setAcademicYear] = useState("");
+  const [uiStep, setUiStep] = useState<ImportStep>("choose");
+  const [activeJob, setActiveJob] = useState<ImportJobDetail | null>(null);
+  const [draftMapping, setDraftMapping] = useState<Record<string, string>>({});
+  const [previewTab, setPreviewTab] = useState("all");
+  const [uploading, setUploading] = useState(false);
+  const [mappingBusy, setMappingBusy] = useState(false);
+  const [confirmOpen, setConfirmOpen] = useState(false);
+  const [confirmAcknowledged, setConfirmAcknowledged] = useState(false);
+  const [executing, setExecuting] = useState(false);
+  const [importError, setImportError] = useState<string | null>(null);
+  const [exportBusy, setExportBusy] = useState<string | null>(null);
+  const [selectedHistoryId, setSelectedHistoryId] = useState<string | null>(null);
+  const [historyDetail, setHistoryDetail] = useState<ImportJobDetail | null>(null);
+  const [historyDetailLoading, setHistoryDetailLoading] = useState(false);
+
+  const visibleSteps = useMemo(
+    () => IMPORT_STEP_ORDER.filter((step) => step !== "completed"),
+    [],
+  );
+
+  const refreshOverview = useCallback(async () => {
+    setLoadingOverview(true);
+    setOverviewError(null);
+    try {
+      const [summaryData, historyData] = await Promise.all([
+        fetchApi<ImportExportSummary>("/import-export/summary"),
+        fetchApi<ImportExportHistoryResponse>("/import-export/jobs"),
+      ]);
+      setSummary(summaryData);
+      setHistory(historyData);
+    } catch (err) {
+      setOverviewError(apiErrorMessage(err));
+    } finally {
+      setLoadingOverview(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshOverview();
+  }, [refreshOverview]);
+
+  const goToStep = useCallback((target: ImportStep) => {
+    setUiStep((current) => nextImportStep(current, target));
+  }, []);
+
+  const loadJob = useCallback(async (jobId: string) => {
+    const detail = await fetchApi<ImportJobDetail>(`/import-export/jobs/${jobId}`);
+    setActiveJob(detail);
+    setDraftMapping(detail.mapping ?? {});
+    if (detail.tabs?.length) {
+      setPreviewTab(detail.tabs[0]?.key ?? "all");
+    }
+    return detail;
+  }, []);
+
+  const resetImport = useCallback(() => {
+    setActiveJob(null);
+    setDraftMapping({});
+    setImportError(null);
+    setConfirmAcknowledged(false);
+    setConfirmOpen(false);
+    setUiStep("choose");
+  }, []);
+
+  const onUploadFile = useCallback(
+    async (file: File) => {
+      if (!canImport) {
+        return;
+      }
+      setImportError(null);
+      if (file.size > MAX_UPLOAD_BYTES) {
+        setImportError("Files must be 5 MB or smaller.");
+        return;
+      }
+      const ext = file.name.split(".").pop()?.toLowerCase();
+      if (ext !== "csv" && ext !== "xlsx") {
+        setImportError("Choose a CSV or XLSX file.");
+        return;
+      }
+      if (dataset === "student_academic" && !educationalLevel) {
+        setImportError("Select an educational level for student academic imports.");
+        return;
+      }
+      setUploading(true);
+      try {
+        const form = new FormData();
+        form.set("dataset", dataset);
+        form.set("file", file);
+        if (dataset === "student_academic") {
+          form.set("educational_level", educationalLevel);
+        }
+        if (academicYear.trim()) {
+          form.set("academic_year", academicYear.trim());
+        }
+        const created = await fetchApi<ImportJobDetail>("/import-export/jobs", {
+          method: "POST",
+          body: form,
+        });
+        setActiveJob(created);
+        setDraftMapping(created.mapping ?? {});
+        setUiStep("map");
+        goToStep("map");
+        toast.success("File uploaded. Review column mapping before you confirm.");
+        void refreshOverview();
+      } catch (err) {
+        setImportError(apiErrorMessage(err));
+      } finally {
+        setUploading(false);
+      }
+    },
+    [
+      academicYear,
+      canImport,
+      dataset,
+      educationalLevel,
+      goToStep,
+      refreshOverview,
+    ],
+  );
+
+  const saveMapping = useCallback(async () => {
+    if (!activeJob || !canImport) {
+      return;
+    }
+    setMappingBusy(true);
+    setImportError(null);
+    setUiStep("validate");
+    try {
+      const updated = await fetchApi<ImportJobDetail>(
+        `/import-export/jobs/${activeJob.id}/mapping`,
+        {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ mapping: draftMapping }),
+        },
+      );
+      setActiveJob(updated);
+      setDraftMapping(updated.mapping ?? {});
+      const detail = await loadJob(activeJob.id);
+      setUiStep("preview");
+      goToStep("preview");
+      if (detail.tabs?.length) {
+        setPreviewTab(detail.tabs[0]?.key ?? "all");
+      }
+    } catch (err) {
+      setImportError(apiErrorMessage(err));
+      setUiStep("map");
+    } finally {
+      setMappingBusy(false);
+    }
+  }, [activeJob, canImport, draftMapping, goToStep, loadJob]);
+
+  const runConfirm = useCallback(async () => {
+    if (!activeJob || !canImport || !confirmAcknowledged) {
+      return;
+    }
+    setExecuting(true);
+    setImportError(null);
+    try {
+      const result = await fetchApi<ImportJobDetail>(
+        `/import-export/jobs/${activeJob.id}/confirm`,
+        { method: "POST" },
+      );
+      setActiveJob(result);
+      setConfirmOpen(false);
+      setUiStep("completed");
+      goToStep("completed");
+      const written = result.counts.successfully_written_rows;
+      toast.success(
+        `Import finished. ${written} row${written === 1 ? "" : "s"} written.`,
+      );
+      void refreshOverview();
+    } catch (err) {
+      setImportError(apiErrorMessage(err));
+    } finally {
+      setExecuting(false);
+    }
+  }, [
+    activeJob,
+    canImport,
+    confirmAcknowledged,
+    goToStep,
+    refreshOverview,
+  ]);
+
+  const openHistoryJob = useCallback(
+    async (jobId: string) => {
+      setSelectedHistoryId(jobId);
+      setHistoryDetailLoading(true);
+      try {
+        const detail = await fetchApi<ImportJobDetail>(`/import-export/jobs/${jobId}`);
+        setHistoryDetail(detail);
+      } catch (err) {
+        toast.error(apiErrorMessage(err));
+        setHistoryDetail(null);
+      } finally {
+        setHistoryDetailLoading(false);
+      }
+    },
+    [],
+  );
+
+  const activePreviewTabs: PreviewTab[] = useMemo(() => {
+    if (uiStep === "preview" || uiStep === "confirm") {
+      return activeJob?.tabs ?? [];
+    }
+    return [];
+  }, [activeJob?.tabs, uiStep]);
+
+  const previewRows: PreviewTabRow[] = useMemo(() => {
+    const tab = activePreviewTabs.find((row) => row.key === previewTab);
+    return tab?.rows ?? [];
+  }, [activePreviewTabs, previewTab]);
+
+  const mappingFields = MAPPING_FIELDS[dataset];
+
+  return (
+    <ModuleFrame
+      eyebrow="Administration"
+      title="Import / Export"
+      description={PAGE_DESCRIPTION}
+      hideModuleSentence
+    >
+      <section className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        {loadingOverview ? (
+          <>
+            <Skeleton className="h-24 rounded-xl" />
+            <Skeleton className="h-24 rounded-xl" />
+            <Skeleton className="h-24 rounded-xl" />
+          </>
+        ) : overviewError ? (
+          <p className="sm:col-span-3 text-sm text-destructive" role="alert">
+            {overviewError}
+          </p>
+        ) : (
+          <>
+            <div className="rounded-xl border border-border bg-card p-4">
+              <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+                Preview jobs
+              </p>
+              <p className="mt-1 font-display text-3xl font-semibold tabular-nums">
+                {summary?.preview_jobs ?? 0}
+              </p>
+            </div>
+            <div className="rounded-xl border border-border bg-card p-4">
+              <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+                Completed imports
+              </p>
+              <p className="mt-1 font-display text-3xl font-semibold tabular-nums">
+                {summary?.completed_jobs ?? 0}
+              </p>
+            </div>
+            <div className="rounded-xl border border-border bg-card p-4">
+              <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+                Last transfer
+              </p>
+              <p className="mt-1 text-sm font-medium">
+                {summary?.last_job
+                  ? `${datasetLabel(summary.last_job.dataset)} · ${formatWhen(summary.last_job.created_at)}`
+                  : "None yet"}
+              </p>
+              {summary?.last_job ? (
+                <p className="mt-1 text-xs text-muted-foreground capitalize">
+                  {summary.last_job.status}
+                </p>
+              ) : null}
+            </div>
+          </>
+        )}
+      </section>
+
+      <div className="mt-6 grid gap-6 xl:grid-cols-[1.35fr_1fr]">
+        <section className="rounded-xl border border-border bg-card p-6">
+          <div className="flex items-center gap-2">
+            <HugeiconsIcon icon={Upload04Icon} className="size-5 text-primary" />
+            <h2 className="font-display text-xl font-semibold">Import records</h2>
+          </div>
+          {!canImport ? (
+            <p className="mt-3 text-sm text-muted-foreground">
+              Your role can review import history and error reports. Upload and confirm
+              require Library Administrator access.
+            </p>
+          ) : null}
+
+          <ol className="mt-4 flex flex-wrap items-center gap-2 text-xs">
+            {visibleSteps.map((step, index) => {
+              const active = uiStep === step;
+              const done =
+                IMPORT_STEP_ORDER.indexOf(uiStep) > IMPORT_STEP_ORDER.indexOf(step);
+              return (
+                <li key={step} className="flex items-center gap-2">
+                  {index > 0 ? (
+                    <span
+                      className={`hidden h-px w-4 sm:inline ${
+                        done || active ? "bg-primary" : "bg-border"
+                      }`}
+                      aria-hidden
+                    />
+                  ) : null}
+                  <span
+                    className={`grid size-6 place-items-center rounded-full text-[0.65rem] font-bold ${
+                      active
+                        ? "bg-primary text-primary-foreground"
+                        : done
+                          ? "bg-emerald-600 text-white"
+                          : "border border-border text-muted-foreground"
+                    }`}
+                    aria-current={active ? "step" : undefined}
+                  >
+                    {done ? "✓" : index + 1}
+                  </span>
+                  <span className={active ? "font-semibold" : "text-muted-foreground"}>
+                    {IMPORT_STEP_LABELS[step]}
+                  </span>
+                </li>
+              );
+            })}
+          </ol>
+
+          {importError ? (
+            <p className="mt-4 rounded-lg bg-destructive/10 px-3 py-2 text-sm text-destructive" role="alert">
+              {importError}
+            </p>
+          ) : null}
+
+          {(uiStep === "choose" || uiStep === "upload") && (
+            <div className="mt-6 space-y-4">
+              <fieldset disabled={!canImport}>
+                <legend className="text-sm font-semibold">Dataset</legend>
+                <div className="mt-2 grid gap-2 sm:grid-cols-2">
+                  {DATASET_OPTIONS.map((option) => (
+                    <label
+                      key={option.id}
+                      className="cursor-pointer rounded-lg border p-3 has-[:checked]:border-primary has-[:checked]:bg-primary/5"
+                    >
+                      <input
+                        type="radio"
+                        name="import-dataset"
+                        className="sr-only"
+                        checked={dataset === option.id}
+                        onChange={() => {
+                          setDataset(option.id);
+                          resetImport();
+                        }}
+                      />
+                      <p className="text-sm font-semibold">{option.label}</p>
+                      <p className="text-xs text-muted-foreground">{option.description}</p>
+                    </label>
+                  ))}
+                </div>
+              </fieldset>
+
+              {dataset === "student_academic" ? (
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div>
+                    <label className="text-sm font-medium" htmlFor="import-level">
+                      Educational level
+                    </label>
+                    <Select
+                      value={educationalLevel}
+                      onValueChange={(value) => {
+                        if (value) {
+                          setEducationalLevel(value);
+                        }
+                      }}
+                      disabled={!canImport}
+                    >
+                      <SelectTrigger id="import-level" className="mt-1 w-full">
+                        <SelectValue placeholder="Level" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {EDUCATIONAL_LEVEL_OPTIONS.map((level) => (
+                          <SelectItem key={level.code} value={level.code}>
+                            {level.label}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <div>
+                    <label className="text-sm font-medium" htmlFor="import-year">
+                      Academic year (optional)
+                    </label>
+                    <Input
+                      id="import-year"
+                      className="mt-1"
+                      value={academicYear}
+                      onChange={(event) => setAcademicYear(event.target.value)}
+                      placeholder="2026-2027"
+                      disabled={!canImport}
+                    />
+                  </div>
+                </div>
+              ) : null}
+
+              <div>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={!canImport}
+                  onClick={() => goToStep("upload")}
+                >
+                  Continue to upload
+                </Button>
+              </div>
+
+              {uiStep === "upload" || canImport ? (
+                <label
+                  className={`mt-2 flex cursor-pointer flex-col items-center gap-2 rounded-xl border-2 border-dashed px-6 py-10 text-center ${
+                    canImport ? "border-primary/30 hover:border-primary" : "opacity-50"
+                  }`}
+                >
+                  <HugeiconsIcon icon={Upload04Icon} className="size-10 text-primary" />
+                  <span className="text-sm font-semibold">
+                    Drop a CSV or XLSX file, or browse
+                  </span>
+                  <span className="text-xs text-muted-foreground">Up to 5 MB</span>
+                  <input
+                    type="file"
+                    className="sr-only"
+                    accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                    disabled={!canImport || uploading}
+                    onChange={(event) => {
+                      const file = event.target.files?.[0];
+                      if (file) {
+                        void onUploadFile(file);
+                      }
+                      event.target.value = "";
+                    }}
+                  />
+                </label>
+              ) : null}
+              {uploading ? (
+                <p className="text-sm text-muted-foreground">Uploading and validating…</p>
+              ) : null}
+            </div>
+          )}
+
+          {uiStep === "map" && activeJob ? (
+            <div className="mt-6 space-y-4">
+              <p className="text-sm">
+                <span className="font-semibold">{activeJob.filename}</span>
+                <span className="text-muted-foreground">
+                  {" "}
+                  · {formatCountsSummary(activeJob.counts)}
+                </span>
+              </p>
+              <div className="overflow-x-auto rounded-lg border">
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>File column</TableHead>
+                      <TableHead>Maps to</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {activeJob.headers.map((header) => (
+                      <TableRow key={header}>
+                        <TableCell className="font-mono text-xs">{header}</TableCell>
+                        <TableCell>
+                          <Select
+                            value={draftMapping[header] ?? ""}
+                            onValueChange={(value) =>
+                              setDraftMapping((prev) => {
+                                const next = { ...prev };
+                                if (!value || value === "__none__") {
+                                  delete next[header];
+                                } else {
+                                  next[header] = value;
+                                }
+                                return next;
+                              })
+                            }
+                            disabled={!canImport}
+                          >
+                            <SelectTrigger className="w-full max-w-xs">
+                              <SelectValue placeholder="Skip" />
+                            </SelectTrigger>
+                            <SelectContent>
+                              <SelectItem value="__none__">Skip</SelectItem>
+                              {mappingFields.map((field) => (
+                                <SelectItem key={field} value={field}>
+                                  {field}
+                                </SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <Button type="button" variant="outline" onClick={resetImport}>
+                  Start over
+                </Button>
+                <Button
+                  type="button"
+                  disabled={!canImport || mappingBusy}
+                  onClick={() => void saveMapping()}
+                >
+                  {mappingBusy ? "Validating…" : "Save mapping and preview"}
+                </Button>
+              </div>
+            </div>
+          ) : null}
+
+          {uiStep === "validate" ? (
+            <p className="mt-6 text-sm text-muted-foreground">Validating rows…</p>
+          ) : null}
+
+          {(uiStep === "preview" || uiStep === "confirm") && activeJob ? (
+            <div className="mt-6 space-y-4">
+              <p className="text-sm text-muted-foreground">
+                {formatCountsSummary(activeJob.counts)}
+                {activeJob.preview_expires_at ? (
+                  <>
+                    {" "}
+                    · Preview expires {formatWhen(activeJob.preview_expires_at)}
+                  </>
+                ) : null}
+              </p>
+              <div className="flex flex-wrap gap-2">
+                {activePreviewTabs.map((tab) => (
+                  <Button
+                    key={tab.key}
+                    type="button"
+                    size="sm"
+                    variant={previewTab === tab.key ? "default" : "outline"}
+                    onClick={() => setPreviewTab(tab.key)}
+                  >
+                    {PREVIEW_TAB_LABELS[tab.key] ?? tab.key} ({tab.count})
+                  </Button>
+                ))}
+              </div>
+              <div className="max-h-80 overflow-auto rounded-lg border">
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>Row</TableHead>
+                      <TableHead>Summary</TableHead>
+                      <TableHead>Status</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {previewRows.length === 0 ? (
+                      <TableRow>
+                        <TableCell colSpan={3} className="text-muted-foreground">
+                          No rows in this tab.
+                        </TableCell>
+                      </TableRow>
+                    ) : (
+                      previewRows.slice(0, 100).map((row) => (
+                        <TableRow key={row.row_number}>
+                          <TableCell>{row.row_number}</TableCell>
+                          <TableCell className="max-w-md truncate text-xs">
+                            {rowSummary(row)}
+                          </TableCell>
+                          <TableCell className="capitalize text-xs">
+                            {row.classification}
+                          </TableCell>
+                        </TableRow>
+                      ))
+                    )}
+                  </TableBody>
+                </Table>
+              </div>
+              <PreviewFooter
+                canImport={canImport}
+                onBack={() => setUiStep("map")}
+                onOpenConfirm={() => {
+                  setConfirmAcknowledged(false);
+                  setConfirmOpen(true);
+                  setUiStep("confirm");
+                  goToStep("confirm");
+                }}
+              />
+            </div>
+          ) : null}
+
+          {uiStep === "completed" && activeJob ? (
+            <div className="mt-6 rounded-lg bg-emerald-50 px-4 py-6 text-center dark:bg-emerald-950/30">
+              <p className="font-display text-xl font-semibold text-emerald-800 dark:text-emerald-200">
+                Import completed
+              </p>
+              <p className="mt-1 text-sm text-muted-foreground">
+                {activeJob.counts.successfully_written_rows} rows written to the academic
+                overlay and catalog.
+              </p>
+              <Button type="button" className="mt-4" onClick={resetImport}>
+                Import another file
+              </Button>
+            </div>
+          ) : null}
+        </section>
+
+        <section className="space-y-6">
+          <div className="rounded-xl border border-border bg-card p-6">
+            <div className="flex items-center gap-2">
+              <HugeiconsIcon icon={Download04Icon} className="size-5 text-primary" />
+              <h2 className="font-display text-xl font-semibold">Export data</h2>
+            </div>
+            <p className="mt-2 text-sm text-muted-foreground">
+              CSV and XLSX exports use UTF-8 with BOM. Student academic exports accept patron
+              directory filters when you run them from a future filter panel; this desk exports
+              the full dataset.
+            </p>
+            {!canExport ? (
+              <p className="mt-2 text-sm text-muted-foreground">
+                Export requires Library Administrator access.
+              </p>
+            ) : null}
+            <ul className="mt-4 divide-y rounded-lg border">
+              {DATASET_OPTIONS.map((option) => (
+                <li
+                  key={option.id}
+                  className="flex flex-wrap items-center justify-between gap-2 px-4 py-3"
+                >
+                  <div>
+                    <p className="text-sm font-semibold">{option.label}</p>
+                    <p className="text-xs text-muted-foreground">{option.description}</p>
+                  </div>
+                  <div className="flex gap-2">
+                    {(["csv", "xlsx"] as ExportFormat[]).map((format) => (
+                      <Button
+                        key={format}
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        disabled={!canExport || exportBusy === `${option.id}-${format}`}
+                        onClick={() => {
+                          const key = `${option.id}-${format}`;
+                          setExportBusy(key);
+                          void downloadAcademicExport({
+                            dataset: option.id,
+                            format,
+                          })
+                            .then((count) => {
+                              toast.success(
+                                count != null
+                                  ? `Exported ${count} rows as ${format.toUpperCase()}.`
+                                  : `Export downloaded (${format.toUpperCase()}).`,
+                              );
+                              void refreshOverview();
+                            })
+                            .catch((err: unknown) => {
+                              toast.error(
+                                err instanceof Error ? err.message : "Export failed.",
+                              );
+                            })
+                            .finally(() => setExportBusy(null));
+                        }}
+                      >
+                        {format.toUpperCase()}
+                      </Button>
+                    ))}
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </div>
+
+          <div className="rounded-xl border border-border bg-card p-6">
+            <div className="flex items-center gap-2">
+              <HugeiconsIcon icon={ArrowReloadHorizontalIcon} className="size-5 text-primary" />
+              <h2 className="font-display text-xl font-semibold">Templates</h2>
+            </div>
+            <p className="mt-2 text-sm text-muted-foreground">
+              Download import templates with required columns and sample values.
+            </p>
+            {!canImport ? (
+              <p className="mt-2 text-sm text-muted-foreground">
+                Template download requires import permission.
+              </p>
+            ) : null}
+            <ul className="mt-4 space-y-2">
+              {DATASET_OPTIONS.map((option) => (
+                <li
+                  key={option.id}
+                  className="flex flex-wrap items-center justify-between gap-2 text-sm"
+                >
+                  <span>{option.label}</span>
+                  <TemplateFormatButtons
+                    canImport={canImport}
+                    dataset={option.id}
+                  />
+                </li>
+              ))}
+            </ul>
+          </div>
+        </section>
+      </div>
+
+      <section className="mt-6 rounded-xl border border-border bg-card p-6">
+        <h2 className="font-display text-xl font-semibold">Recent activity</h2>
+        {loadingOverview && !history ? (
+          <Skeleton className="mt-4 h-32 w-full" />
+        ) : history?.items.length === 0 ? (
+          <p className="mt-4 text-sm text-muted-foreground">No transfers yet.</p>
+        ) : (
+          <div className="mt-4 overflow-x-auto">
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>When</TableHead>
+                  <TableHead>Dataset</TableHead>
+                  <TableHead>File</TableHead>
+                  <TableHead>Status</TableHead>
+                  <TableHead className="text-right">Rows</TableHead>
+                  <TableHead>Actor</TableHead>
+                  <TableHead />
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {history?.items.slice(0, 20).map((item) => (
+                  <TableRow key={item.id}>
+                    <TableCell className="whitespace-nowrap text-xs">
+                      {formatWhen(item.created_at)}
+                    </TableCell>
+                    <TableCell className="text-xs">{datasetLabel(item.dataset)}</TableCell>
+                    <TableCell className="max-w-[12rem] truncate text-xs">
+                      {item.filename ?? "none"}
+                    </TableCell>
+                    <TableCell className="capitalize text-xs">{item.status}</TableCell>
+                    <TableCell className="text-right tabular-nums text-xs">
+                      {item.counts.processed || item.counts.successfully_written_rows}
+                    </TableCell>
+                    <TableCell className="text-xs">
+                      {item.actor?.display_name ?? "none"}
+                    </TableCell>
+                    <TableCell className="text-right">
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => void openHistoryJob(item.id)}
+                      >
+                        View
+                      </Button>
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </div>
+        )}
+
+        {selectedHistoryId ? (
+          <div className="mt-6 rounded-lg border bg-muted/30 p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-sm font-semibold">Job detail</p>
+              <div className="flex gap-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => {
+                    void downloadImportErrorReport(selectedHistoryId).catch((err: unknown) =>
+                      toast.error(err instanceof Error ? err.message : "Download failed."),
+                    );
+                  }}
+                >
+                  Error report
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => {
+                    setSelectedHistoryId(null);
+                    setHistoryDetail(null);
+                  }}
+                >
+                  Close
+                </Button>
+              </div>
+            </div>
+            {historyDetailLoading ? (
+              <p className="mt-2 text-sm text-muted-foreground">Loading…</p>
+            ) : historyDetail ? (
+              <p className="mt-2 text-sm text-muted-foreground">
+                {datasetLabel(historyDetail.dataset)} · {historyDetail.status} ·{" "}
+                {formatCountsSummary(historyDetail.counts)}
+              </p>
+            ) : null}
+          </div>
+        ) : null}
+      </section>
+
+      <Dialog open={confirmOpen} onOpenChange={setConfirmOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Confirm import</DialogTitle>
+            <DialogDescription>
+              Overlays and catalog rows will be written in one transaction. Review the
+              expected inserts and updates before you execute.
+            </DialogDescription>
+          </DialogHeader>
+          {activeJob ? (
+            <ul className="space-y-1 text-sm">
+              <li>
+                Valid rows: <strong>{activeJob.counts.valid}</strong>
+              </li>
+              <li>
+                Updates: <strong>{activeJob.counts.to_update}</strong>
+              </li>
+              <li>
+                Unmatched: <strong>{activeJob.counts.unmatched}</strong>
+              </li>
+              <li>
+                Invalid (skipped): <strong>{activeJob.counts.invalid}</strong>
+              </li>
+            </ul>
+          ) : null}
+          <label className="mt-3 flex items-start gap-2 text-sm">
+            <input
+              type="checkbox"
+              className="mt-1"
+              checked={confirmAcknowledged}
+              onChange={(event) => setConfirmAcknowledged(event.target.checked)}
+            />
+            <span>
+              I reviewed the preview and approve writing valid and update rows to ULMS.
+            </span>
+          </label>
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => setConfirmOpen(false)}>
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              disabled={!confirmAcknowledged || executing || !canImport}
+              onClick={() => void runConfirm()}
+            >
+              {executing ? "Executing…" : "Execute import"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </ModuleFrame>
+  );
+}
+
+function PreviewFooter({
+  canImport,
+  onBack,
+  onOpenConfirm,
+}: {
+  canImport: boolean;
+  onBack: () => void;
+  onOpenConfirm: () => void;
+}) {
+  return (
+    <div className="flex flex-wrap justify-between gap-2">
+      <Button type="button" variant="outline" onClick={onBack}>
+        Edit mapping
+      </Button>
+      <Button type="button" disabled={!canImport} onClick={onOpenConfirm}>
+        Review and confirm
+      </Button>
+    </div>
+  );
+}
+
+function TemplateFormatButtons({
+  canImport,
+  dataset,
+}: {
+  canImport: boolean;
+  dataset: ImportDataset;
+}) {
+  return (
+    <div className="flex gap-2">
+      {(["csv", "xlsx"] as ExportFormat[]).map((format) => (
+        <Button
+          key={format}
+          type="button"
+          size="sm"
+          variant="outline"
+          disabled={!canImport}
+          onClick={() => {
+            void downloadImportTemplate(dataset, format).catch((err: unknown) =>
+              toast.error(err instanceof Error ? err.message : "Download failed."),
+            );
+          }}
+        >
+          {format.toUpperCase()}
+        </Button>
+      ))}
+    </div>
+  );
+}

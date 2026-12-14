@@ -125,6 +125,13 @@ export const STAFF_NAV: StaffNavItem[] = [
   },
   {
     group: "Administration",
+    label: "Import / Export",
+    href: "/import-export",
+    permission: "imports.view",
+    icon: ArrowReloadHorizontalIcon,
+  },
+  {
+    group: "Administration",
     label: "Audit Log",
     href: "/audit",
     permission: "audit.view",
