@@ -334,6 +334,23 @@ def _not_found() -> ImportExportError:
     return ImportExportError(404, "not_found", "That job was not found.")
 
 
+def _invalid_search() -> ImportExportError:
+    return ImportExportError(422, "invalid_search", "That search is not valid.")
+
+
+_PATRON_EXPORT_STATUSES = frozenset({"active", "expired", "restricted"})
+
+
+def _normalize_export_filters(filters: dict[str, Any]) -> dict[str, Any]:
+    normalized = dict(filters or {})
+    status = normalized.get("status")
+    if status is not None and status != "" and status not in _PATRON_EXPORT_STATUSES:
+        raise _invalid_search()
+    if status == "":
+        normalized["status"] = None
+    return normalized
+
+
 def _import_not_ready() -> ImportExportError:
     return ImportExportError(
         409,
@@ -1587,7 +1604,6 @@ def _history_job_item(db: Session, job: DataTransferJob) -> dict[str, Any]:
 def list_import_jobs(db: Session) -> dict[str, Any]:
     jobs = (
         db.query(DataTransferJob)
-        .filter_by(direction="import")
         .order_by(DataTransferJob.created_at.desc())
         .all()
     )
@@ -1825,7 +1841,7 @@ def _write_template_workbook(
         data_sheet.title = "Template"
     data_sheet.append(list(headers))
 
-    instructions = workbook.create_sheet("Instructions", 0)
+    instructions = workbook.create_sheet("Instructions")
     for line in _template_instruction_lines(db, dataset):
         instructions.append([line])
 
@@ -2059,13 +2075,16 @@ def export_dataset(
     dataset: str,
     format: str,
     filters: dict[str, Any],
+    user_id: uuid.UUID | None = None,
 ) -> tuple[bytes, str, str, int]:
     if dataset not in _DATASETS:
         raise _invalid_import_mapping()
 
+    filter_map = _normalize_export_filters(filters)
+
     if dataset == "student_academic":
         columns = _STUDENT_EXPORT_COLUMNS
-        rows = _export_student_academic_rows(db, client, filters)
+        rows = _export_student_academic_rows(db, client, filter_map)
     elif dataset == "academic_departments":
         columns = _CATALOG_TEMPLATE_HEADERS["academic_departments"]
         rows = _export_academic_departments(db)
@@ -2083,7 +2102,36 @@ def export_dataset(
         format=format,
         filename_stem=f"{slug}-export",
     )
-    return content, media_type, filename, len(rows)
+    row_count = len(rows)
+    now = datetime.now(UTC)
+    job = DataTransferJob(
+        dataset_type=dataset,
+        direction="export",
+        filename=filename,
+        actor_user_id=user_id,
+        status="completed",
+        counts={"exported_rows": row_count},
+        completed_at=now,
+    )
+    db.add(job)
+    db.flush()
+    db.add(
+        AuditLog(
+            user_id=user_id,
+            action="exports.execute",
+            module="import_export",
+            entity_type="data_transfer_job",
+            entity_id=str(job.id),
+            details={
+                "job_id": str(job.id),
+                "dataset": dataset,
+                "status": "completed",
+                "counts": {"exported_rows": row_count},
+            },
+        )
+    )
+    db.flush()
+    return content, media_type, filename, row_count
 
 
 def error_report(db: Session, job_id: uuid.UUID) -> tuple[bytes, str, str]:

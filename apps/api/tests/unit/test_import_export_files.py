@@ -9,6 +9,8 @@ from app.services.import_export import (
     build_template,
     error_report,
     export_dataset,
+    list_import_jobs,
+    parse_tabular_file,
 )
 from app.services.patron_academics import save_overlay
 
@@ -68,8 +70,15 @@ def test_student_template_xlsx_has_instructions_sheet(db):
         data_sheet = workbook[data_name]
         first_row = [cell.value for cell in next(data_sheet.iter_rows(min_row=1, max_row=1))]
         assert first_row[0] == "student_id"
+        assert workbook.sheetnames[0] == data_name
     finally:
         workbook.close()
+
+
+def test_parse_student_xlsx_template_sees_student_id_header(db):
+    content, _, filename = build_template("student_academic", "xlsx", db)
+    table = parse_tabular_file(filename, content)
+    assert "student_id" in table.headers
 
 
 def test_export_omits_sensitive_fields(db):
@@ -109,6 +118,73 @@ def test_export_escapes_formula_cells(db):
     assert row["student_number"].startswith("'")
     assert row["surname"].startswith("'")
     assert row["firstname"].startswith("'")
+
+
+def test_export_xlsx_headers_row_count_and_formula_escape(db):
+    from openpyxl import load_workbook
+
+    _save_college(db, 99004, "=XLSX")
+    fake_koha = FakeKoha(
+        {99004: {"patron_id": 99004, "surname": "+x", "firstname": "Pat"}}
+    )
+    content, media, filename, count = export_dataset(
+        db, fake_koha, dataset="student_academic", format="xlsx", filters={}
+    )
+    assert count == 1
+    assert filename.endswith(".xlsx")
+    assert "spreadsheetml" in media
+    workbook = load_workbook(io.BytesIO(content), read_only=True, data_only=True)
+    try:
+        sheet = workbook.active
+        headers = [cell.value for cell in next(sheet.iter_rows(min_row=1, max_row=1))]
+        assert headers[0] == "student_number"
+        data_rows = list(sheet.iter_rows(min_row=2, values_only=True))
+        assert len(data_rows) == 1
+        assert str(data_rows[0][0]).startswith("'")
+        assert str(data_rows[0][2]).startswith("'")
+    finally:
+        workbook.close()
+
+
+def test_export_unknown_status_raises_invalid_search(db):
+    with pytest.raises(ImportExportError) as exc:
+        export_dataset(
+            db,
+            FakeKoha(),
+            dataset="student_academic",
+            format="csv",
+            filters={"status": "bogus"},
+        )
+    assert exc.value.code == "invalid_search"
+
+
+def test_successful_export_persisted_in_history(db):
+    from app.models.academic import DataTransferJob
+
+    _save_college(db, 99005, "SN-99005")
+    fake_koha = FakeKoha({99005: {"patron_id": 99005, "surname": "Lee", "firstname": "Sam"}})
+    export_dataset(
+        db,
+        fake_koha,
+        dataset="student_academic",
+        format="csv",
+        filters={},
+        user_id=None,
+    )
+    db.flush()
+    history = list_import_jobs(db)
+    export_items = [
+        item
+        for item in history["items"]
+        if db.get(DataTransferJob, item["id"]) is not None
+        and db.get(DataTransferJob, item["id"]).direction == "export"
+    ]
+    assert len(export_items) == 1
+    item = export_items[0]
+    assert item["dataset"] == "student_academic"
+    assert item["status"] == "completed"
+    assert item["counts"].get("exported_rows") == 1
+    assert "student_number" not in str(item)
 
 
 def test_export_patrons_unavailable(db):

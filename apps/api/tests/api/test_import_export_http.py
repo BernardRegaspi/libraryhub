@@ -313,6 +313,73 @@ def test_library_administrator_downloads_student_template(auth_client, db, monke
     assert "student-academic-template.csv" in response.headers.get("content-disposition", "")
 
 
+def test_export_unknown_status_returns_invalid_search(auth_client, db, monkeypatch):
+    _patch_koha(monkeypatch, _koha_export_handler)
+    _login(auth_client, db, username="imp-export-status", role_name="Library Administrator")
+    response = auth_client.post(
+        "/api/v1/import-export/exports",
+        json={
+            "dataset": "student_academic",
+            "format": "csv",
+            "filters": {"status": "not_a_status"},
+        },
+        headers=csrf_headers(auth_client),
+    )
+    assert response.status_code == 422
+    assert response.json()["detail"]["code"] == "invalid_search"
+
+
+def test_successful_export_appears_in_history(auth_client, db, monkeypatch):
+    from app.models.academic import DataTransferJob
+
+    _patch_koha(monkeypatch, _koha_export_handler)
+    _login(auth_client, db, username="imp-export-history", role_name="Library Administrator")
+    created = auth_client.post(
+        "/api/v1/import-export/jobs",
+        data={
+            "dataset": "student_academic",
+            "educational_level": "COLLEGE",
+        },
+        files={"file": ("college.csv", COLLEGE_CSV.encode("utf-8"), "text/csv")},
+        headers=csrf_headers(auth_client),
+    )
+    assert created.status_code == 200
+    preview_id = created.json()["id"]
+    confirm = auth_client.post(
+        f"/api/v1/import-export/jobs/{preview_id}/confirm",
+        headers=csrf_headers(auth_client),
+    )
+    assert confirm.status_code == 200
+
+    export = auth_client.post(
+        "/api/v1/import-export/exports",
+        json={
+            "dataset": "student_academic",
+            "format": "csv",
+            "filters": {"academic_department": "CLA"},
+        },
+        headers=csrf_headers(auth_client),
+    )
+    assert export.status_code == 200
+
+    history = auth_client.get("/api/v1/import-export/jobs")
+    assert history.status_code == 200
+    items = history.json()["items"]
+    export_jobs = [
+        item
+        for item in items
+        if db.get(DataTransferJob, item["id"]) is not None
+        and db.get(DataTransferJob, item["id"]).direction == "export"
+    ]
+    assert len(export_jobs) >= 1
+    export_item = export_jobs[0]
+    assert export_item["dataset"] == "student_academic"
+    assert export_item["status"] == "completed"
+    assert export_item["counts"].get("exported_rows") == 1
+    assert "tabs" not in export_item
+    assert "preview" not in str(export_item)
+
+
 def test_library_administrator_export_student_academic(auth_client, db, monkeypatch):
     _patch_koha(monkeypatch, _koha_export_handler)
     _login(auth_client, db, username="imp-export-admin", role_name="Library Administrator")

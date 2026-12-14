@@ -217,7 +217,7 @@ def post_export(
     ],
     body: ExportIn,
 ) -> Response:
-    _user, session_row = user_and_session
+    user, session_row = user_and_session
     _assert_write_csrf(request, session_row)
     try:
         content, media_type, filename, count = export_dataset(
@@ -226,8 +226,11 @@ def post_export(
             dataset=body.dataset.strip(),
             format=body.format,
             filters=body.filters.model_dump(exclude_none=True),
+            user_id=user.user.id,
         )
+        db.commit()
     except ImportExportError as exc:
+        db.rollback()
         _raise_import(exc)
     return Response(
         content=content,
