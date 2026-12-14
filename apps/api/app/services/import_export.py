@@ -724,6 +724,15 @@ def _validate_student_row(
             write.course_code = course_raw
             write.year_level = year_value
 
+        grade_raw = normalized.get("grade_level", "").strip()
+        if grade_raw:
+            errors.append(
+                {"field": "grade_level", "reason": "Grade level is not used for this level."}
+            )
+        strand_raw = normalized.get("strand", "").strip()
+        if strand_raw:
+            errors.append({"field": "strand", "reason": "Strand is not used for this level."})
+
     elif level.code in _SCHOOL_LEVEL_CODES:
         derived_department_code = level.code
         mapped_department = normalized.get("department", "").strip()

@@ -648,6 +648,77 @@ def test_invalid_graduate_rows_year_one_vs_digit_are_duplicate(db):
     assert job["counts"]["conflicts"] == 0
 
 
+def test_college_row_with_grade_level_is_invalid(db):
+    content = (
+        "Student No.,Year Level,Program Code,Grade Level\n"
+        "202621671,1,ABCOM,Grade 1\n"
+    ).encode("utf-8")
+    job = create_preview_job(
+        db,
+        client=fake_koha_with_card("202621671", patron_id=17333),
+        dataset="student_academic",
+        educational_level="COLLEGE",
+        academic_year=None,
+        filename="college-grade.csv",
+        content=content,
+        user_id=None,
+    )
+    db.commit()
+    assert job["counts"]["invalid"] == 1
+    assert job["counts"]["matched"] == 0
+    invalid_tab = next(tab for tab in job["tabs"] if tab["key"] == "invalid")
+    grade_errors = [
+        err for err in invalid_tab["rows"][0]["errors"] if err.get("field") == "grade_level"
+    ]
+    assert grade_errors
+
+
+def test_college_row_with_strand_is_invalid(db):
+    content = (
+        "Student No.,Year Level,Program Code,Strand\n"
+        "202621671,1,ABCOM,STEM\n"
+    ).encode("utf-8")
+    job = create_preview_job(
+        db,
+        client=fake_koha_with_card("202621671", patron_id=17333),
+        dataset="student_academic",
+        educational_level="COLLEGE",
+        academic_year=None,
+        filename="college-strand.csv",
+        content=content,
+        user_id=None,
+    )
+    db.commit()
+    assert job["counts"]["invalid"] == 1
+    assert job["counts"]["matched"] == 0
+    invalid_tab = next(tab for tab in job["tabs"] if tab["key"] == "invalid")
+    strand_errors = [
+        err for err in invalid_tab["rows"][0]["errors"] if err.get("field") == "strand"
+    ]
+    assert strand_errors
+
+
+def test_college_rows_same_student_different_strand_are_conflict(db):
+    content = (
+        "Student No.,Year Level,Program Code,Strand\n"
+        "202621671,1,ABCOM,STEM\n"
+        "202621671,1,ABCOM,HUMSS\n"
+    ).encode("utf-8")
+    job = create_preview_job(
+        db,
+        client=fake_koha_with_card("202621671", patron_id=17333),
+        dataset="student_academic",
+        educational_level="COLLEGE",
+        academic_year=None,
+        filename="college-strand-conflict.csv",
+        content=content,
+        user_id=None,
+    )
+    db.commit()
+    assert job["counts"]["conflicts"] == 2
+    assert job["counts"]["duplicate"] == 0
+
+
 def test_apply_mapping_revalidates(db):
     job = create_preview_job(
         db,
