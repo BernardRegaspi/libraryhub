@@ -14,8 +14,23 @@ from app.integrations.koha.exceptions import (
     KohaTimeoutError,
 )
 from app.integrations.koha.patron_query import build_patron_query, patron_order_by
+from app.models.academic import (
+    AcademicDepartment,
+    AcademicGradeLevel,
+    AcademicLevel,
+    AcademicProgram,
+    AcademicProgramYear,
+    AcademicStrand,
+)
 from app.models.identity import AuditLog
 from app.schemas.patrons import PatronSearchParams, PatronWrite
+from app.services.academic_catalog import AcademicError
+from app.services.patron_academics import (
+    matching_patron_ids,
+    overlay_for_patron,
+    overlays_for_patrons,
+    save_overlay,
+)
 
 _DIRECTORY_FIELDS = (
     "patron_id",
@@ -123,7 +138,6 @@ _LEN_255 = frozenset(
 )
 _LEN_64 = frozenset({"phone", "mobile"})
 _DATE_FIELDS = frozenset({"expiry_date", "date_of_birth"})
-
 
 def _lookup_name(key: Any, mapping: dict[str, str]) -> str | None:
     if key is None or key == "":
@@ -265,6 +279,84 @@ def patron_holds(client, patron_id: int) -> dict:
     return {"status": "ok", "items": items}
 
 
+def _optional_text(value: str | None) -> str | None:
+    if value is None or value == "":
+        return None
+    return value
+
+
+def _has_academic_filter(params: PatronSearchParams) -> bool:
+    return any(
+        _optional_text(getattr(params, name)) is not None
+        for name in (
+            "academic_level",
+            "academic_department",
+            "program_code",
+            "year_or_grade",
+            "strand",
+        )
+    )
+
+
+def _validate_academic_search_catalog(db: Session, params: PatronSearchParams) -> None:
+    if params.academic_level is not None:
+        exists = (
+            db.query(AcademicLevel.id)
+            .filter_by(code=params.academic_level)
+            .limit(1)
+            .count()
+        )
+        if not exists:
+            raise _INVALID
+    if params.academic_department is not None:
+        exists = (
+            db.query(AcademicDepartment.id)
+            .filter_by(code=params.academic_department)
+            .limit(1)
+            .count()
+        )
+        if not exists:
+            raise _INVALID
+    if params.program_code is not None:
+        program = (
+            db.query(AcademicProgram)
+            .filter_by(code=params.program_code)
+            .one_or_none()
+        )
+        if program is None:
+            raise _INVALID
+    else:
+        program = None
+    if params.strand is not None:
+        exists = (
+            db.query(AcademicStrand.id).filter_by(code=params.strand).limit(1).count()
+        )
+        if not exists:
+            raise _INVALID
+    if params.year_or_grade is not None:
+        yg = params.year_or_grade
+        if yg.isdigit():
+            if program is not None:
+                year_level = int(yg)
+                exists = (
+                    db.query(AcademicProgramYear.id)
+                    .filter_by(program_id=program.id, year_level=year_level)
+                    .limit(1)
+                    .count()
+                )
+                if not exists:
+                    raise _INVALID
+        else:
+            exists = (
+                db.query(AcademicGradeLevel.id)
+                .filter_by(code=yg)
+                .limit(1)
+                .count()
+            )
+            if not exists:
+                raise _INVALID
+
+
 def validate_search(params: PatronSearchParams) -> None:
     for ch in params.q:
         if ord(ch) < 32 or ord(ch) == 127:
@@ -286,6 +378,11 @@ def validate_search(params: PatronSearchParams) -> None:
         raise _INVALID
     if status == "":
         params.status = None
+    params.academic_level = _optional_text(params.academic_level)
+    params.academic_department = _optional_text(params.academic_department)
+    params.program_code = _optional_text(params.program_code)
+    params.year_or_grade = _optional_text(params.year_or_grade)
+    params.strand = _optional_text(params.strand)
 
 
 def _parse_total(headers) -> int | None:
@@ -349,6 +446,162 @@ def _manila_today() -> str:
     return datetime.now(ZoneInfo("Asia/Manila")).date().isoformat()
 
 
+def _like_field_match(row: dict, field: str, pattern: str) -> bool:
+    value = row.get(field)
+    if value is None:
+        return False
+    text = str(value)
+    if not pattern.startswith("%") or not pattern.endswith("%"):
+        return text == pattern
+    inner = pattern[1:-1]
+    inner = inner.replace("\\%", "%").replace("\\_", "_").replace("\\\\", "\\")
+    return inner.casefold() in text.casefold()
+
+
+def _iso_date(value: Any) -> date | None:
+    if value is None or value == "":
+        return None
+    try:
+        return date.fromisoformat(str(value)[:10])
+    except ValueError:
+        return None
+
+
+def _row_matches_patron_query(row: dict, clause: dict, today: str) -> bool:
+    if "-or" in clause:
+        return any(_row_matches_patron_query(row, part, today) for part in clause["-or"])
+    if "-and" in clause:
+        return all(_row_matches_patron_query(row, part, today) for part in clause["-and"])
+    for field, spec in clause.items():
+        if field.startswith("-"):
+            continue
+        if isinstance(spec, dict):
+            if "-like" in spec:
+                if not _like_field_match(row, field, spec["-like"]):
+                    return False
+            elif ">=" in spec:
+                row_date = _iso_date(row.get(field))
+                limit = _iso_date(spec[">="])
+                if limit is None:
+                    if row_date is not None:
+                        return False
+                elif row_date is None or row_date < limit:
+                    return False
+            elif "<" in spec:
+                row_date = _iso_date(row.get(field))
+                limit = _iso_date(spec["<"])
+                if limit is None:
+                    return row_date is not None
+                elif row_date is None or row_date >= limit:
+                    return False
+            continue
+        row_value = row.get(field)
+        if spec is None:
+            if row_value is not None and row_value != "":
+                return False
+        elif str(row_value) != str(spec):
+            return False
+    return True
+
+
+def _sort_patron_rows(rows: list[dict], sort: str, direction: str) -> None:
+    def key(row: dict) -> tuple:
+        value = row.get(sort)
+        if value is None:
+            return (1, "")
+        return (0, str(value).casefold())
+
+    rows.sort(key=key, reverse=direction == "desc")
+
+
+def _attach_academics(db: Session, items: list[dict]) -> None:
+    patron_ids = [int(item["patron_id"]) for item in items if item.get("patron_id") is not None]
+    overlays = overlays_for_patrons(db, patron_ids)
+    for item in items:
+        patron_id = item.get("patron_id")
+        item["academic"] = overlays.get(int(patron_id)) if patron_id is not None else None
+
+
+def _year_or_grade_filter(
+    year_or_grade: str | None,
+) -> int | str | None:
+    if year_or_grade is None:
+        return None
+    if year_or_grade.isdigit():
+        return int(year_or_grade)
+    return year_or_grade
+
+
+def _hydrated_academic_patrons(client, db: Session, params: PatronSearchParams) -> list[dict]:
+    _validate_academic_search_catalog(db, params)
+    patron_ids = matching_patron_ids(
+        db,
+        academic_level=params.academic_level,
+        academic_department=params.academic_department,
+        program_code=params.program_code,
+        year_or_grade=_year_or_grade_filter(params.year_or_grade),
+        strand=params.strand,
+    )
+    rows: list[dict] = []
+    for patron_id in patron_ids:
+        try:
+            rows.append(client.get_patron(patron_id))
+        except KohaNotFound:
+            continue
+        except KohaTimeoutError as exc:
+            raise _TIMEOUT from exc
+        except KohaError as exc:
+            raise _UNAVAILABLE from exc
+    query = build_patron_query(
+        params.q,
+        category_id=params.category_id,
+        library_id=params.library_id,
+        status=params.status,
+        today=_manila_today(),
+    )
+    if query is not None:
+        today = _manila_today()
+        rows = [row for row in rows if _row_matches_patron_query(row, query, today)]
+    _sort_patron_rows(rows, params.sort, params.direction)
+    return rows
+
+
+def _raise_academic_error(exc: AcademicError) -> None:
+    raise PatronError(exc.status_code, exc.code, exc.message) from exc
+
+
+def _commit_overlay_after_koha(
+    db: Session,
+    *,
+    patron_id: int,
+    cardnumber: str | None,
+    academic,
+    user_id,
+    item: dict,
+) -> None:
+    if academic is None:
+        item["academic"] = overlay_for_patron(db, patron_id)
+        return
+    if _is_blank(cardnumber):
+        db.commit()
+        raise PatronError(
+            422,
+            "invalid_academic",
+            "That academic selection is not valid.",
+        )
+    try:
+        item["academic"] = save_overlay(
+            db,
+            patron_id=patron_id,
+            student_number=str(cardnumber),
+            payload=academic,
+            user_id=user_id,
+        )
+    except AcademicError as exc:
+        db.commit()
+        _raise_academic_error(exc)
+
+
 def _patron_total(client, query: dict | None) -> int | None:
     koha_params: dict[str, str] = {
         "_page": "1",
@@ -402,8 +655,42 @@ def _sum_category_role(
     return total
 
 
-def patron_summary(client, params: PatronSearchParams) -> dict:
+def patron_summary(client, params: PatronSearchParams, db: Session) -> dict:
     validate_search(params)
+    if _has_academic_filter(params):
+        rows = _hydrated_academic_patrons(client, db, params)
+        total = len(rows)
+        students = 0
+        faculty_staff = 0
+        try:
+            categories = client.list_patron_categories()
+        except KohaError:
+            categories = None
+        if categories is not None:
+            roles = {
+                str(row["patron_category_id"]): role
+                for row in categories
+                if row.get("patron_category_id") is not None
+                and isinstance(row.get("name"), str)
+                and (role := _category_role(row["name"])) is not None
+            }
+            if params.category_id:
+                selected = roles.get(params.category_id)
+                students = total if selected == "student" else 0
+                faculty_staff = total if selected == "faculty_staff" else 0
+            else:
+                for row in rows:
+                    role = roles.get(str(row.get("category_id")))
+                    if role == "student":
+                        students += 1
+                    elif role == "faculty_staff":
+                        faculty_staff += 1
+        return {
+            "total": total,
+            "students": students,
+            "faculty_staff": faculty_staff,
+            "outstanding_fines": None,
+        }
     today = _manila_today()
     query = build_patron_query(
         params.q,
@@ -464,9 +751,29 @@ def patron_balance(client, patron_id: int) -> dict:
     return {"status": "ok", "balance": balance}
 
 
-def search_patrons(client, params: PatronSearchParams) -> dict:
+def search_patrons(client, params: PatronSearchParams, db: Session) -> dict:
     validate_search(params)
     categories, libraries = _load_label_maps(client, params)
+    if _has_academic_filter(params):
+        rows = _hydrated_academic_patrons(client, db, params)
+        total = len(rows)
+        start = (params.page - 1) * params.per_page
+        page_rows = rows[start : start + params.per_page]
+        items = [directory_item(row, categories, libraries) for row in page_rows]
+        _attach_academics(db, items)
+        return {
+            "query": params.q,
+            "page": params.page,
+            "per_page": params.per_page,
+            "total": total,
+            "sort": params.sort,
+            "direction": params.direction,
+            "category_id": params.category_id,
+            "library_id": params.library_id,
+            "status": params.status,
+            "has_next": _has_next(total, params.page, params.per_page, len(page_rows)),
+            "items": items,
+        }
     query = build_patron_query(
         params.q,
         category_id=params.category_id,
@@ -489,6 +796,7 @@ def search_patrons(client, params: PatronSearchParams) -> dict:
         raise _UNAVAILABLE from exc
     total = _parse_total(headers)
     items = [directory_item(row, categories, libraries) for row in rows]
+    _attach_academics(db, items)
     return {
         "query": params.q,
         "page": params.page,
@@ -556,6 +864,7 @@ def get_patron_detail(
             details={"sensitive": sensitive},
         )
     )
+    item["academic"] = overlay_for_patron(db, patron_id)
     db.commit()
     return item
 
@@ -700,6 +1009,7 @@ def create_patron_record(
     *,
     user_id,
     sensitive: bool,
+    academic=None,
 ) -> dict:
     _assert_sensitive_write(payload, sensitive, update=False)
     categories, libraries = _load_write_maps(client)
@@ -725,6 +1035,14 @@ def create_patron_record(
             details={"fields": _audit_create_fields(body)},
         )
     )
+    _commit_overlay_after_koha(
+        db,
+        patron_id=int(patron_id),
+        cardnumber=item.get("cardnumber") or row.get("cardnumber"),
+        academic=academic,
+        user_id=user_id,
+        item=item,
+    )
     db.commit()
     return item
 
@@ -737,6 +1055,7 @@ def update_patron_record(
     *,
     user_id,
     sensitive: bool,
+    academic=None,
 ) -> dict:
     _assert_sensitive_write(payload, sensitive, update=True)
     try:
@@ -769,6 +1088,14 @@ def update_patron_record(
             entity_id=str(patron_id),
             details={"fields": changed},
         )
+    )
+    _commit_overlay_after_koha(
+        db,
+        patron_id=patron_id,
+        cardnumber=item.get("cardnumber") or merged.get("cardnumber"),
+        academic=academic,
+        user_id=user_id,
+        item=item,
     )
     db.commit()
     return item

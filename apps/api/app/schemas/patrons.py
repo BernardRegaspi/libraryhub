@@ -10,6 +10,11 @@ class PatronSearchParams(BaseModel):
     per_page: int = 20
     sort: str = "surname"
     direction: str = "asc"
+    academic_level: str | None = None
+    academic_department: str | None = None
+    program_code: str | None = None
+    year_or_grade: str | None = None
+    strand: str | None = None
 
 
 class PatronWrite(BaseModel):

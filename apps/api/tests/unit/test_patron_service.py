@@ -114,7 +114,7 @@ class FakePatronClient:
         return dict(ROW)
 
 
-def test_search_rejects_a_control_character_and_sends_one_page():
+def test_search_rejects_a_control_character_and_sends_one_page(db):
     bad = PatronSearchParams(q="Ada\n")
     try:
         validate_search(bad)
@@ -126,6 +126,7 @@ def test_search_rejects_a_control_character_and_sends_one_page():
     payload = search_patrons(
         client,
         PatronSearchParams(q="Ada", page=2, per_page=20, sort="cardnumber", direction="desc"),
+        db=db,
     )
     assert client.params["_page"] == "2"
     assert client.params["_per_page"] == "20"
@@ -297,7 +298,7 @@ def test_update_overlays_and_a_duplicate_does_not_confirm(db):
     assert db.query(AuditLog).filter_by(action="patrons.update").count() == update_before
 
 
-def test_summary_counts_students_and_faculty_inside_the_current_filters():
+def test_summary_counts_students_and_faculty_inside_the_current_filters(db):
     class SummaryClient:
         def list_patron_categories(self):
             return [
@@ -316,7 +317,7 @@ def test_summary_counts_students_and_faculty_inside_the_current_filters():
                 total = "10"
             return [], {"X-Total-Count": total}
 
-    result = patron_summary(SummaryClient(), PatronSearchParams(q="Ada"))
+    result = patron_summary(SummaryClient(), PatronSearchParams(q="Ada"), db=db)
     assert result["total"] == 10
     assert result["students"] == 4
     assert result["faculty_staff"] == 2

@@ -14,6 +14,7 @@ from app.database.session import get_db_session
 from app.integrations.koha.client import KohaClient
 from app.integrations.koha.exceptions import KohaError, KohaNotFound, KohaTimeoutError
 from app.models.identity import UserSession
+from app.schemas.academic import AcademicWrite
 from app.schemas.auth import CurrentUserOut
 from app.schemas.patrons import PatronSearchParams, PatronWrite
 from app.services.auth import AuthError, assert_csrf
@@ -31,6 +32,18 @@ from app.services.patrons import (
 )
 
 router = APIRouter(prefix="/patrons", tags=["patrons"])
+
+_ACADEMIC_WRITE_KEYS = frozenset(
+    {
+        "educational_level",
+        "department",
+        "course_code",
+        "year_level",
+        "grade_level",
+        "strand",
+        "academic_year",
+    }
+)
 
 _PATRONS_UNAVAILABLE = HTTPException(
     status_code=503,
@@ -103,6 +116,28 @@ def _parse_write(raw: dict) -> PatronWrite:
         ) from exc
 
 
+def _split_academic_write(raw: dict) -> tuple[dict, AcademicWrite | None]:
+    body = dict(raw)
+    academic_raw: dict = {}
+    for key in list(body.keys()):
+        if key in _ACADEMIC_WRITE_KEYS:
+            academic_raw[key] = body.pop(key)
+    if not academic_raw:
+        return body, None
+    try:
+        academic = AcademicWrite.model_validate(academic_raw)
+    except ValidationError as exc:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "code": "validation_error",
+                "message": "That patron record is not valid.",
+                "fields": _validation_fields(exc),
+            },
+        ) from exc
+    return body, academic
+
+
 def _assert_write_csrf(request: Request, session_row: UserSession) -> None:
     try:
         assert_csrf(
@@ -128,10 +163,11 @@ def patrons_search(
         Depends(require_patron_permission("patrons.view")),
     ],
     params: Annotated[PatronSearchParams, Query()],
+    db: Annotated[Session, Depends(get_db_session)],
 ) -> dict:
     client = _koha_client()
     try:
-        return search_patrons(client, params)
+        return search_patrons(client, params, db)
     except PatronError as exc:
         _raise_patron(exc)
     except KohaError as exc:
@@ -159,10 +195,11 @@ def patrons_summary(
         Depends(require_patron_permission("patrons.view")),
     ],
     params: Annotated[PatronSearchParams, Query()],
+    db: Annotated[Session, Depends(get_db_session)],
 ) -> dict:
     client = _koha_client()
     try:
-        return patron_summary(client, params)
+        return patron_summary(client, params, db)
     except PatronError as exc:
         _raise_patron(exc)
     except KohaError as exc:
@@ -263,7 +300,8 @@ def patrons_create(
 ) -> dict:
     payload, session_row = user
     _assert_write_csrf(request, session_row)
-    body = _parse_write(raw)
+    koha_raw, academic = _split_academic_write(raw)
+    body = _parse_write(koha_raw)
     sensitive = "patrons.sensitive.view" in payload.permissions
     client = _koha_client()
     try:
@@ -273,6 +311,7 @@ def patrons_create(
             body,
             user_id=payload.user.id,
             sensitive=sensitive,
+            academic=academic,
         )
     except PatronError as exc:
         _raise_patron(exc)
@@ -294,7 +333,8 @@ def patrons_update(
     parsed_id = _parse_patron_id(patron_id)
     payload, session_row = user
     _assert_write_csrf(request, session_row)
-    body = _parse_write(raw)
+    koha_raw, academic = _split_academic_write(raw)
+    body = _parse_write(koha_raw)
     sensitive = "patrons.sensitive.view" in payload.permissions
     client = _koha_client()
     try:
@@ -305,6 +345,7 @@ def patrons_update(
             body,
             user_id=payload.user.id,
             sensitive=sensitive,
+            academic=academic,
         )
     except PatronError as exc:
         _raise_patron(exc)
