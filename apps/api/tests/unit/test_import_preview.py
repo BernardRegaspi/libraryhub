@@ -545,6 +545,48 @@ def test_missing_student_number_does_not_count_missing_academic(db):
     assert job["counts"]["missing_academic_information"] == 0
 
 
+def test_invalid_rows_same_student_abcom_case_variants_are_duplicate(db):
+    content = (
+        "Student No.,Year Level,Program Code,Program Name\n"
+        "202621671,,ABCOM,Bachelor of Arts in Communication\n"
+        "202621671,,abcom,Bachelor of Arts in Communication\n"
+    ).encode("utf-8")
+    job = create_preview_job(
+        db,
+        client=fake_koha_with_card("202621671", patron_id=17333),
+        dataset="student_academic",
+        educational_level="COLLEGE",
+        academic_year=None,
+        filename="invalid-case-dup.csv",
+        content=content,
+        user_id=None,
+    )
+    db.commit()
+    assert job["counts"]["duplicate"] == 1
+    assert job["counts"]["conflicts"] == 0
+
+
+def test_invalid_rows_empty_program_different_names_are_conflict(db):
+    content = (
+        "Student No.,Year Level,Program Code,Program Name\n"
+        "202621671,1,,Program Alpha\n"
+        "202621671,1,,Program Beta\n"
+    ).encode("utf-8")
+    job = create_preview_job(
+        db,
+        client=fake_koha_with_card("202621671", patron_id=17333),
+        dataset="student_academic",
+        educational_level="COLLEGE",
+        academic_year=None,
+        filename="invalid-name-conflict.csv",
+        content=content,
+        user_id=None,
+    )
+    db.commit()
+    assert job["counts"]["conflicts"] == 2
+    assert job["counts"]["duplicate"] == 0
+
+
 def test_apply_mapping_revalidates(db):
     job = create_preview_job(
         db,

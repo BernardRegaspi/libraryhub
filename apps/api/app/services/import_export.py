@@ -467,33 +467,100 @@ def _academic_signature(preview: dict[str, Any]) -> tuple[Any, ...]:
 
 
 def _mapped_academic_signature(
+    db: Session,
     mapped: dict[str, str],
     *,
     job_level: str,
     job_academic_year: str | None,
 ) -> tuple[Any, ...]:
     level_code = job_level.strip().upper()
+    level = _resolve_level(db, level_code)
+    edu_level = level.code if level is not None else level_code
+
     normalized = normalize_academic_row(mapped, level_code=level_code)
+    mapped_level = normalized.get("educational_level", "").strip()
+    if mapped_level:
+        resolved_level = _resolve_level(db, mapped_level)
+        edu_level = resolved_level.code if resolved_level is not None else mapped_level.upper()
+
     academic_year = job_academic_year
     if normalized.get("academic_year"):
         academic_year = normalized["academic_year"]
-    edu_level = level_code
-    mapped_level = normalized.get("educational_level", "").strip()
-    if mapped_level:
-        edu_level = mapped_level.upper()
-    year_raw = normalized.get("year_level", "")
+
+    effective_level = level
+    if effective_level is None and mapped_level:
+        effective_level = _resolve_level(db, mapped_level)
+
+    department_sig: Any = None
+    course_sig: Any = None
     year_sig: Any = None
-    if year_raw:
-        parsed = _parse_year_level(year_raw)
-        year_sig = parsed if parsed is not None else year_raw.strip()
+    grade_sig: Any = None
+    strand_sig: Any = None
+    course_name_sig: Any = None
+
+    if effective_level is not None and effective_level.code in _DEGREE_LEVEL_CODES:
+        course_raw = normalized.get("course_code", "")
+        year_raw = normalized.get("year_level", "")
+        if year_raw:
+            parsed = _parse_year_level(year_raw)
+            year_sig = parsed if parsed is not None else year_raw.strip()
+
+        program = (
+            _resolve_program(db, level_id=effective_level.id, raw=course_raw) if course_raw else None
+        )
+        if program is not None:
+            course_sig = program.code
+            if program.department_id is not None:
+                department = db.get(AcademicDepartment, program.department_id)
+                if department is not None:
+                    department_sig = department.code
+        elif course_raw:
+            course_sig = course_raw.strip().upper()
+        else:
+            name = normalized.get("course_name", "").strip()
+            course_name_sig = name.casefold() if name else None
+
+        mapped_department = normalized.get("department", "").strip()
+        if mapped_department:
+            resolved_department = _resolve_department(
+                db,
+                level_id=effective_level.id,
+                raw=mapped_department,
+            )
+            if resolved_department is not None:
+                department_sig = resolved_department.code
+
+    elif effective_level is not None and effective_level.code in _SCHOOL_LEVEL_CODES:
+        department_sig = effective_level.code
+        mapped_department = normalized.get("department", "").strip()
+        if mapped_department:
+            resolved_department = _resolve_department(
+                db,
+                level_id=effective_level.id,
+                raw=mapped_department,
+            )
+            if resolved_department is not None:
+                department_sig = resolved_department.code
+
+        grade_raw = normalized.get("grade_level", "")
+        if grade_raw:
+            grade = _resolve_grade(db, level_id=effective_level.id, raw=grade_raw)
+            grade_sig = grade.code if grade is not None else grade_raw.strip().casefold()
+
+        strand_raw = normalized.get("strand", "").strip()
+        if strand_raw:
+            strand = _resolve_strand(db, strand_raw)
+            strand_sig = strand.code if strand is not None else strand_raw.strip().casefold()
+
     return (
         edu_level,
-        normalized.get("department", "").strip() or None,
-        normalized.get("course_code", "").strip() or None,
+        department_sig,
+        course_sig,
         year_sig,
-        normalized.get("grade_level", "").strip() or None,
-        normalized.get("strand", "").strip() or None,
+        grade_sig,
+        strand_sig,
         academic_year,
+        course_name_sig,
     )
 
 
@@ -944,6 +1011,7 @@ def _process_preview(
                 mapped = prepared_by_row[row_number]["mapped"]
                 preview_signatures.append(
                     _mapped_academic_signature(
+                        db,
                         mapped,
                         job_level=job_level,
                         job_academic_year=job_academic_year,
