@@ -93,6 +93,13 @@ const MAX_UPLOAD_BYTES = 5 * 1024 * 1024;
 const HISTORY_JOBS_PER_PAGE = 25;
 const PREVIEW_ROWS_PER_PAGE = 50;
 
+const PREVIEW_ERROR_COLUMN_TABS = new Set([
+  "invalid",
+  "unmatched",
+  "duplicate",
+  "conflict",
+]);
+
 const PAGE_DESCRIPTION =
   "Import academic catalog data and student overlays from CSV or XLSX files, or export ULMS-owned datasets. Koha stays the patron authority; imports match student numbers to card numbers.";
 
@@ -383,12 +390,7 @@ export function ImportExportDesk({ permissions }: ImportExportDeskProps) {
 
   const mappingFields = MAPPING_FIELDS[dataset];
 
-  const previewShowsErrorColumns = useMemo(() => {
-    if (previewTab === "invalid" || previewTab === "unmatched") {
-      return true;
-    }
-    return previewRows.some((row) => row.errors.length > 0);
-  }, [previewRows, previewTab]);
+  const previewShowsErrorColumns = PREVIEW_ERROR_COLUMN_TABS.has(previewTab);
 
   useEffect(() => {
     setPreviewPage(1);
@@ -414,21 +416,12 @@ export function ImportExportDesk({ permissions }: ImportExportDeskProps) {
   const previewTableEntries = useMemo(() => {
     if (previewShowsErrorColumns) {
       return previewRows.flatMap((row) =>
-        row.errors.length > 0
-          ? row.errors.map((error, index) => ({
-              kind: "error" as const,
-              row,
-              error,
-              key: `${row.row_number}-${index}`,
-            }))
-          : [
-              {
-                kind: "error" as const,
-                row,
-                error: null as PreviewRowError | null,
-                key: String(row.row_number),
-              },
-            ],
+        row.errors.map((error, index) => ({
+          kind: "error" as const,
+          row,
+          error,
+          key: `${row.row_number}-${index}`,
+        })),
       );
     }
     return previewRows.map((row) => ({
@@ -1235,14 +1228,13 @@ function PreviewErrorRow({
   error,
 }: {
   row: PreviewTabRow;
-  error: PreviewRowError | null;
+  error: PreviewRowError;
 }) {
-  const sourceFile = error?.source_file ?? row.errors[0]?.source_file ?? "none";
-  const rowNumber = error?.row_number ?? row.row_number;
-  const studentId =
-    error?.student_id ?? row.student_id ?? row.errors[0]?.student_id ?? "none";
-  const field = error?.field ?? "none";
-  const reason = error?.reason ?? "No error detail";
+  const sourceFile = error.source_file || "none";
+  const rowNumber = error.row_number ?? row.row_number;
+  const studentId = error.student_id || row.student_id || "none";
+  const field = error.field || "none";
+  const reason = error.reason;
   return (
     <TableRow>
       <TableCell className="max-w-[8rem] truncate text-xs">{sourceFile}</TableCell>
