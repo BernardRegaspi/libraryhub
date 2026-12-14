@@ -2,6 +2,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { HugeiconsIcon } from "@hugeicons/react";
 import {
   ArrowReloadHorizontalIcon,
@@ -38,12 +39,21 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { StudentAcademicExportFilters } from "@/components/import-export/student-academic-export-filters";
 import { fetchApi } from "@/lib/api";
+import type { AcademicOptionsResponse } from "@/lib/academic/types";
 import {
   downloadAcademicExport,
   downloadImportErrorReport,
   downloadImportTemplate,
 } from "@/lib/import-export/downloads";
+import {
+  buildAcademicOptionsQueryFromExportFilters,
+  buildExportRequestFilters,
+  EMPTY_STUDENT_EXPORT_FILTERS,
+  type StudentExportFilterState,
+} from "@/lib/import-export/export-filters";
+import type { PatronOptionsResponse } from "@/lib/patrons/types";
 import {
   IMPORT_STEP_LABELS,
   IMPORT_STEP_ORDER,
@@ -128,6 +138,26 @@ export function ImportExportDesk({ permissions }: ImportExportDeskProps) {
   const [selectedHistoryId, setSelectedHistoryId] = useState<string | null>(null);
   const [historyDetail, setHistoryDetail] = useState<ImportJobDetail | null>(null);
   const [historyDetailLoading, setHistoryDetailLoading] = useState(false);
+  const [exportFilters, setExportFilters] =
+    useState<StudentExportFilterState>(EMPTY_STUDENT_EXPORT_FILTERS);
+
+  const patronOptionsQuery = useQuery({
+    queryKey: ["patrons", "options"],
+    queryFn: () => fetchApi<PatronOptionsResponse>("/patrons/options"),
+  });
+
+  const exportAcademicOptionsQueryString = buildAcademicOptionsQueryFromExportFilters(
+    exportFilters,
+  );
+  const exportAcademicOptionsQuery = useQuery({
+    queryKey: ["academic", "options", "export", exportAcademicOptionsQueryString],
+    queryFn: () =>
+      fetchApi<AcademicOptionsResponse>(
+        exportAcademicOptionsQueryString
+          ? `/academic/options?${exportAcademicOptionsQueryString}`
+          : "/academic/options",
+      ),
+  });
 
   const visibleSteps = useMemo(
     () => IMPORT_STEP_ORDER.filter((step) => step !== "completed"),
@@ -719,15 +749,23 @@ export function ImportExportDesk({ permissions }: ImportExportDeskProps) {
               <h2 className="font-display text-xl font-semibold">Export data</h2>
             </div>
             <p className="mt-2 text-sm text-muted-foreground">
-              CSV and XLSX exports use UTF-8 with BOM. Student academic exports accept patron
-              directory filters when you run them from a future filter panel; this desk exports
-              the full dataset.
+              CSV and XLSX exports use UTF-8 with BOM. Academic catalog datasets export in full.
+              Student academic exports honor the filters below.
             </p>
             {!canExport ? (
               <p className="mt-2 text-sm text-muted-foreground">
                 Export requires Library Administrator access.
               </p>
             ) : null}
+            <StudentAcademicExportFilters
+              state={exportFilters}
+              onChange={setExportFilters}
+              disabled={!canExport}
+              patronOptions={patronOptionsQuery.data}
+              patronOptionsError={patronOptionsQuery.isError}
+              academicOptions={exportAcademicOptionsQuery.data}
+              academicOptionsError={exportAcademicOptionsQuery.isError}
+            />
             <ul className="mt-4 divide-y rounded-lg border">
               {DATASET_OPTIONS.map((option) => (
                 <li
@@ -752,6 +790,10 @@ export function ImportExportDesk({ permissions }: ImportExportDeskProps) {
                           void downloadAcademicExport({
                             dataset: option.id,
                             format,
+                            filters:
+                              option.id === "student_academic"
+                                ? buildExportRequestFilters(exportFilters)
+                                : undefined,
                           })
                             .then((count) => {
                               toast.success(
