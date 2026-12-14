@@ -35,6 +35,7 @@ import {
   type PatronSearchState,
 } from "@/lib/patrons/search-params";
 import { PatronFormDialog } from "@/components/patrons/patron-form-dialog";
+import { PATRON_CLEAR_ALL_FILTERS_LABEL } from "@/lib/patrons/directory-ui";
 import { PatronKpis } from "@/components/patrons/patron-kpis";
 import type {
   PatronDetail,
@@ -613,7 +614,7 @@ export function PatronDirectory({
                 className="h-9"
                 onClick={resetFilters}
               >
-                Reset
+                {PATRON_CLEAR_ALL_FILTERS_LABEL}
               </Button>
             </div>
           </div>

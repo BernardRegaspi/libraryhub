@@ -1,0 +1,1 @@
+export const PATRON_CLEAR_ALL_FILTERS_LABEL = "Clear all filters";

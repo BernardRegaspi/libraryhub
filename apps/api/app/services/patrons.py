@@ -57,11 +57,13 @@ class PatronError(Exception):
         code: str,
         message: str,
         fields: list[dict] | None = None,
+        patron_id: int | None = None,
     ) -> None:
         self.status_code = status_code
         self.code = code
         self.message = message
         self.fields = fields
+        self.patron_id = patron_id
         super().__init__(message)
 
 
@@ -576,8 +578,13 @@ def _hydrated_academic_patrons(client, db: Session, params: PatronSearchParams) 
     return rows
 
 
-def _raise_academic_error(exc: AcademicError) -> None:
-    raise PatronError(exc.status_code, exc.code, exc.message) from exc
+def _raise_academic_error(exc: AcademicError, *, patron_id: int) -> None:
+    raise PatronError(
+        exc.status_code,
+        exc.code,
+        exc.message,
+        patron_id=patron_id,
+    ) from exc
 
 
 def _commit_overlay_after_koha(
@@ -598,6 +605,7 @@ def _commit_overlay_after_koha(
             422,
             "invalid_academic",
             "That academic selection is not valid.",
+            patron_id=patron_id,
         )
     try:
         item["academic"] = save_overlay(
@@ -609,7 +617,7 @@ def _commit_overlay_after_koha(
         )
     except AcademicError as exc:
         db.commit()
-        _raise_academic_error(exc)
+        _raise_academic_error(exc, patron_id=patron_id)
 
 
 def _patron_total(client, query: dict | None) -> int | None:

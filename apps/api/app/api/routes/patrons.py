@@ -73,6 +73,8 @@ def _raise_patron(exc: PatronError) -> None:
     detail: dict = {"code": exc.code, "message": exc.message}
     if exc.fields:
         detail["fields"] = exc.fields
+    if exc.patron_id is not None:
+        detail["patron_id"] = exc.patron_id
     raise HTTPException(status_code=exc.status_code, detail=detail) from exc
 
 

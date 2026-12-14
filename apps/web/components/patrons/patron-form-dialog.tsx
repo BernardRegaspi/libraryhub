@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { Button } from "@/components/ui/button";
@@ -21,12 +21,18 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
-import { ApiError, fetchApi } from "@/lib/api";
+import { ApiError, fetchApi, type ApiErrorDetail } from "@/lib/api";
 import { clearDependentAcademicFilters } from "@/lib/academic/dependent-filters";
+import {
+  hasAcademicInput,
+  validateAcademicForSubmit,
+  type AcademicFormSlice,
+} from "@/lib/academic/form-validation";
 import {
   PROGRAM_LEVEL_CODES,
   type AcademicOptionsResponse,
 } from "@/lib/academic/types";
+import { resolvePatronIdAfterFailedCreate } from "@/lib/patrons/resolve-patron-after-create";
 import type {
   PatronDetail,
   PatronOptionsResponse,
@@ -94,15 +100,7 @@ type FormFields = {
   staff_notes: string;
 };
 
-type AcademicFormFields = {
-  educational_level: string;
-  department: string;
-  course_code: string;
-  year_level: string;
-  grade_level: string;
-  strand: string;
-  academic_year: string;
-};
+type AcademicFormFields = AcademicFormSlice;
 
 const EMPTY_ACADEMIC: AcademicFormFields = {
   educational_level: "",
@@ -179,18 +177,6 @@ function mergeAcademicClears(
     grade_level: "",
     strand: cleared.strand,
   };
-}
-
-function hasAcademicInput(academic: AcademicFormFields): boolean {
-  return (
-    academic.educational_level !== "" ||
-    academic.department !== "" ||
-    academic.course_code !== "" ||
-    academic.year_level !== "" ||
-    academic.grade_level !== "" ||
-    academic.strand !== "" ||
-    academic.academic_year !== ""
-  );
 }
 
 function buildAcademicOptionsQuery(academic: AcademicFormFields): string {
@@ -346,19 +332,43 @@ export function PatronFormDialog({
   onOpenChange,
   mode,
   patronId,
+  initial,
   ...rest
 }: PatronFormDialogProps) {
+  const [promotedEdit, setPromotedEdit] = useState<{
+    patronId: number;
+    initial: PatronDetail;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!open) {
+      setPromotedEdit(null);
+    }
+  }, [open]);
+
+  const effectiveMode = promotedEdit ? "edit" : mode;
+  const effectivePatronId = promotedEdit?.patronId ?? patronId;
+  const effectiveInitial = promotedEdit?.initial ?? initial;
   const sessionKey =
-    mode === "edit" && patronId != null ? `edit-${patronId}` : "create";
+    effectiveMode === "edit" && effectivePatronId != null
+      ? `edit-${effectivePatronId}`
+      : "create";
+
+  async function promoteToEdit(nextPatronId: number) {
+    const detail = await fetchApi<PatronDetail>(`/patrons/${nextPatronId}`);
+    setPromotedEdit({ patronId: nextPatronId, initial: detail });
+  }
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       {open ? (
         <PatronFormDialogContent
           key={sessionKey}
-          mode={mode}
-          patronId={patronId}
+          mode={effectiveMode}
+          patronId={effectivePatronId}
+          initial={effectiveInitial}
           onOpenChange={onOpenChange}
+          onPromoteToEdit={promoteToEdit}
           {...rest}
         />
       ) : null}
@@ -373,7 +383,10 @@ function PatronFormDialogContent({
   canUpdate,
   canSensitive,
   onOpenChange,
-}: Omit<PatronFormDialogProps, "open">) {
+  onPromoteToEdit,
+}: Omit<PatronFormDialogProps, "open"> & {
+  onPromoteToEdit: (patronId: number) => Promise<void>;
+}) {
   const queryClient = useQueryClient();
   const [fields, setFields] = useState(() => formFromPatron(initial));
   const [academic, setAcademic] = useState(() => academicFromPatron(initial));
@@ -437,11 +450,35 @@ function PatronFormDialogContent({
     });
   }
 
+  async function handleAcademicErrorAfterKohaWrite(detail: ApiErrorDetail | undefined) {
+    await queryClient.invalidateQueries({ queryKey: ["patrons"] });
+    if (mode !== "create") {
+      return;
+    }
+    const nextPatronId = await resolvePatronIdAfterFailedCreate(
+      detail,
+      fields.cardnumber,
+    );
+    if (nextPatronId != null) {
+      await onPromoteToEdit(nextPatronId);
+    }
+  }
+
   async function runSubmit(confirmDuplicate: boolean) {
     setSubmitting(true);
     setTopMessage(null);
     if (!confirmDuplicate) {
       setFieldErrors({});
+    }
+    if (canUpdate) {
+      const academicErrors = validateAcademicForSubmit(academic);
+      if (Object.keys(academicErrors).length > 0) {
+        setFieldErrors(academicErrors);
+        setTopMessage("Complete the academic fields or clear them before saving.");
+        setConfirming(false);
+        setSubmitting(false);
+        return;
+      }
     }
     try {
       const body = buildWritePayload(
@@ -486,9 +523,13 @@ function PatronFormDialogContent({
           setTopMessage(error.detail?.message ?? error.message);
           setFieldErrors(fieldErrorsFromDetail(error.detail));
           setConfirming(false);
+          if (code === "invalid_academic") {
+            await handleAcademicErrorAfterKohaWrite(error.detail);
+          }
         } else if (code === "academic_conflict") {
           setTopMessage(error.detail?.message ?? error.message);
           setConfirming(false);
+          await handleAcademicErrorAfterKohaWrite(error.detail);
         } else {
           setTopMessage(error.detail?.message ?? error.message);
           setConfirming(false);
