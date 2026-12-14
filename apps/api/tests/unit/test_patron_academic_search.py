@@ -5,7 +5,12 @@ from app.models.academic import PatronAcademicRecord
 from app.schemas.academic import AcademicWrite
 from app.schemas.patrons import PatronSearchParams
 from app.services.patron_academics import save_overlay
-from app.services.patrons import PatronError, patron_summary, search_patrons
+from app.services.patrons import (
+    PatronError,
+    _row_matches_patron_query,
+    patron_summary,
+    search_patrons,
+)
 
 ROW_BSN = {
     "patron_id": 901,
@@ -72,15 +77,22 @@ class HydrateClient:
             listed = [dict(row) for row in self.rows.values()]
         else:
             query = json.loads(q_raw)
-            patron_ids = _query_patron_ids(query)
-            if patron_ids is None:
-                listed = [dict(row) for row in self.rows.values()]
-            else:
-                listed = [
-                    dict(self.rows[patron_id])
-                    for patron_id in patron_ids
-                    if patron_id in self.rows
-                ]
+            listed = [
+                dict(row)
+                for row in self.rows.values()
+                if _row_matches_patron_query(row, query, "2026-12-14")
+            ]
+        order_by = params.get("_order_by") or "surname"
+        reverse = str(order_by).startswith("-")
+        sort_field = str(order_by)[1:] if reverse else str(order_by)
+        listed.sort(
+            key=lambda row: (
+                row.get(sort_field) is None,
+                str(row.get(sort_field) or "").casefold(),
+            ),
+            reverse=reverse,
+        )
+        total = len(listed)
         per_page = params.get("_per_page")
         page = params.get("_page")
         if per_page is not None:
@@ -88,7 +100,7 @@ class HydrateClient:
             index = int(page or "1")
             start = (index - 1) * size
             listed = listed[start : start + size]
-        return listed, {"X-Total-Count": str(len(listed))}
+        return listed, {"X-Total-Count": str(total)}
 
     def list_patron_categories(self):
         return [{"patron_category_id": "ST", "name": "Student"}]
@@ -138,6 +150,28 @@ def _seed_bsn_and_abcom(db):
         user_id=None,
     )
     db.commit()
+
+
+def test_academic_filter_page_one_returns_surname_first_match(db):
+    _seed_bsn_and_abcom(db)
+    _seed_extra_bsn(db, 903, "S-903")
+    _seed_extra_bsn(db, 904, "S-904")
+    db.commit()
+    client = HydrateClient(
+        {
+            901: {**ROW_BSN, "surname": "Tan"},
+            902: ROW_ABCOM,
+            903: {**ROW_BSN, "patron_id": 903, "cardnumber": "S-903", "surname": "Cruz"},
+            904: {**ROW_BSN, "patron_id": 904, "cardnumber": "S-904", "surname": "Lopez"},
+        }
+    )
+    result = search_patrons(
+        client,
+        PatronSearchParams(program_code="BSN", page=1, per_page=1),
+        db=db,
+    )
+    assert result["items"][0]["patron_id"] == 903
+    assert result["items"][0]["surname"] == "Cruz"
 
 
 def test_academic_filter_pages_hydrated_matches(db):
@@ -227,12 +261,98 @@ def test_bsn_page_does_not_hydrate_every_matching_overlay_patron(db):
     assert len(result["items"]) == 1
     hydrated = _listed_patron_ids(client.list_calls)
     assert 902 not in hydrated
-    assert len(hydrated) < 3
-    assert len(hydrated) <= 1
     requested_rows = 0
     for call in client.list_calls:
         requested_rows += int(call.get("_per_page") or 0)
     assert requested_rows <= 1
+    assert requested_rows < 3
+
+
+def test_academic_filter_omits_missing_koha_patrons_from_items_and_total(db):
+    _seed_bsn_and_abcom(db)
+    _seed_extra_bsn(db, 903, "S-903")
+    _seed_extra_bsn(db, 904, "S-904")
+    db.commit()
+    client = HydrateClient(
+        {
+            901: ROW_BSN,
+            902: ROW_ABCOM,
+            903: {**ROW_BSN, "patron_id": 903, "cardnumber": "S-903", "surname": "Santos"},
+        }
+    )
+    result = search_patrons(
+        client,
+        PatronSearchParams(program_code="BSN", page=1, per_page=20),
+        db=db,
+    )
+    patron_ids = [item["patron_id"] for item in result["items"]]
+    assert 904 not in patron_ids
+    assert result["total"] == 2
+    assert set(patron_ids) == {901, 903}
+
+
+def test_academic_filter_extra_koha_filters_change_total_and_page(db):
+    _seed_bsn_and_abcom(db)
+    _seed_extra_bsn(db, 903, "S-903")
+    db.commit()
+    client = HydrateClient(
+        {
+            901: ROW_BSN,
+            902: ROW_ABCOM,
+            903: {
+                **ROW_BSN,
+                "patron_id": 903,
+                "cardnumber": "S-903",
+                "surname": "Santos",
+                "library_id": "LAW",
+            },
+        }
+    )
+    client.library_names = lambda: {"CPL": "College Library", "LAW": "Law Library"}
+    unfiltered = search_patrons(
+        client,
+        PatronSearchParams(program_code="BSN", page=1, per_page=1),
+        db=db,
+    )
+    filtered_client = HydrateClient(client.rows)
+    filtered_client.library_names = lambda: {
+        "CPL": "College Library",
+        "LAW": "Law Library",
+    }
+    filtered = search_patrons(
+        filtered_client,
+        PatronSearchParams(
+            program_code="BSN",
+            library_id="LAW",
+            page=1,
+            per_page=1,
+        ),
+        db=db,
+    )
+    assert unfiltered["total"] == 2
+    assert filtered["total"] == 1
+    assert filtered["items"][0]["patron_id"] == 903
+    query = json.loads(filtered_client.list_calls[0]["q"])
+    assert _query_patron_ids(query) == {901, 903}
+    assert "LAW" in json.dumps(query)
+
+
+def test_academic_summary_does_not_hydrate_every_matching_overlay_patron(db):
+    _seed_bsn_and_abcom(db)
+    _seed_extra_bsn(db, 903, "S-903")
+    _seed_extra_bsn(db, 904, "S-904")
+    db.commit()
+    client = HydrateClient(_three_bsn_rows())
+    result = patron_summary(
+        client,
+        PatronSearchParams(program_code="BSN"),
+        db=db,
+    )
+    assert result["total"] == 3
+    requested_rows = 0
+    for call in client.list_calls:
+        requested_rows += int(call.get("_per_page") or 0)
+    assert requested_rows < 3
 
 
 def test_academic_filter_hydrates_via_list_when_get_patron_embed_fails(db):
@@ -352,15 +472,22 @@ def test_academic_summary_total_matches_filtered_directory_total(db):
     _seed_extra_bsn(db, 903, "S-903")
     _seed_extra_bsn(db, 904, "S-904")
     db.commit()
-    client = HydrateClient(_three_bsn_rows())
-    params = PatronSearchParams(program_code="BSN", page=1, per_page=1)
-    directory = search_patrons(client, params, db=db)
+    rows = {
+        901: ROW_BSN,
+        902: ROW_ABCOM,
+        903: {**ROW_BSN, "patron_id": 903, "cardnumber": "S-903", "surname": "Santos"},
+    }
+    directory = search_patrons(
+        HydrateClient(rows),
+        PatronSearchParams(program_code="BSN", page=1, per_page=1),
+        db=db,
+    )
     summary = patron_summary(
-        HydrateClient(_three_bsn_rows()),
+        HydrateClient(rows),
         PatronSearchParams(program_code="BSN"),
         db=db,
     )
-    assert directory["total"] == 3
+    assert directory["total"] == 2
     assert summary["total"] == directory["total"]
 
 

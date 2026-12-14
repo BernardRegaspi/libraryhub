@@ -550,29 +550,6 @@ def _patron_id_query(patron_ids: list[int]) -> dict:
     return {"-or": [{"patron_id": patron_id} for patron_id in patron_ids]}
 
 
-def _patron_rows_from_list(client, patron_ids: list[int]) -> list[dict]:
-    rows: list[dict] = []
-    for start in range(0, len(patron_ids), _ACADEMIC_LIST_CHUNK):
-        chunk = patron_ids[start : start + _ACADEMIC_LIST_CHUNK]
-        koha_params = {
-            "q": json.dumps(_patron_id_query(chunk)),
-            "_page": "1",
-            "_per_page": str(len(chunk)),
-        }
-        listed, _headers = client.list_patrons(koha_params)
-        by_id: dict[int, dict] = {}
-        for row in listed:
-            row_id = row.get("patron_id")
-            if row_id is None:
-                continue
-            by_id[int(row_id)] = row
-        for patron_id in chunk:
-            row = by_id.get(patron_id)
-            if row is not None:
-                rows.append(row)
-    return rows
-
-
 def _academic_match_ids(db: Session, params: PatronSearchParams) -> list[int]:
     _validate_academic_search_catalog(db, params)
     return matching_patron_ids(
@@ -585,51 +562,141 @@ def _academic_match_ids(db: Session, params: PatronSearchParams) -> list[int]:
     )
 
 
-def _koha_directory_query(params: PatronSearchParams) -> dict | None:
+def _academic_id_set_query(patron_ids: list[int], directory_query: dict | None) -> dict:
+    id_query = _patron_id_query(patron_ids)
+    if directory_query is None:
+        return id_query
+    return {"-and": [id_query, directory_query]}
+
+
+def _academic_directory_query(
+    params: PatronSearchParams,
+    *,
+    category_id: str | None = None,
+) -> dict | None:
     return build_patron_query(
         params.q,
-        category_id=params.category_id,
+        category_id=params.category_id if category_id is None else category_id,
         library_id=params.library_id,
         status=params.status,
         today=_manila_today(),
     )
 
 
-def _list_academic_patron_rows(client, patron_ids: list[int]) -> list[dict]:
+def _list_academic_id_set(
+    client,
+    patron_ids: list[int],
+    params: PatronSearchParams,
+    *,
+    page: int,
+    per_page: int,
+    category_id: str | None = None,
+) -> tuple[list[dict], int | None]:
+    if not patron_ids:
+        return [], 0
+    koha_params: dict[str, str] = {
+        "q": json.dumps(
+            _academic_id_set_query(
+                patron_ids,
+                _academic_directory_query(params, category_id=category_id),
+            )
+        ),
+        "_page": str(page),
+        "_per_page": str(per_page),
+        "_order_by": patron_order_by(params.sort, params.direction),
+    }
     try:
-        return _patron_rows_from_list(client, patron_ids)
+        rows, headers = client.list_patrons(koha_params)
     except KohaTimeoutError as exc:
         raise _TIMEOUT from exc
     except KohaError as exc:
         raise _UNAVAILABLE from exc
+    return rows, _parse_total(headers)
 
 
-def _hydrated_academic_patrons(client, db: Session, params: PatronSearchParams) -> list[dict]:
-    patron_ids = _academic_match_ids(db, params)
-    rows = _list_academic_patron_rows(client, patron_ids)
-    query = _koha_directory_query(params)
-    if query is not None:
-        today = _manila_today()
-        rows = [row for row in rows if _row_matches_patron_query(row, query, today)]
-    _sort_patron_rows(rows, params.sort, params.direction)
-    return rows
+def _academic_filtered_total(
+    client,
+    patron_ids: list[int],
+    params: PatronSearchParams,
+    *,
+    category_id: str | None = None,
+) -> int | None:
+    if not patron_ids:
+        return 0
+    if len(patron_ids) <= _ACADEMIC_LIST_CHUNK:
+        _rows, total = _list_academic_id_set(
+            client,
+            patron_ids,
+            params,
+            page=1,
+            per_page=1,
+            category_id=category_id,
+        )
+        return total
+    total = 0
+    for start in range(0, len(patron_ids), _ACADEMIC_LIST_CHUNK):
+        chunk = patron_ids[start : start + _ACADEMIC_LIST_CHUNK]
+        _rows, chunk_total = _list_academic_id_set(
+            client,
+            chunk,
+            params,
+            page=1,
+            per_page=1,
+            category_id=category_id,
+        )
+        if chunk_total is None:
+            return None
+        total += chunk_total
+    return total
 
 
 def _academic_directory_page(
     client,
     db: Session,
     params: PatronSearchParams,
-) -> tuple[list[dict], int]:
-    query = _koha_directory_query(params)
-    start = (params.page - 1) * params.per_page
-    if query is None:
-        patron_ids = _academic_match_ids(db, params)
-        page_ids = patron_ids[start : start + params.per_page]
-        rows = _list_academic_patron_rows(client, page_ids)
-        _sort_patron_rows(rows, params.sort, params.direction)
-        return rows, len(patron_ids)
-    rows = _hydrated_academic_patrons(client, db, params)
-    return rows[start : start + params.per_page], len(rows)
+) -> tuple[list[dict], int | None]:
+    patron_ids = _academic_match_ids(db, params)
+    if not patron_ids:
+        return [], 0
+    if len(patron_ids) <= _ACADEMIC_LIST_CHUNK:
+        return _list_academic_id_set(
+            client,
+            patron_ids,
+            params,
+            page=params.page,
+            per_page=params.per_page,
+        )
+    needed = params.page * params.per_page
+    fetch_size = min(_ACADEMIC_LIST_CHUNK, needed)
+    merged: list[dict] = []
+    total = 0
+    missing_total = False
+    for start in range(0, len(patron_ids), _ACADEMIC_LIST_CHUNK):
+        chunk = patron_ids[start : start + _ACADEMIC_LIST_CHUNK]
+        collected: list[dict] = []
+        chunk_page = 1
+        chunk_total: int | None = None
+        while len(collected) < needed:
+            rows, chunk_total = _list_academic_id_set(
+                client,
+                chunk,
+                params,
+                page=chunk_page,
+                per_page=fetch_size,
+            )
+            collected.extend(rows)
+            if len(rows) < fetch_size:
+                break
+            chunk_page += 1
+        merged.extend(collected[:needed])
+        if chunk_total is None:
+            missing_total = True
+        else:
+            total += chunk_total
+    _sort_patron_rows(merged, params.sort, params.direction)
+    page_start = (params.page - 1) * params.per_page
+    page_rows = merged[page_start : page_start + params.per_page]
+    return page_rows, None if missing_total else total
 
 
 def _raise_academic_error(exc: AcademicError, *, patron_id: int) -> None:
@@ -730,21 +797,15 @@ def _sum_category_role(
 def patron_summary(client, params: PatronSearchParams, db: Session) -> dict:
     validate_search(params)
     if _has_academic_filter(params):
-        query = _koha_directory_query(params)
-        if query is None:
-            patron_ids = _academic_match_ids(db, params)
-            total = len(patron_ids)
-            rows = _list_academic_patron_rows(client, patron_ids)
-        else:
-            rows = _hydrated_academic_patrons(client, db, params)
-            total = len(rows)
+        patron_ids = _academic_match_ids(db, params)
+        total = _academic_filtered_total(client, patron_ids, params)
         students: int | None = None
         faculty_staff: int | None = None
         try:
             categories = client.list_patron_categories()
         except KohaError:
             categories = None
-        if categories is not None:
+        if categories is not None and total is not None:
             roles = {
                 str(row["patron_category_id"]): role
                 for row in categories
@@ -759,12 +820,23 @@ def patron_summary(client, params: PatronSearchParams, db: Session) -> dict:
             else:
                 students = 0
                 faculty_staff = 0
-                for row in rows:
-                    role = roles.get(str(row.get("category_id")))
+                for category_id, role in roles.items():
+                    if role not in ("student", "faculty_staff"):
+                        continue
+                    count = _academic_filtered_total(
+                        client,
+                        patron_ids,
+                        params,
+                        category_id=category_id,
+                    )
+                    if count is None:
+                        students = None
+                        faculty_staff = None
+                        break
                     if role == "student":
-                        students += 1
-                    elif role == "faculty_staff":
-                        faculty_staff += 1
+                        students += count
+                    else:
+                        faculty_staff += count
         return {
             "total": total,
             "students": students,
