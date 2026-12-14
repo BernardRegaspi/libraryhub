@@ -1387,11 +1387,18 @@ def _confirm_structure_row(db: Session, preview: dict[str, Any]) -> None:
                 )
             )
 
+    if "year_level" in preview and "course_code" not in preview:
+        raise _import_not_ready()
+
     if "course_code" in preview and "year_level" in preview:
         program = _resolve_program(db, level_id=level.id, raw=preview["course_code"])
         if program is None:
             raise _import_not_ready()
-        year_value = _parse_year_level(preview["year_level"])
+        normalized_year = normalize_academic_row(
+            {"year_level": preview["year_level"]},
+            level_code=level.code,
+        )["year_level"]
+        year_value = _parse_year_level(normalized_year)
         if year_value is None:
             raise _import_not_ready()
         exists = (
@@ -1495,6 +1502,11 @@ def confirm_job(
         )
         db.flush()
     except ImportExportError:
+        db.rollback()
+        job = db.get(DataTransferJob, job_id)
+        if job is not None:
+            job.status = "failed"
+            db.commit()
         raise
     except Exception:
         db.rollback()

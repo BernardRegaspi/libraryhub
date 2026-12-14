@@ -59,6 +59,21 @@ STRUCTURE_YEAR_CSV = (
     "COLLEGE,ABCOM,6\n"
 ).encode("utf-8")
 
+STRUCTURE_YEAR_LABEL_CSV = (
+    "educational_level,course_code,year_level\n"
+    "COLLEGE,ABCOM,Year 1\n"
+).encode("utf-8")
+
+STRUCTURE_YEAR_ONLY_CSV = (
+    "educational_level,year_level\n"
+    "COLLEGE,6\n"
+).encode("utf-8")
+
+STRUCTURE_UNKNOWN_PROGRAM_CSV = (
+    "educational_level,course_code,year_level\n"
+    "COLLEGE,NOTAREAL,1\n"
+).encode("utf-8")
+
 
 def fake_koha_with_card(cardnumber: str, *, patron_id: int) -> FakeKoha:
     return FakeKoha(
@@ -252,6 +267,103 @@ def test_confirm_academic_structure_preview_writes_stored_year_level(db):
         )
     ).scalar_one()
     assert after == 1
+
+
+def test_confirm_academic_structure_preview_normalizes_year_one_label(db):
+    db.execute(
+        text(
+            """
+            DELETE FROM libraryhub.academic_program_years y
+            USING libraryhub.academic_programs p
+            WHERE y.program_id = p.id AND p.code = 'ABCOM' AND y.year_level = 1
+            """
+        )
+    )
+    db.flush()
+    before = db.execute(
+        text(
+            """
+            SELECT count(*)
+            FROM libraryhub.academic_program_years y
+            JOIN libraryhub.academic_programs p ON p.id = y.program_id
+            WHERE p.code = 'ABCOM' AND y.year_level = 1
+            """
+        )
+    ).scalar_one()
+    assert before == 0
+    job = create_preview_job(
+        db,
+        client=FakeKoha(),
+        dataset="academic_structure",
+        educational_level=None,
+        academic_year=None,
+        filename="structure.csv",
+        content=STRUCTURE_YEAR_LABEL_CSV,
+        user_id=None,
+    )
+    valid_tab = next(tab for tab in job["tabs"] if tab["key"] == "valid")
+    assert valid_tab["rows"][0]["preview"]["year_level"] == "Year 1"
+    confirm_job(db, uuid.UUID(job["id"]), user_id=admin_id)
+    db.commit()
+    after = db.execute(
+        text(
+            """
+            SELECT count(*)
+            FROM libraryhub.academic_program_years y
+            JOIN libraryhub.academic_programs p ON p.id = y.program_id
+            WHERE p.code = 'ABCOM' AND y.year_level = 1
+            """
+        )
+    ).scalar_one()
+    assert after == 1
+
+
+def test_confirm_academic_structure_year_only_row_fails_without_false_success(db):
+    job = create_preview_job(
+        db,
+        client=FakeKoha(),
+        dataset="academic_structure",
+        educational_level=None,
+        academic_year=None,
+        filename="structure.csv",
+        content=STRUCTURE_YEAR_ONLY_CSV,
+        user_id=None,
+    )
+    job_id = uuid.UUID(job["id"])
+    db.commit()
+    with pytest.raises(ImportExportError) as exc:
+        confirm_job(db, job_id, user_id=admin_id)
+    assert exc.value.code == "import_not_ready"
+    db.rollback()
+    refreshed = db.get(DataTransferJob, job_id)
+    assert refreshed is not None
+    assert refreshed.status == "failed"
+    assert refreshed.status != "completed"
+
+
+def test_confirm_academic_structure_unwritable_row_leaves_job_failed(db):
+    job = create_preview_job(
+        db,
+        client=FakeKoha(),
+        dataset="academic_structure",
+        educational_level=None,
+        academic_year=None,
+        filename="structure.csv",
+        content=STRUCTURE_UNKNOWN_PROGRAM_CSV,
+        user_id=None,
+    )
+    job_id = uuid.UUID(job["id"])
+    valid_tab = next(tab for tab in job["tabs"] if tab["key"] == "valid")
+    assert valid_tab["rows"]
+    db.commit()
+    with pytest.raises(ImportExportError) as exc:
+        confirm_job(db, job_id, user_id=admin_id)
+    assert exc.value.code == "import_not_ready"
+    db.rollback()
+    refreshed = db.get(DataTransferJob, job_id)
+    assert refreshed is not None
+    assert refreshed.status == "failed"
+    assert refreshed.status != "preview"
 
 
 def test_confirm_audit_details_include_completed_status(db):
