@@ -329,6 +329,77 @@ def test_export_unknown_status_returns_invalid_search(auth_client, db, monkeypat
     assert response.json()["detail"]["code"] == "invalid_search"
 
 
+def test_export_unknown_academic_department_returns_invalid_search(
+    auth_client, db, monkeypatch
+):
+    _patch_koha(monkeypatch, _koha_export_handler)
+    _login(auth_client, db, username="imp-export-bad-dept", role_name="Library Administrator")
+    response = auth_client.post(
+        "/api/v1/import-export/exports",
+        json={
+            "dataset": "student_academic",
+            "format": "csv",
+            "filters": {"academic_department": "NOTADEPT"},
+        },
+        headers=csrf_headers(auth_client),
+    )
+    assert response.status_code == 422
+    body = response.json()["detail"]
+    assert body["code"] == "invalid_search"
+    assert body["message"] == "That search is not valid."
+
+
+def test_get_export_job_detail_returns_header(auth_client, db, monkeypatch):
+    from app.models.academic import DataTransferJob
+
+    _patch_koha(monkeypatch, _koha_export_handler)
+    _login(auth_client, db, username="imp-export-detail", role_name="Library Administrator")
+    created = auth_client.post(
+        "/api/v1/import-export/jobs",
+        data={
+            "dataset": "student_academic",
+            "educational_level": "COLLEGE",
+        },
+        files={"file": ("college.csv", COLLEGE_CSV.encode("utf-8"), "text/csv")},
+        headers=csrf_headers(auth_client),
+    )
+    assert created.status_code == 200
+    preview_id = created.json()["id"]
+    confirm = auth_client.post(
+        f"/api/v1/import-export/jobs/{preview_id}/confirm",
+        headers=csrf_headers(auth_client),
+    )
+    assert confirm.status_code == 200
+
+    export = auth_client.post(
+        "/api/v1/import-export/exports",
+        json={
+            "dataset": "student_academic",
+            "format": "csv",
+            "filters": {"academic_department": "CLA"},
+        },
+        headers=csrf_headers(auth_client),
+    )
+    assert export.status_code == 200
+
+    export_job = (
+        db.query(DataTransferJob)
+        .filter_by(direction="export")
+        .order_by(DataTransferJob.created_at.desc())
+        .first()
+    )
+    assert export_job is not None
+
+    detail = auth_client.get(f"/api/v1/import-export/jobs/{export_job.id}")
+    assert detail.status_code == 200
+    body = detail.json()
+    assert body["id"] == str(export_job.id)
+    assert body["dataset"] == "student_academic"
+    assert body["status"] == "completed"
+    assert body["counts"].get("exported_rows") == 1
+    assert "tabs" not in body
+
+
 def test_successful_export_appears_in_history(auth_client, db, monkeypatch):
     from app.models.academic import DataTransferJob
 

@@ -9,6 +9,7 @@ from app.services.import_export import (
     build_template,
     error_report,
     export_dataset,
+    get_import_job,
     list_import_jobs,
     parse_tabular_file,
 )
@@ -156,6 +157,61 @@ def test_export_unknown_status_raises_invalid_search(db):
             filters={"status": "bogus"},
         )
     assert exc.value.code == "invalid_search"
+
+
+def test_export_unknown_academic_department_raises_invalid_search(db):
+    with pytest.raises(ImportExportError) as exc:
+        export_dataset(
+            db,
+            FakeKoha(),
+            dataset="student_academic",
+            format="csv",
+            filters={"academic_department": "NOTADEPT"},
+        )
+    assert exc.value.code == "invalid_search"
+    assert exc.value.message == "That search is not valid."
+
+
+def test_export_unknown_program_code_raises_invalid_search(db):
+    with pytest.raises(ImportExportError) as exc:
+        export_dataset(
+            db,
+            FakeKoha(),
+            dataset="student_academic",
+            format="csv",
+            filters={"program_code": "NOTAPROG"},
+        )
+    assert exc.value.code == "invalid_search"
+    assert exc.value.message == "That search is not valid."
+
+
+def test_get_export_job_detail_returns_header(db):
+    from app.models.academic import DataTransferJob
+
+    _save_college(db, 99006, "SN-99006")
+    fake_koha = FakeKoha({99006: {"patron_id": 99006, "surname": "Kay", "firstname": "Mo"}})
+    export_dataset(
+        db,
+        fake_koha,
+        dataset="student_academic",
+        format="csv",
+        filters={},
+        user_id=None,
+    )
+    db.flush()
+    job = (
+        db.query(DataTransferJob)
+        .filter_by(direction="export")
+        .order_by(DataTransferJob.created_at.desc())
+        .first()
+    )
+    assert job is not None
+    detail = get_import_job(db, job.id)
+    assert detail["id"] == str(job.id)
+    assert detail["dataset"] == "student_academic"
+    assert detail["status"] == "completed"
+    assert detail["counts"].get("exported_rows") == 1
+    assert "tabs" not in detail
 
 
 def test_successful_export_persisted_in_history(db):

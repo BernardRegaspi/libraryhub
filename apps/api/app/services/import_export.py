@@ -26,6 +26,7 @@ from app.models.academic import (
     PatronAcademicRecord,
 )
 from app.schemas.academic import AcademicWrite
+from app.schemas.patrons import PatronSearchParams
 from app.services.academic_catalog import AcademicError, validate_academic_selection
 from app.models.identity import AppUser, AuditLog
 from app.services.patron_academics import (
@@ -34,7 +35,12 @@ from app.services.patron_academics import (
     overlays_for_patrons,
     save_overlay,
 )
-from app.services.patrons import _manila_today, _row_matches_patron_query
+from app.services.patrons import (
+    PatronError,
+    _manila_today,
+    _row_matches_patron_query,
+    _validate_academic_search_catalog,
+)
 
 _MAX_FILE_BYTES = 5 * 1024 * 1024
 _ALLOWED_EXTENSIONS = frozenset({".csv", ".xlsx"})
@@ -339,6 +345,38 @@ def _invalid_search() -> ImportExportError:
 
 
 _PATRON_EXPORT_STATUSES = frozenset({"active", "expired", "restricted"})
+
+
+def _optional_export_filter_text(value: Any) -> str | None:
+    if value is None or value == "":
+        return None
+    text = str(value).strip()
+    return text or None
+
+
+def _validate_export_academic_filters(db: Session, filters: dict[str, Any]) -> None:
+    academic_keys = (
+        "academic_level",
+        "academic_department",
+        "program_code",
+        "year_or_grade",
+        "strand",
+    )
+    if not any(_optional_export_filter_text(filters.get(key)) for key in academic_keys):
+        return
+    params = PatronSearchParams(
+        academic_level=_optional_export_filter_text(filters.get("academic_level")),
+        academic_department=_optional_export_filter_text(filters.get("academic_department")),
+        program_code=_optional_export_filter_text(filters.get("program_code")),
+        year_or_grade=_optional_export_filter_text(filters.get("year_or_grade")),
+        strand=_optional_export_filter_text(filters.get("strand")),
+    )
+    try:
+        _validate_academic_search_catalog(db, params)
+    except PatronError as exc:
+        if exc.code == "invalid_search":
+            raise _invalid_search() from exc
+        raise ImportExportError(exc.status_code, exc.code, exc.message) from exc
 
 
 def _normalize_export_filters(filters: dict[str, Any]) -> dict[str, Any]:
@@ -1558,7 +1596,11 @@ def confirm_job(
 
 def get_import_job(db: Session, job_id: uuid.UUID) -> dict[str, Any]:
     job = db.get(DataTransferJob, job_id)
-    if job is None or job.direction != "import":
+    if job is None:
+        raise _not_found()
+    if job.direction == "export":
+        return _job_payload(job, include_tabs=False)
+    if job.direction != "import":
         raise _not_found()
     stored_rows = (
         db.query(DataTransferJobRow)
@@ -2083,6 +2125,7 @@ def export_dataset(
     filter_map = _normalize_export_filters(filters)
 
     if dataset == "student_academic":
+        _validate_export_academic_filters(db, filter_map)
         columns = _STUDENT_EXPORT_COLUMNS
         rows = _export_student_academic_rows(db, client, filter_map)
     elif dataset == "academic_departments":
