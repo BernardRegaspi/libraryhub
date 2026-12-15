@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { MoreVerticalIcon, SearchIcon } from "@hugeicons/core-free-icons";
 
@@ -30,6 +30,17 @@ import { reconcileDependentAcademicFilters } from "@/lib/academic/dependent-filt
 import type { AcademicOptionsResponse, PatronAcademicOverlay } from "@/lib/academic/types";
 import { displayName, initials, statusBadges } from "@/lib/patrons/display";
 import {
+  applyPatronDirectoryFilters,
+  buildPatronDirectoryApiQuery,
+  clipPatronQuery,
+  filterPatronDirectoryItems,
+  loadPatronDirectoryCorpus,
+  paginatePatronDirectoryItems,
+  PATRON_DIRECTORY_PAGE_SIZE,
+  patronDirectoryCommitNeeded,
+  patronDirectoryFilterState,
+} from "@/lib/patrons/directory-search";
+import {
   parsePatronSearch,
   serializePatronSearch,
   type PatronSearchState,
@@ -49,39 +60,11 @@ const PATRON_DESCRIPTION =
   "Search Koha patron records by name, card number, or userid. People who share a name stay separate records. Records are never merged.";
 
 function buildPatronApiQuery(state: PatronSearchState): string {
-  const params = new URLSearchParams();
-  if (state.q) {
-    params.set("q", state.q);
-  }
-  if (state.categoryId) {
-    params.set("category_id", state.categoryId);
-  }
-  if (state.libraryId) {
-    params.set("library_id", state.libraryId);
-  }
-  if (state.status) {
-    params.set("status", state.status);
-  }
-  params.set("page", String(state.page));
-  params.set("per_page", "20");
-  params.set("sort", state.sort);
-  params.set("direction", state.direction);
-  if (state.academicLevel) {
-    params.set("academic_level", state.academicLevel);
-  }
-  if (state.academicDepartment) {
-    params.set("academic_department", state.academicDepartment);
-  }
-  if (state.programCode) {
-    params.set("program_code", state.programCode);
-  }
-  if (state.yearOrGrade) {
-    params.set("year_or_grade", state.yearOrGrade);
-  }
-  if (state.strand) {
-    params.set("strand", state.strand);
-  }
-  return params.toString();
+  return buildPatronDirectoryApiQuery(
+    { ...state, q: "" },
+    state.page,
+    PATRON_DIRECTORY_PAGE_SIZE,
+  );
 }
 
 function buildAcademicOptionsQuery(state: PatronSearchState): string {
@@ -153,7 +136,13 @@ function academicYearOrGradeCell(
 }
 
 function buildSummaryQuery(state: PatronSearchState): string {
-  const params = new URLSearchParams(buildPatronApiQuery({ ...state, page: 1 }));
+  const params = new URLSearchParams(
+    buildPatronDirectoryApiQuery(
+      patronDirectoryFilterState(state),
+      1,
+      PATRON_DIRECTORY_PAGE_SIZE,
+    ),
+  );
   params.delete("page");
   params.delete("per_page");
   params.delete("sort");
@@ -321,27 +310,12 @@ export type PatronDirectoryProps = {
 };
 
 function PatronSearchQueryInput({
-  committedQ,
-  state,
-  onCommit,
+  draftQ,
+  onDraftChange,
 }: {
-  committedQ: string;
-  state: PatronSearchState;
-  onCommit: (next: PatronSearchState) => void;
+  draftQ: string;
+  onDraftChange: (value: string) => void;
 }) {
-  const [draftQ, setDraftQ] = useState(committedQ);
-
-  useEffect(() => {
-    if (draftQ === committedQ) {
-      return;
-    }
-    const handle = window.setTimeout(() => {
-      const q = draftQ.length > 80 ? draftQ.slice(0, 80) : draftQ;
-      onCommit({ ...state, q, page: 1 });
-    }, 300);
-    return () => window.clearTimeout(handle);
-  }, [committedQ, draftQ, onCommit, state]);
-
   return (
     <div className="relative min-w-0 flex-1">
       <HugeiconsIcon
@@ -351,7 +325,7 @@ function PatronSearchQueryInput({
       />
       <Input
         value={draftQ}
-        onChange={(event) => setDraftQ(event.target.value)}
+        onChange={(event) => onDraftChange(event.target.value)}
         placeholder="Name, card number, or userid"
         className="h-9 pl-9 text-sm"
       />
@@ -365,8 +339,16 @@ export function PatronDirectory({
   canSensitive,
 }: PatronDirectoryProps) {
   const router = useRouter();
+  const queryClient = useQueryClient();
   const urlParams = useSearchParams();
   const state = parsePatronSearch(urlParams);
+  const [draft, setDraft] = useState({ committedQ: state.q, q: state.q });
+  if (draft.committedQ !== state.q) {
+    setDraft({ committedQ: state.q, q: state.q });
+  }
+  const draftQ = draft.committedQ !== state.q ? state.q : draft.q;
+  const searching = clipPatronQuery(draftQ).trim() !== "";
+  const [searchPage, setSearchPage] = useState(1);
   const [createOpen, setCreateOpen] = useState(false);
   const [editOpen, setEditOpen] = useState(false);
   const [editPatronId, setEditPatronId] = useState<number | null>(null);
@@ -380,7 +362,21 @@ export function PatronDirectory({
     [router],
   );
 
-  const searchKey = serializePatronSearch(state);
+  const commitDirectory = useCallback(
+    (patch: Partial<PatronSearchState> = {}) => {
+      const next = applyPatronDirectoryFilters(state, draftQ, patch);
+      if (!patronDirectoryCommitNeeded(state, next)) {
+        return;
+      }
+      setSearchPage(1);
+      replaceState(next);
+    },
+    [draftQ, replaceState, state],
+  );
+
+  const listState = { ...state, q: "" };
+  const searchKey = serializePatronSearch(listState);
+  const corpusKey = serializePatronSearch(patronDirectoryFilterState(state));
 
   const optionsQuery = useQuery({
     queryKey: ["patrons", "options"],
@@ -459,10 +455,28 @@ export function PatronDirectory({
     queryKey: ["patrons", "search", searchKey],
     queryFn: () =>
       fetchApi<PatronSearchResponse>(
-        `/patrons?${buildPatronApiQuery(state)}`,
+        `/patrons?${buildPatronApiQuery(listState)}`,
       ),
-    enabled: academicFiltersSettled,
+    enabled: academicFiltersSettled && !searching,
     placeholderData: (previous) => previous,
+  });
+
+  const corpusQuery = useQuery({
+    queryKey: ["patrons", "search-corpus", corpusKey],
+    queryFn: ({ signal }) =>
+      loadPatronDirectoryCorpus(
+        state,
+        (query) =>
+          fetchApi<PatronSearchResponse>(`/patrons?${query}`, { signal }),
+        (loaded) => {
+          queryClient.setQueryData(
+            ["patrons", "search-corpus", corpusKey],
+            loaded,
+          );
+        },
+        signal,
+      ),
+    enabled: academicFiltersSettled && searching,
   });
 
   const summaryParams = buildSummaryQuery(state);
@@ -525,15 +539,34 @@ export function PatronDirectory({
   }, [academicOptionsQuery.data]);
 
   const results = patronsQuery.data;
-  const page = results?.page ?? state.page;
-  const total = results?.total ?? null;
-  const hasNext = results?.has_next ?? false;
-  const items = results?.items ?? [];
+  const filteredSearchItems = searching
+    ? filterPatronDirectoryItems(corpusQuery.data ?? [], draftQ)
+    : [];
+  const localSearchPage = paginatePatronDirectoryItems(
+    filteredSearchItems,
+    searchPage,
+    PATRON_DIRECTORY_PAGE_SIZE,
+  );
+  const page = searching ? localSearchPage.page : (results?.page ?? state.page);
+  const total = searching
+    ? corpusQuery.data &&
+      (localSearchPage.total > 0 || !corpusQuery.isFetching)
+      ? localSearchPage.total
+      : null
+    : (results?.total ?? null);
+  const hasNext = searching ? localSearchPage.hasNext : (results?.has_next ?? false);
+  const items = searching ? localSearchPage.items : (results?.items ?? []);
+  const listQuery = searching ? corpusQuery : patronsQuery;
 
-  const pending =
-    patronsQuery.isPending || patronsQuery.isPlaceholderData;
+  const pending = searching
+    ? !corpusQuery.isError &&
+      corpusQuery.isFetching &&
+      items.length === 0
+    : patronsQuery.isPending || patronsQuery.isPlaceholderData;
 
   function resetFilters() {
+    setDraft({ committedQ: state.q, q: "" });
+    setSearchPage(1);
     replaceState({
       ...state,
       q: "",
@@ -593,10 +626,11 @@ export function PatronDirectory({
         <div className="min-w-0 rounded-lg border border-border bg-card p-4">
           <div className="flex min-w-0 flex-col gap-3 md:flex-row md:items-center">
             <PatronSearchQueryInput
-              key={state.q}
-              committedQ={state.q}
-              state={state}
-              onCommit={replaceState}
+              draftQ={draftQ}
+              onDraftChange={(q) => {
+                setDraft({ committedQ: state.q, q: clipPatronQuery(q) });
+                setSearchPage(1);
+              }}
             />
             <div className="flex min-w-0 flex-col gap-2 md:flex-row md:flex-wrap">
               <Select
@@ -606,7 +640,7 @@ export function PatronDirectory({
                   if (categoryId == null) {
                     return;
                   }
-                  replaceState({ ...state, categoryId, page: 1 });
+                  commitDirectory({ categoryId });
                 }}
               >
                 <SelectTrigger className="h-9 w-full min-w-0 text-sm md:w-auto md:min-w-40">
@@ -642,7 +676,7 @@ export function PatronDirectory({
                   if (libraryId == null) {
                     return;
                   }
-                  replaceState({ ...state, libraryId, page: 1 });
+                  commitDirectory({ libraryId });
                 }}
               >
                 <SelectTrigger className="h-9 w-full min-w-0 text-sm md:w-auto md:min-w-40">
@@ -673,10 +707,8 @@ export function PatronDirectory({
                   if (status == null) {
                     return;
                   }
-                  replaceState({
-                    ...state,
+                  commitDirectory({
                     status: status as PatronSearchState["status"],
-                    page: 1,
                   });
                 }}
               >
@@ -713,11 +745,7 @@ export function PatronDirectory({
                 if (academicLevel == null) {
                   return;
                 }
-                replaceState({
-                  ...state,
-                  academicLevel,
-                  page: 1,
-                });
+                commitDirectory({ academicLevel });
               }}
             >
               <SelectTrigger className="h-9 w-full min-w-0 text-sm md:w-auto md:min-w-40">
@@ -752,11 +780,7 @@ export function PatronDirectory({
                   if (academicDepartment == null) {
                     return;
                   }
-                  replaceState({
-                    ...state,
-                    academicDepartment,
-                    page: 1,
-                  });
+                  commitDirectory({ academicDepartment });
                 }}
               >
                 <SelectTrigger className="h-9 w-full min-w-0 text-sm md:w-auto md:min-w-40">
@@ -791,11 +815,7 @@ export function PatronDirectory({
                   if (programCode == null) {
                     return;
                   }
-                  replaceState({
-                    ...state,
-                    programCode,
-                    page: 1,
-                  });
+                  commitDirectory({ programCode });
                 }}
               >
                 <SelectTrigger className="h-9 w-full min-w-0 text-sm md:w-auto md:min-w-40">
@@ -830,7 +850,7 @@ export function PatronDirectory({
                   if (yearOrGrade == null) {
                     return;
                   }
-                  replaceState({ ...state, yearOrGrade, page: 1 });
+                  commitDirectory({ yearOrGrade });
                 }}
               >
                 <SelectTrigger className="h-9 w-full min-w-0 text-sm md:w-auto md:min-w-36">
@@ -876,7 +896,7 @@ export function PatronDirectory({
                   if (strand == null) {
                     return;
                   }
-                  replaceState({ ...state, strand, page: 1 });
+                  commitDirectory({ strand });
                 }}
               >
                 <SelectTrigger className="h-9 w-full min-w-0 text-sm md:w-auto md:min-w-36">
@@ -910,18 +930,18 @@ export function PatronDirectory({
           ) : null}
         </div>
 
-        {patronsQuery.isError ? (
+        {listQuery.isError ? (
           <div className="flex flex-col gap-3 rounded-lg border border-border bg-card px-4 py-4">
             <p className="text-sm text-foreground">
-              {patronsQuery.error instanceof Error
-                ? patronsQuery.error.message
+              {listQuery.error instanceof Error
+                ? listQuery.error.message
                 : "Patron records are unavailable. Try again."}
             </p>
             <Button
               type="button"
               variant="outline"
               onClick={() => {
-                void patronsQuery.refetch();
+                void listQuery.refetch();
               }}
             >
               Retry
@@ -958,7 +978,8 @@ export function PatronDirectory({
               <tbody>
                 {pending ? (
                   <PatronTableSkeleton />
-                ) : items.length === 0 ? (
+                ) : items.length === 0 &&
+                  (!searching || !corpusQuery.isFetching) ? (
                   <tr>
                     <td
                       className="px-3 py-8 text-center text-sm text-muted-foreground"
@@ -982,13 +1003,19 @@ export function PatronDirectory({
           </div>
         )}
 
-        {!patronsQuery.isError ? (
+        {!listQuery.isError ? (
           <CatalogPagination
             page={page}
             total={total}
-            perPage={20}
+            perPage={PATRON_DIRECTORY_PAGE_SIZE}
             hasNext={hasNext}
-            onPage={(nextPage) => replaceState({ ...state, page: nextPage })}
+            onPage={(nextPage) => {
+              if (searching) {
+                setSearchPage(nextPage);
+                return;
+              }
+              replaceState({ ...state, page: nextPage });
+            }}
           />
         ) : null}
       </div>

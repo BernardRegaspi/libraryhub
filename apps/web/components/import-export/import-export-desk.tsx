@@ -48,7 +48,13 @@ import {
 import { CatalogPagination } from "@/components/catalog/catalog-pagination";
 import { ProgramCatalogEditor } from "@/components/import-export/program-catalog-editor";
 import { StudentAcademicExportFilters } from "@/components/import-export/student-academic-export-filters";
-import { fetchApi } from "@/lib/api";
+import { fetchApi, uploadApi } from "@/lib/api";
+import { uploadPercent } from "@/lib/api-upload";
+import {
+  Progress,
+  ProgressLabel,
+  ProgressValue,
+} from "@/components/ui/progress";
 import { reconcileDependentAcademicFilters } from "@/lib/academic/dependent-filters";
 import type { AcademicOptionsResponse } from "@/lib/academic/types";
 import {
@@ -155,6 +161,12 @@ export function ImportExportDesk({ permissions }: ImportExportDeskProps) {
   const [draftMapping, setDraftMapping] = useState<Record<string, string>>({});
   const [previewTab, setPreviewTab] = useState("all");
   const [uploading, setUploading] = useState(false);
+  const [uploadPhase, setUploadPhase] = useState<
+    "idle" | "sending" | "validating"
+  >("idle");
+  const [uploadPercentValue, setUploadPercentValue] = useState<number | null>(
+    null,
+  );
   const [mappingBusy, setMappingBusy] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [confirmAcknowledged, setConfirmAcknowledged] = useState(false);
@@ -294,6 +306,8 @@ export function ImportExportDesk({ permissions }: ImportExportDeskProps) {
         return;
       }
       setUploading(true);
+      setUploadPhase("sending");
+      setUploadPercentValue(null);
       try {
         const form = new FormData();
         form.set("dataset", dataset);
@@ -304,10 +318,20 @@ export function ImportExportDesk({ permissions }: ImportExportDeskProps) {
         if (academicYear.trim()) {
           form.set("academic_year", academicYear.trim());
         }
-        const created = await fetchApi<ImportJobDetail>("/import-export/jobs", {
-          method: "POST",
-          body: form,
-        });
+        const created = await uploadApi<ImportJobDetail>(
+          "/import-export/jobs",
+          form,
+          ({ loaded, total, complete }) => {
+            const percent = uploadPercent(loaded, total);
+            if (complete || percent === 100) {
+              setUploadPhase("validating");
+              setUploadPercentValue(null);
+              return;
+            }
+            setUploadPhase("sending");
+            setUploadPercentValue(percent);
+          },
+        );
         setActiveJob(created);
         setDraftMapping(created.mapping ?? {});
         setUiStep("map");
@@ -318,6 +342,8 @@ export function ImportExportDesk({ permissions }: ImportExportDeskProps) {
         setImportError(apiErrorMessage(err));
       } finally {
         setUploading(false);
+        setUploadPhase("idle");
+        setUploadPercentValue(null);
       }
     },
     [
@@ -745,8 +771,18 @@ export function ImportExportDesk({ permissions }: ImportExportDeskProps) {
                   </label>
                 </div>
               ) : null}
-              {uploading ? (
-                <p className="text-sm text-muted-foreground">Uploading and validating…</p>
+              {uploadPhase === "sending" ? (
+                <Progress value={uploadPercentValue} className="mt-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <ProgressLabel>Upload progress</ProgressLabel>
+                    <ProgressValue />
+                  </div>
+                </Progress>
+              ) : null}
+              {uploadPhase === "validating" ? (
+                <p className="text-sm text-muted-foreground">
+                  Uploading and validating…
+                </p>
               ) : null}
             </div>
           )}

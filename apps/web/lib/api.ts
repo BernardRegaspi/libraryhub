@@ -1,3 +1,5 @@
+import type { UploadProgress } from "@/lib/api-upload";
+
 const CSRF_COOKIE = "libraryhub_csrf";
 
 const MUTATING_METHODS = new Set(["POST", "PATCH", "PUT", "DELETE"]);
@@ -114,4 +116,77 @@ export async function fetchApi<T>(
   }
 
   return undefined as T;
+}
+
+export function uploadApi<T>(
+  path: string,
+  body: FormData,
+  onProgress: (progress: UploadProgress) => void,
+): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", `${getApiBaseUrl()}${normalizePath(path)}`);
+    xhr.withCredentials = true;
+    const headers = buildHeaders({ method: "POST" });
+    headers.forEach((value, key) => {
+      if (key.toLowerCase() === "content-type") {
+        return;
+      }
+      xhr.setRequestHeader(key, value);
+    });
+    let lastLoaded = 0;
+    let lastTotal = 0;
+    xhr.upload.onprogress = (event) => {
+      lastLoaded = event.loaded;
+      lastTotal = event.lengthComputable ? event.total : 0;
+      onProgress({
+        loaded: lastLoaded,
+        total: lastTotal,
+        complete: false,
+      });
+    };
+    xhr.upload.onloadend = (event) => {
+      if (event instanceof ProgressEvent) {
+        lastLoaded = event.loaded;
+        if (event.lengthComputable) {
+          lastTotal = event.total;
+        }
+        onProgress({
+          loaded: lastLoaded,
+          total: lastTotal,
+          complete: true,
+        });
+        return;
+      }
+      onProgress({ loaded: 0, total: 0, complete: true });
+    };
+    xhr.onerror = () => {
+      reject(new TypeError("Network request failed"));
+    };
+    xhr.onload = () => {
+      const response = new Response(xhr.responseText, {
+        status: xhr.status,
+        headers: {
+          "content-type": xhr.getResponseHeader("content-type") ?? "",
+        },
+      });
+      void (async () => {
+        if (!xhr.status || xhr.status < 200 || xhr.status >= 300) {
+          reject(new ApiError(xhr.status, await parseErrorDetail(response)));
+          return;
+        }
+        if (xhr.status === 204) {
+          resolve(undefined as T);
+          return;
+        }
+        const contentType = xhr.getResponseHeader("content-type") ?? "";
+        if (contentType.includes("application/json")) {
+          resolve(JSON.parse(xhr.responseText) as T);
+          return;
+        }
+        resolve(undefined as T);
+      })().catch(reject);
+    };
+    xhr.send(body);
+  });
 }
