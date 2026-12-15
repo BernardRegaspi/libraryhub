@@ -5,6 +5,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, Response, UploadFile
 from sqlalchemy.orm import Session
+from starlette.concurrency import run_in_threadpool
 
 from app.api.dependencies.session import require_import_permission
 from app.core.config import get_settings
@@ -114,7 +115,8 @@ async def post_job(
     content = await file.read()
     filename = file.filename or "upload.csv"
     try:
-        result = create_preview_job(
+        result = await run_in_threadpool(
+            create_preview_job,
             db,
             client=_koha_client(),
             dataset=dataset.strip(),

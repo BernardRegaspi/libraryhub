@@ -74,6 +74,7 @@ def _save_shs(db, patron_id: int, student_number: str, *, strand: str = "STEM") 
 
 
 def test_save_overlay_round_trip(db):
+    _clear_academic_overlays(db)
     saved = save_overlay(
         db,
         patron_id=17333,

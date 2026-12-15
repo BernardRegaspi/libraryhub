@@ -1,0 +1,458 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Import / Export · USANT Library</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=EB+Garamond:wght@500;600;700&family=Source+Sans+3:wght@400;600;700&display=swap" rel="stylesheet">
+<script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4"></script>
+<style type="text/tailwindcss">
+  @theme {
+    --color-maroon: #6e1022;
+    --color-maroon-deep: #440915;
+    --color-gold: #e0ab2f;
+    --color-parchment: #f6f3ec;
+    --color-ink: #231b1d;
+    --color-ok: #17603e;
+    --color-warn: #8a5a00;
+    --color-bad: #a11b1b;
+    --font-display: "EB Garamond", Georgia, serif;
+    --font-body: "Source Sans 3", system-ui, sans-serif;
+  }
+  @layer components {
+    .card { @apply rounded-xl bg-white border border-maroon/10 shadow-[0_1px_2px_rgb(68_9_21/0.06)]; }
+    .btn { @apply inline-flex items-center justify-center gap-2 rounded-lg px-4 py-2.5 text-sm font-semibold cursor-pointer transition-colors
+                  focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold disabled:opacity-40 disabled:cursor-not-allowed; }
+    .btn-primary { @apply inline-flex items-center justify-center gap-2 rounded-lg px-4 py-2.5 text-sm font-semibold cursor-pointer transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold disabled:opacity-40 disabled:cursor-not-allowed bg-maroon text-white hover:bg-maroon-deep; }
+    .btn-ghost { @apply inline-flex items-center justify-center gap-2 rounded-lg px-4 py-2.5 text-sm font-semibold cursor-pointer transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold disabled:opacity-40 disabled:cursor-not-allowed border border-maroon/25 bg-white text-maroon hover:bg-parchment; }
+    .nav { @apply flex items-center gap-3 rounded-md px-3 py-2 text-[0.9rem] text-white/80 hover:bg-white/10 hover:text-white; }
+    .nav-active { @apply bg-white/10 text-white font-semibold outline outline-1 -outline-offset-1 outline-gold; }
+    .group { @apply px-3 pt-5 pb-1.5 text-xs font-semibold tracking-wide text-gold/80; }
+    .pill { @apply inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-semibold; }
+    .chip { @apply rounded bg-parchment px-1.5 py-0.5 font-mono text-xs text-ink/75; }
+  }
+</style>
+<style>
+  .rise { animation: rise .25s ease-out; }
+  @keyframes rise { from { transform: translateY(8px); opacity: 0 } }
+  @media (prefers-reduced-motion: reduce) { .rise { animation: none } }
+  @media print { aside, header, #toasts, .no-print { display: none !important } body { background: #fff } }
+</style>
+</head>
+<body class="bg-parchment font-body text-ink">
+
+<!-- Sidebar -->
+<aside class="fixed inset-y-0 left-0 hidden w-60 flex-col bg-maroon-deep text-white lg:flex">
+  <div class="flex items-center gap-3 border-b border-white/10 px-4 py-4">
+    <div class="grid size-10 place-items-center rounded-full border-2 border-gold bg-white font-display text-[0.8rem] font-bold text-maroon">USA</div>
+    <div class="leading-tight">
+      <div class="font-display text-lg font-semibold">USANT Library</div>
+      <div class="text-[0.7rem] text-white/60">Management system</div>
+    </div>
+  </div>
+  <nav id="nav" class="flex-1 overflow-y-auto px-3 pb-4"></nav>
+  <div class="flex items-center gap-3 border-t border-white/10 px-4 py-3">
+    <div class="grid size-9 place-items-center rounded-full bg-gold font-bold text-maroon-deep">RD</div>
+    <div class="leading-tight"><div class="text-sm font-semibold">Dr. Ramon Delgado</div><div class="text-xs text-white/60">Super administrator</div></div>
+  </div>
+</aside>
+
+<div class="lg:pl-60">
+  <!-- Top bar -->
+  <header class="sticky top-0 z-10 flex h-14 items-center justify-between gap-4 border-b border-maroon/10 bg-white px-4 lg:px-8">
+    <label class="relative w-full max-w-md">
+      <span class="sr-only">Search</span>
+      <svg class="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-ink/45" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+      <input class="w-full rounded-lg border border-maroon/15 bg-parchment py-2 pl-9 pr-3 text-sm placeholder:text-ink/45" placeholder="Search books, patrons, records">
+    </label>
+    <div class="flex items-center gap-4 text-sm text-ink/70">
+      <span id="today" class="hidden md:inline"></span>
+      <span class="grid size-9 place-items-center rounded-full bg-maroon text-xs font-bold text-white">RD</span>
+    </div>
+  </header>
+
+  <main class="mx-auto max-w-7xl px-4 py-6 lg:px-8">
+    <nav aria-label="Breadcrumb" class="text-sm text-ink/60">Home <span class="mx-1">/</span> Administration <span class="mx-1">/</span> <span class="font-semibold text-ink">Import / Export</span></nav>
+
+    <div class="mt-2 flex flex-wrap items-end justify-between gap-4 border-b-2 border-gold pb-4">
+      <div>
+        <h1 class="font-display text-4xl font-semibold text-maroon">Import and export</h1>
+        <p class="mt-1 max-w-2xl text-ink/70">Add records in bulk from a CSV file, or download your library data for reports and backups. Everything runs in this browser and nothing is uploaded.</p>
+      </div>
+      <div class="flex gap-6 text-right tabular-nums">
+        <div><div id="statTotal" class="font-display text-3xl font-semibold text-maroon">0</div><div class="text-xs text-ink/60">Records on file</div></div>
+        <div><div id="statLast" class="font-display text-3xl font-semibold text-maroon">None</div><div class="text-xs text-ink/60">Last transfer</div></div>
+      </div>
+    </div>
+
+    <div class="mt-6 grid gap-6 xl:grid-cols-[1.35fr_1fr]">
+
+      <!-- IMPORT -->
+      <section class="card min-w-0 p-6" aria-labelledby="impH">
+        <h2 id="impH" class="font-display text-2xl font-semibold">Import records</h2>
+        <ol id="stepper" class="mt-4 flex items-center gap-2 text-sm"></ol>
+
+        <!-- Step 1 -->
+        <div id="s1" class="rise mt-6">
+          <fieldset>
+            <legend class="text-sm font-semibold">What are you importing?</legend>
+            <div id="types" class="mt-2 grid gap-2 sm:grid-cols-3"></div>
+          </fieldset>
+
+          <p class="mt-5 text-sm font-semibold">Columns this file needs</p>
+          <div id="cols" class="mt-2 flex flex-wrap gap-1.5"></div>
+
+          <label id="drop" for="file" class="mt-5 flex cursor-pointer flex-col items-center gap-2 rounded-xl border-2 border-dashed border-maroon/30 bg-parchment/60 px-6 py-10 text-center transition-colors hover:border-maroon focus-within:border-maroon">
+            <svg class="size-10 text-maroon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4m0 0L7 9m5-5 5 5"/><path d="M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/></svg>
+            <span class="text-lg font-semibold">Drop a CSV file here, or <span class="text-maroon underline">browse</span></span>
+            <span class="text-sm text-ink/60">One record type per file, up to 5 MB</span>
+            <input id="file" type="file" accept=".csv,text/csv" class="sr-only">
+          </label>
+          <p id="err1" role="alert" class="mt-3 hidden rounded-lg bg-bad/10 px-3 py-2 text-sm font-semibold text-bad"></p>
+
+          <div class="mt-4 flex flex-wrap gap-2">
+            <button id="tpl" class="btn-ghost">Download template</button>
+            <button id="demo" class="btn-ghost">Try with sample rows</button>
+          </div>
+        </div>
+
+        <!-- Step 2 -->
+        <div id="s2" class="rise mt-6 hidden">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <p class="text-sm"><span class="font-semibold" id="fname"></span> <span class="text-ink/60" id="fmeta"></span></p>
+          </div>
+          <div id="tiles" class="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4"></div>
+          <p id="blocker" role="alert" class="mt-3 hidden rounded-lg bg-bad/10 px-3 py-2 text-sm font-semibold text-bad"></p>
+          <p class="mt-4 text-sm text-ink/60">Rows with errors are skipped. Rows with warnings are imported. Showing the first 100 rows.</p>
+          <div class="mt-2 max-h-96 overflow-auto rounded-lg border border-maroon/10">
+            <table class="w-full text-left text-sm">
+              <thead id="thead" class="sticky top-0 bg-maroon-deep text-white"></thead>
+              <tbody id="tbody" class="divide-y divide-maroon/10"></tbody>
+            </table>
+          </div>
+          <div class="mt-5 flex flex-wrap justify-between gap-2">
+            <button id="back" class="btn-ghost">Choose a different file</button>
+            <button id="commit" class="btn-primary">Import rows</button>
+          </div>
+        </div>
+
+        <!-- Step 3 -->
+        <div id="s3" class="rise mt-6 hidden text-center py-8">
+          <div class="mx-auto grid size-16 place-items-center rounded-full bg-ok text-white">
+            <svg class="size-9" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5 13l4 4L19 7"/></svg>
+          </div>
+          <h3 id="doneH" class="mt-4 font-display text-3xl font-semibold text-maroon"></h3>
+          <p id="doneP" class="mt-1 text-ink/70"></p>
+          <div class="mt-6 flex justify-center gap-2">
+            <button id="again" class="btn-primary">Import another file</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- EXPORT -->
+      <section class="card min-w-0 p-6" aria-labelledby="expH">
+        <h2 id="expH" class="font-display text-2xl font-semibold">Export data</h2>
+        <p class="text-sm text-ink/65">CSV files open in Excel and Google Sheets.</p>
+        <ul id="exports" class="mt-4 divide-y divide-maroon/10 rounded-lg border border-maroon/10"></ul>
+
+        <div class="mt-5 rounded-lg bg-parchment p-4">
+          <p class="font-semibold">Full backup</p>
+          <p class="text-sm text-ink/65">Every dataset in one JSON file, or a printable summary for the records committee.</p>
+          <div class="mt-3 flex flex-wrap gap-2">
+            <button id="json" class="btn-primary">Download JSON backup</button>
+            <button id="print" class="btn-ghost">Print summary report</button>
+          </div>
+        </div>
+        <p class="mt-4 text-xs text-ink/55">Prototype note: data here is sample data kept in this page. In production, exports will come from the Koha server.</p>
+      </section>
+    </div>
+
+    <!-- HISTORY -->
+    <section class="card mt-6 p-6" aria-labelledby="hisH">
+      <h2 id="hisH" class="font-display text-2xl font-semibold">Recent activity</h2>
+      <div class="mt-3 overflow-x-auto">
+        <table class="w-full min-w-[34rem] text-left text-sm">
+          <thead class="border-b-2 border-gold text-ink/65"><tr><th class="py-2 pr-4 font-semibold">When</th><th class="pr-4 font-semibold">Action</th><th class="pr-4 font-semibold">Dataset</th><th class="pr-4 text-right font-semibold">Rows</th><th class="font-semibold">By</th></tr></thead>
+          <tbody id="history" class="divide-y divide-maroon/10"></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+  <footer class="px-4 pb-6 text-center text-xs text-ink/55 lg:px-8">USANT Library Management System · Frontend prototype v1.5 · All records are simulated sample data.</footer>
+</div>
+
+<div id="toasts" class="fixed bottom-5 right-5 z-50 flex flex-col gap-2" aria-live="polite"></div>
+
+<script>
+const $ = id => document.getElementById(id);
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+
+/* ---------- Sidebar (matches the existing system) ---------- */
+const NAV = [
+  ['Overview', ['Dashboard', 'Reports & Analytics', 'Visitor Statistics']],
+  ['Library operations', ['Catalog Search', 'Cataloguing', 'Book Circulation', 'Reservations', 'Fines & Payments']],
+  ['Collections', ['Acquisitions', 'Serials & Periodicals', 'Inventory', 'Documents']],
+  ['Patron services', ['Patrons', 'Student Portal Mgmt', 'Library Services', 'Facilities & Reservations', 'Notifications']],
+  ['Administration', ['Departments', 'Administration & Audit', 'Import / Export', 'System Monitoring', 'Settings']]
+];
+NAV.forEach(([g, items]) => {
+  $('nav').appendChild(el('div', 'group', g));
+  items.forEach(t => {
+    const a = el('a', 'nav' + (t === 'Import / Export' ? ' nav-active' : ''));
+    a.href = '#'; if (t === 'Import / Export') a.setAttribute('aria-current', 'page');
+    a.append(el('span', 'size-1.5 shrink-0 rounded-full bg-gold/70'), el('span', '', t));
+    $('nav').appendChild(a);
+  });
+});
+$('today').textContent = new Date().toLocaleDateString('en-PH', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' });
+
+/* ---------- Sample data ---------- */
+const first = ['Maria','Juan','Ana','Jose','Rosa','Pedro','Liza','Carlo','Grace','Miguel','Joy','Paolo','Elena'];
+const last = ['Santos','Dela Cruz','Reyes','Garcia','Mendoza','Torres','Flores','Ramos','Aquino','Bautista','Navarro','Castillo','Villanueva'];
+const depts = ['Information Technology','Nursing','Education','Business','Engineering'];
+const titles = ['Introduction to Algorithms','Fundamentals of Nursing','Principles of Management','Philippine History','Calculus Early Transcendentals','Educational Psychology','Database System Concepts','Organic Chemistry','Business Ethics','Data Structures in Java','Anatomy and Physiology','Operating System Concepts'];
+const cats = ['Computing','Health','Business','History','Mathematics','Education'];
+
+const SCHEMAS = {
+  patrons: {
+    label: 'Patrons', blurb: 'Students, faculty and staff', key: 'id', file: 'patron-records',
+    cols: ['id','name','email','type','department'], required: ['id','name','email'],
+    check(r) {
+      if (!/^\S+@\S+\.\S+$/.test(r.email)) return ['error', 'Email address is not valid'];
+      if (r.type && !['Student','Faculty','Staff'].includes(r.type)) return ['warn', 'Type should be Student, Faculty or Staff'];
+    }
+  },
+  catalog: {
+    label: 'Catalog', blurb: 'Books and other titles', key: 'isbn', file: 'catalog',
+    cols: ['isbn','title','author','category','copies'], required: ['isbn','title','author'],
+    check(r) {
+      if (r.copies && !/^\d+$/.test(r.copies)) return ['error', 'Copies must be a whole number'];
+      if (!r.copies) return ['warn', 'Copies is blank, will be set to 1'];
+    }
+  },
+  reservations: {
+    label: 'Reservations', blurb: 'Holds placed on titles', key: null, file: 'reservations',
+    cols: ['patron_id','isbn','date'], required: ['patron_id','isbn','date'],
+    check(r) { if (isNaN(Date.parse(r.date))) return ['error', 'Date is not valid, use YYYY-MM-DD']; }
+  }
+};
+
+const DATA = {
+  catalog: Array.from({ length: 36 }, (_, i) => ({ isbn: `978-0-13-${String(100000 + i * 37)}`, title: titles[i % 12] + (i >= 12 ? ` (${i >= 24 ? '3rd' : '2nd'} ed.)` : ''), author: `${first[i % 13]} ${last[(i * 5) % 13]}`, category: cats[i % 6], copies: String(1 + (i % 4)) })),
+  patrons: Array.from({ length: 26 }, (_, i) => ({ id: String(100001 + i), name: `${first[i % 13]} ${last[(i * 3 + 1) % 13]}`, email: `${first[i % 13].toLowerCase()}.${100001 + i}@usant.edu.ph`, type: i % 9 === 0 ? 'Faculty' : 'Student', department: depts[i % 5] })),
+  reservations: Array.from({ length: 14 }, (_, i) => ({ patron_id: String(100001 + i), isbn: `978-0-13-${100000 + i * 37}`, date: `2026-12-${String(1 + i).padStart(2, '0')}` })),
+  loans: Array.from({ length: 25 }, (_, i) => ({ patron_id: String(100001 + i), isbn: `978-0-13-${100000 + (i % 36) * 37}`, borrowed: `2026-12-${String(1 + (i % 13)).padStart(2, '0')}`, due: `2026-12-${String(8 + (i % 13)).padStart(2, '0')}` })),
+  fines: Array.from({ length: 5 }, (_, i) => ({ patron_id: String(100003 + i * 4), amount: String(10 * (i + 1)), paid: i % 2 ? 'yes' : 'no' })),
+  audit: Array.from({ length: 18 }, (_, i) => ({ time: `2026-12-${String(1 + i % 14).padStart(2, '0')} 09:${String(10 + i).padStart(2, '0')}`, user: 'rdelgado', action: ['login','catalog.update','patron.create'][i % 3] }))
+};
+const EXPORTS = [
+  ['catalog','Catalog','All books and titles'],
+  ['patrons','Patron records','Students, faculty and staff'],
+  ['loans','Loan transactions','Borrowed and returned items'],
+  ['reservations','Reservations','Active holds'],
+  ['fines','Fine payments','Charges and payments'],
+  ['audit','Audit log','Administrator activity']
+];
+const history = [
+  { t: 'Today, 8:42 AM', a: 'Export', d: 'Loan transactions', n: 25 },
+  { t: 'Yesterday, 4:15 PM', a: 'Import', d: 'Patrons', n: 120 },
+  { t: 'Dec 9, 10:03 AM', a: 'Export', d: 'Full JSON backup', n: 124 }
+];
+
+/* ---------- Helpers ---------- */
+function toast(msg) {
+  const t = el('div', 'rise rounded-lg bg-maroon-deep px-4 py-3 text-sm font-semibold text-white shadow-lg border-l-4 border-gold', msg);
+  $('toasts').appendChild(t); setTimeout(() => t.remove(), 3500);
+}
+function csvCell(v) {
+  let s = String(v ?? '');
+  if (/^[=+@]|^-(?!\d)/.test(s)) s = "'" + s;           // stop spreadsheet formula injection
+  return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+}
+function toCSV(rows, cols) { return [cols.join(','), ...rows.map(r => cols.map(c => csvCell(r[c])).join(','))].join('\r\n'); }
+function download(name, text, type) {
+  const url = URL.createObjectURL(new Blob(['﻿' + text], { type }));
+  const a = Object.assign(document.createElement('a'), { href: url, download: name });
+  document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 500);
+}
+function parseCSV(text) {
+  const rows = []; let row = [], cur = '', q = false;
+  text = text.replace(/^﻿/, '');
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (q) { if (c === '"') { if (text[i + 1] === '"') { cur += '"'; i++; } else q = false; } else cur += c; }
+    else if (c === '"') q = true;
+    else if (c === ',') { row.push(cur); cur = ''; }
+    else if (c === '\n' || c === '\r') { if (c === '\r' && text[i + 1] === '\n') i++; row.push(cur); rows.push(row); row = []; cur = ''; }
+    else cur += c;
+  }
+  if (cur || row.length) { row.push(cur); rows.push(row); }
+  return rows.filter(r => r.some(x => x.trim() !== ''));
+}
+const now = () => new Date().toLocaleTimeString('en-PH', { hour: 'numeric', minute: '2-digit' });
+function log(a, d, n) { history.unshift({ t: 'Today, ' + now(), a, d, n }); renderHistory(); renderStats(); }
+
+/* ---------- Render: stats, exports, history ---------- */
+function renderStats() {
+  $('statTotal').textContent = Object.values(DATA).reduce((s, a) => s + a.length, 0).toLocaleString();
+  $('statLast').textContent = history[0].t.replace('Today, ', '');
+}
+function renderExports() {
+  $('exports').replaceChildren();
+  EXPORTS.forEach(([k, name, desc]) => {
+    const li = el('li', 'flex items-center justify-between gap-3 px-4 py-3');
+    const left = el('div'); left.append(el('p', 'font-semibold', name), el('p', 'text-sm text-ink/60', `${desc} · ${DATA[k].length} rows`));
+    const b = el('button', 'btn-ghost !py-1.5', 'Download CSV'); b.setAttribute('aria-label', `Download ${name} as CSV`);
+    b.onclick = () => {
+      const cols = Object.keys(DATA[k][0] || {});
+      download(`usant-${k}-${new Date().toISOString().slice(0, 10)}.csv`, toCSV(DATA[k], cols), 'text/csv;charset=utf-8');
+      log('Export', name, DATA[k].length); toast(`${name} downloaded`);
+    };
+    li.append(left, b); $('exports').appendChild(li);
+  });
+}
+function renderHistory() {
+  const body = $('history'); body.replaceChildren();
+  history.slice(0, 8).forEach(h => {
+    const tr = el('tr');
+    const act = el('td', 'pr-4'); act.appendChild(el('span', 'pill ' + (h.a === 'Import' ? 'bg-ok/10 text-ok' : 'bg-gold/25 text-warn'), h.a));
+    tr.append(el('td', 'py-2.5 pr-4 text-ink/70', h.t), act, el('td', 'pr-4', h.d), el('td', 'pr-4 text-right tabular-nums', h.n.toLocaleString()), el('td', '', 'Dr. Ramon Delgado'));
+    body.appendChild(tr);
+  });
+}
+$('json').onclick = () => {
+  download(`usant-backup-${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify(DATA, null, 2), 'application/json');
+  log('Export', 'Full JSON backup', Object.values(DATA).reduce((s, a) => s + a.length, 0)); toast('Backup downloaded');
+};
+$('print').onclick = () => window.print();
+
+/* ---------- Import wizard ---------- */
+let type = 'patrons', parsed = null;
+
+function step(n) {
+  ['s1','s2','s3'].forEach((id, i) => $(id).classList.toggle('hidden', i !== n - 1));
+  $('stepper').replaceChildren();
+  ['Choose file','Check rows','Done'].forEach((label, i) => {
+    const on = i + 1 === n, done = i + 1 < n;
+    const li = el('li', 'flex items-center gap-2' + (i ? ' flex-1' : ''));
+    if (i) li.appendChild(el('span', 'h-px flex-1 ' + (done || on ? 'bg-maroon' : 'bg-maroon/20')));
+    li.appendChild(el('span', 'grid size-7 shrink-0 place-items-center rounded-full text-xs font-bold ' + (on ? 'bg-maroon text-white' : done ? 'bg-ok text-white' : 'border border-maroon/30 text-ink/55'), done ? '✓' : String(i + 1)));
+    li.appendChild(el('span', on ? 'font-semibold' : 'text-ink/60', label));
+    if (on) li.setAttribute('aria-current', 'step');
+    $('stepper').appendChild(li);
+  });
+}
+function renderTypes() {
+  $('types').replaceChildren();
+  Object.entries(SCHEMAS).forEach(([k, s]) => {
+    const l = el('label', 'cursor-pointer rounded-lg border-2 p-3 transition-colors has-[:checked]:border-maroon has-[:checked]:bg-maroon/5 border-maroon/15 hover:border-maroon/40 has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-gold');
+    const r = Object.assign(document.createElement('input'), { type: 'radio', name: 'rtype', value: k, checked: k === type }); r.className = 'sr-only';
+    r.onchange = () => { type = k; renderCols(); };
+    l.append(r, el('p', 'font-semibold', s.label), el('p', 'text-sm text-ink/60', s.blurb));
+    $('types').appendChild(l);
+  });
+}
+function renderCols() {
+  const s = SCHEMAS[type]; $('cols').replaceChildren();
+  s.cols.forEach(c => $('cols').appendChild(el('span', 'chip', c + (s.required.includes(c) ? ' *' : ''))));
+  $('cols').appendChild(el('span', 'self-center pl-1 text-xs text-ink/55', '* required'));
+}
+function showErr(msg) { $('err1').textContent = msg; $('err1').classList.toggle('hidden', !msg); }
+
+function loadText(text, name) {
+  showErr('');
+  const table = parseCSV(text);
+  if (table.length < 2) return showErr('This file has no data rows. Add a header row and at least one record.');
+  const s = SCHEMAS[type];
+  const head = table[0].map(h => h.trim().toLowerCase().replace(/\s+/g, '_'));
+  const missing = s.required.filter(c => !head.includes(c));
+  const existing = new Set(s.key ? DATA[type].map(r => r[s.key]) : []);
+  const seen = new Set();
+  const rows = table.slice(1).map((cells, i) => {
+    const r = {}; s.cols.forEach(c => r[c] = (cells[head.indexOf(c)] ?? '').trim());
+    let status = 'ok', msg = 'Ready';
+    const gone = s.required.filter(c => !r[c]);
+    if (gone.length) { status = 'error'; msg = 'Missing ' + gone.join(', '); }
+    else {
+      const res = s.check(r); if (res) [status, msg] = res;
+      if (status !== 'error' && s.key) {
+        if (seen.has(r[s.key])) { status = 'error'; msg = `Duplicate ${s.key} in this file`; }
+        else if (existing.has(r[s.key])) { status = 'warn'; msg = 'Already exists, will be updated'; }
+      }
+    }
+    if (s.key) seen.add(r[s.key]);
+    return { n: i + 2, r, status, msg };
+  });
+  parsed = { name, rows, missing, size: text.length };
+  renderPreview(); step(2);
+}
+
+function renderPreview() {
+  const s = SCHEMAS[type], { rows, missing } = parsed;
+  const count = st => rows.filter(x => x.status === st).length;
+  const ok = count('ok'), warn = count('warn'), bad = count('error');
+  $('fname').textContent = parsed.name;
+  $('fmeta').textContent = `· ${rows.length} rows · ${s.label.toLowerCase()}`;
+  $('tiles').replaceChildren();
+  [['Rows read', rows.length, 'text-ink'], ['Ready', ok, 'text-ok'], ['Warnings', warn, 'text-warn'], ['Errors', bad, 'text-bad']].forEach(([l, v, c]) => {
+    const d = el('div', 'rounded-lg bg-parchment px-4 py-3'); d.append(el('p', `font-display text-3xl font-semibold tabular-nums ${c}`, String(v)), el('p', 'text-sm text-ink/65', l)); $('tiles').appendChild(d);
+  });
+  $('blocker').classList.toggle('hidden', !missing.length);
+  if (missing.length) $('blocker').textContent = `This file is missing required columns: ${missing.join(', ')}. Download the template and try again.`;
+  $('thead').replaceChildren(); $('tbody').replaceChildren();
+  const hr = el('tr'); ['Status', ...s.cols].forEach(c => hr.appendChild(el('th', 'whitespace-nowrap px-3 py-2 font-semibold', c))); $('thead').appendChild(hr);
+  rows.slice(0, 100).forEach(x => {
+    const tr = el('tr', x.status === 'error' ? 'bg-bad/5' : '');
+    const td = el('td', 'w-44 min-w-44 px-3 py-2 align-top');
+    td.appendChild(el('span', 'pill !items-start !rounded-md text-left ' + { ok: 'bg-ok/10 text-ok', warn: 'bg-gold/25 text-warn', error: 'bg-bad/10 text-bad' }[x.status], { ok: '✓ Ready', warn: '! ' + x.msg, error: '✕ ' + x.msg }[x.status]));
+    td.title = 'Row ' + x.n;
+    tr.appendChild(td);
+    s.cols.forEach(c => tr.appendChild(el('td', 'max-w-40 truncate px-3 py-2 align-top', x.r[c])));
+    $('tbody').appendChild(tr);
+  });
+  const n = ok + warn;
+  $('commit').textContent = `Import ${n} ${n === 1 ? 'row' : 'rows'}`;
+  $('commit').disabled = !n || missing.length > 0;
+}
+
+$('commit').onclick = () => {
+  const s = SCHEMAS[type]; let added = 0, updated = 0, skipped = 0;
+  parsed.rows.forEach(x => {
+    if (x.status === 'error') return skipped++;
+    const rec = { ...x.r }; if (type === 'catalog' && !rec.copies) rec.copies = '1';
+    const i = s.key ? DATA[type].findIndex(r => r[s.key] === rec[s.key]) : -1;
+    if (i >= 0) { DATA[type][i] = rec; updated++; } else { DATA[type].push(rec); added++; }
+  });
+  $('doneH').textContent = `${added + updated} ${added + updated === 1 ? 'record' : 'records'} imported`;
+  $('doneP').textContent = `${added} added, ${updated} updated, ${skipped} skipped because of errors.`;
+  log('Import', s.label, added + updated); renderExports(); step(3); toast('Import complete');
+};
+
+$('back').onclick = () => { parsed = null; $('file').value = ''; step(1); };
+$('again').onclick = $('back').onclick;
+$('tpl').onclick = () => { const s = SCHEMAS[type]; download(`usant-${s.file}-template.csv`, toCSV([], s.cols) + '\r\n', 'text/csv;charset=utf-8'); toast('Template downloaded'); };
+$('demo').onclick = () => {
+  const demo = {
+    patrons: 'id,name,email,type,department\n100001,Maria Santos,maria@usant.edu.ph,Student,Nursing\n200101,Lea Ocampo,lea.ocampo@usant.edu.ph,Faculty,Education\n200102,Rey Alonzo,rey.alonzo@usant,Student,Business\n200103,Tina Cruz,tina.cruz@usant.edu.ph,Visitor,Engineering\n,No Id,noid@usant.edu.ph,Student,Business',
+    catalog: 'isbn,title,author,category,copies\n978-1-11-000001,Research Methods,A. Lim,Education,3\n978-1-11-000002,Marine Biology,B. Tan,Science,\n978-1-11-000003,Statistics,C. Uy,Mathematics,two',
+    reservations: 'patron_id,isbn,date\n100002,978-0-13-100037,2026-12-15\n100003,978-0-13-100074,15/12/26'
+  };
+  loadText(demo[type], `sample-${SCHEMAS[type].file}.csv`);
+};
+
+function takeFile(f) {
+  if (!f) return;
+  if (!/\.csv$/i.test(f.name)) return showErr('Only .csv files can be imported. Save your spreadsheet as CSV and try again.');
+  if (f.size > 5 * 1024 * 1024) return showErr('This file is larger than 5 MB. Split it into smaller files.');
+  f.text().then(t => loadText(t, f.name));
+}
+$('file').onchange = e => takeFile(e.target.files[0]);
+['dragover','dragenter'].forEach(ev => $('drop').addEventListener(ev, e => { e.preventDefault(); $('drop').classList.add('border-maroon', 'bg-maroon/5'); }));
+['dragleave','drop'].forEach(ev => $('drop').addEventListener(ev, e => { e.preventDefault(); $('drop').classList.remove('border-maroon', 'bg-maroon/5'); }));
+$('drop').addEventListener('drop', e => takeFile(e.dataTransfer.files[0]));
+
+renderTypes(); renderCols(); renderExports(); renderHistory(); renderStats(); step(1);
+</script>
+</body>
+</html>

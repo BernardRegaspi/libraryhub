@@ -370,6 +370,7 @@ def test_academic_filter_hydrates_via_list_when_get_patron_embed_fails(db):
 
 
 def test_search_without_academic_filter_attaches_overlay_or_null(db):
+    _clear_academic_overlays(db)
     save_overlay(
         db,
         patron_id=4,
@@ -522,6 +523,61 @@ def test_academic_summary_unavailable_when_categories_fail(db):
     assert result["total"] == 2
     assert result["students"] is None
     assert result["faculty_staff"] is None
+
+
+def _seed_many_bsn(db, count: int) -> dict[int, dict]:
+    _clear_academic_overlays(db)
+    rows: dict[int, dict] = {}
+    for index in range(count):
+        patron_id = 12000 + index
+        save_overlay(
+            db,
+            patron_id=patron_id,
+            student_number=f"S-{patron_id}",
+            payload=AcademicWrite(
+                educational_level="COLLEGE",
+                department="CHE",
+                course_code="BSN",
+                year_level=1,
+            ),
+            user_id=None,
+        )
+        rows[patron_id] = {
+            **ROW_BSN,
+            "patron_id": patron_id,
+            "cardnumber": f"S-{patron_id}",
+            "surname": f"Student{index:03d}",
+        }
+    db.commit()
+    return rows
+
+
+def test_large_academic_filter_page_does_not_query_koha_once_per_fifty_ids(db):
+    rows = _seed_many_bsn(db, 260)
+    client = HydrateClient(rows)
+    result = search_patrons(
+        client,
+        PatronSearchParams(academic_level="COLLEGE", page=1, per_page=20),
+        db=db,
+    )
+    assert result["total"] == 260
+    assert len(result["items"]) == 20
+    assert result["items"][0]["surname"] == "Student000"
+    assert len(client.list_calls) <= 4
+
+
+def test_large_academic_summary_counts_without_rescanning_every_chunk(db):
+    rows = _seed_many_bsn(db, 260)
+    client = HydrateClient(rows)
+    result = patron_summary(
+        client,
+        PatronSearchParams(academic_level="COLLEGE"),
+        db=db,
+    )
+    assert result["total"] == 260
+    assert result["students"] == 260
+    assert result["faculty_staff"] == 0
+    assert len(client.list_calls) <= 6
 
 
 def test_unknown_program_code_raises_invalid_search(db):

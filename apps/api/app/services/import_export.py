@@ -733,16 +733,57 @@ def _parse_year_level(raw: str) -> int | None:
     return None
 
 
+_CARD_LOOKUP_CHUNK = 100
+
+
+def _cardnumber_query(cardnumbers: list[str]) -> dict:
+    if len(cardnumbers) == 1:
+        return {"cardnumber": cardnumbers[0]}
+    return {"-or": [{"cardnumber": card} for card in cardnumbers]}
+
+
 def _search_patrons_by_card(client: KohaPatronLookup, cardnumber: str) -> list[dict]:
-    trimmed = cardnumber.strip()
+    return _search_card_chunk(client, [cardnumber.strip()])
+
+
+def _search_card_chunk(client: KohaPatronLookup, cardnumbers: list[str]) -> list[dict]:
+    per_page = 5 * len(cardnumbers)
     params = {
-        "q": json.dumps({"cardnumber": trimmed}),
-        "_per_page": 5,
+        "q": json.dumps(_cardnumber_query(cardnumbers)),
+        "_per_page": per_page,
     }
     try:
-        return client.search_patrons(params)
+        rows = client.search_patrons(params)
     except KohaError:
         raise _patrons_unavailable() from None
+    if len(cardnumbers) > 1 and len(rows) >= per_page:
+        flattened: list[dict] = []
+        for card in cardnumbers:
+            flattened.extend(_search_patrons_by_card(client, card))
+        return flattened
+    return rows
+
+
+def _patrons_by_cardnumber(
+    client: KohaPatronLookup,
+    cardnumbers: list[str],
+) -> dict[str, list[dict]]:
+    unique: list[str] = []
+    seen: set[str] = set()
+    for raw in cardnumbers:
+        trimmed = raw.strip()
+        if not trimmed or trimmed in seen:
+            continue
+        seen.add(trimmed)
+        unique.append(trimmed)
+    grouped: dict[str, list[dict]] = {card: [] for card in unique}
+    for start in range(0, len(unique), _CARD_LOOKUP_CHUNK):
+        chunk = unique[start : start + _CARD_LOOKUP_CHUNK]
+        for row in _search_card_chunk(client, chunk):
+            card = str(row.get("cardnumber", "")).strip()
+            if card in grouped:
+                grouped[card].append(row)
+    return grouped
 
 
 def _validate_student_row(
@@ -1185,6 +1226,19 @@ def _process_preview(
     rendered_rows: list[dict[str, Any]] = []
     db_rows: list[DataTransferJobRow] = []
     source_file = job.filename
+    lookup_cards: list[str] = []
+    if job.dataset_type == "student_academic":
+        for item in prepared:
+            if row_flags.get(item["row_number"]):
+                continue
+            cached = validated.get(item["row_number"], {})
+            preview = cached.get("preview")
+            if cached.get("errors") or preview is None:
+                continue
+            lookup_cards.append(str(preview["student_number"]))
+    matches_by_card = (
+        _patrons_by_cardnumber(client, lookup_cards) if lookup_cards else {}
+    )
 
     for item in prepared:
         row_number = item["row_number"]
@@ -1224,7 +1278,7 @@ def _process_preview(
             if errors:
                 classification = "invalid"
             elif preview is not None:
-                matches = _search_patrons_by_card(client, preview["student_number"])
+                matches = matches_by_card.get(str(preview["student_number"]).strip(), [])
                 if len(matches) == 0:
                     classification = "unmatched"
                     errors = [

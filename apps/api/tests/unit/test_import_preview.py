@@ -32,8 +32,24 @@ class FakeKoha:
     def search_patrons(self, params: dict, *, embed: str | None = None) -> list[dict]:
         self.search_calls.append(params)
         query = json.loads(params["q"])
-        card = str(query.get("cardnumber", "")).strip()
-        return list(self._by_card.get(card, []))
+        cards = _query_cardnumbers(query)
+        rows: list[dict] = []
+        for card in cards:
+            rows.extend(self._by_card.get(card, []))
+        return rows
+
+
+def _query_cardnumbers(query: dict) -> list[str]:
+    if "cardnumber" in query:
+        return [str(query["cardnumber"]).strip()]
+    branches = query.get("-or")
+    if isinstance(branches, list):
+        return [
+            str(branch["cardnumber"]).strip()
+            for branch in branches
+            if isinstance(branch, dict) and branch.get("cardnumber")
+        ]
+    return []
 
 
 def fake_koha_with_card(cardnumber: str, *, patron_id: int) -> FakeKoha:
@@ -49,6 +65,35 @@ def fake_koha_with_card(cardnumber: str, *, patron_id: int) -> FakeKoha:
             ]
         }
     )
+
+
+def test_preview_looks_up_cardnumbers_in_batches(db):
+    lines = ["Student No.,Year Level,Program Code,Program Name"]
+    by_card: dict[str, list[dict]] = {}
+    for index in range(1, 102):
+        card = f"C{index:05d}"
+        lines.append(f"{card},1,ABCOM,Bachelor of Arts in Communication")
+        if index == 101:
+            continue
+        patrons = [{"patron_id": 80000 + index, "cardnumber": card}]
+        if index == 50:
+            patrons.append({"patron_id": 90050, "cardnumber": card})
+        by_card[card] = patrons
+    client = FakeKoha(by_card=by_card)
+    job = create_preview_job(
+        db,
+        client=client,
+        dataset="student_academic",
+        educational_level="COLLEGE",
+        academic_year=None,
+        filename="college-batch.csv",
+        content=("\n".join(lines) + "\n").encode("utf-8"),
+        user_id=None,
+    )
+    assert len(client.search_calls) <= 2
+    assert job["counts"]["valid"] == 99
+    assert job["counts"]["unmatched"] == 1
+    assert job["counts"]["conflicts"] == 1
 
 
 def test_preview_does_not_write_overlay(db):

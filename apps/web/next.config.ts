@@ -25,6 +25,9 @@ const nextConfig: NextConfig = {
   output: "standalone",
   experimental: {
     agentFeedback: true,
+    // College enrollment previews look up thousands of Koha card numbers.
+    // The rewrite proxy otherwise drops the request at 30 seconds.
+    proxyTimeout: 300_000,
   },
   cacheComponents: true,
   partialPrefetching: true,

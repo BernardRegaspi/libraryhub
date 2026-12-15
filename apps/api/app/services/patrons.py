@@ -513,16 +513,6 @@ def _row_matches_patron_query(row: dict, clause: dict, today: str) -> bool:
     return True
 
 
-def _sort_patron_rows(rows: list[dict], sort: str, direction: str) -> None:
-    def key(row: dict) -> tuple:
-        value = row.get(sort)
-        if value is None:
-            return (1, "")
-        return (0, str(value).casefold())
-
-    rows.sort(key=key, reverse=direction == "desc")
-
-
 def _attach_academics(db: Session, items: list[dict]) -> None:
     patron_ids = [int(item["patron_id"]) for item in items if item.get("patron_id") is not None]
     overlays = overlays_for_patrons(db, patron_ids)
@@ -541,7 +531,9 @@ def _year_or_grade_filter(
     return year_or_grade
 
 
-_ACADEMIC_LIST_CHUNK = 50
+_ACADEMIC_DIRECT_LIMIT = 200
+_ACADEMIC_COUNT_CHUNK = 200
+_ACADEMIC_SCAN_PAGE = 200
 
 
 def _patron_id_query(patron_ids: list[int]) -> dict:
@@ -623,7 +615,7 @@ def _academic_filtered_total(
 ) -> int | None:
     if not patron_ids:
         return 0
-    if len(patron_ids) <= _ACADEMIC_LIST_CHUNK:
+    if len(patron_ids) <= _ACADEMIC_DIRECT_LIMIT:
         _rows, total = _list_academic_id_set(
             client,
             patron_ids,
@@ -634,8 +626,8 @@ def _academic_filtered_total(
         )
         return total
     total = 0
-    for start in range(0, len(patron_ids), _ACADEMIC_LIST_CHUNK):
-        chunk = patron_ids[start : start + _ACADEMIC_LIST_CHUNK]
+    for start in range(0, len(patron_ids), _ACADEMIC_COUNT_CHUNK):
+        chunk = patron_ids[start : start + _ACADEMIC_COUNT_CHUNK]
         _rows, chunk_total = _list_academic_id_set(
             client,
             chunk,
@@ -650,6 +642,54 @@ def _academic_filtered_total(
     return total
 
 
+def _flip_patron_order(order_by: str) -> str:
+    if order_by.startswith("-"):
+        return order_by[1:]
+    return f"-{order_by}"
+
+
+def _scan_academic_matches(
+    client,
+    patron_ids: list[int],
+    params: PatronSearchParams,
+    *,
+    needed: int,
+    order_by: str,
+) -> list[dict]:
+    if needed <= 0:
+        return []
+    wanted = set(patron_ids)
+    directory_query = _academic_directory_query(params)
+    matched: list[dict] = []
+    page = 1
+    while len(matched) < needed:
+        koha_params: dict[str, str] = {
+            "_page": str(page),
+            "_per_page": str(_ACADEMIC_SCAN_PAGE),
+            "_order_by": order_by,
+        }
+        if directory_query is not None:
+            koha_params["q"] = json.dumps(directory_query)
+        try:
+            rows, _headers = client.list_patrons(koha_params)
+        except KohaTimeoutError as exc:
+            raise _TIMEOUT from exc
+        except KohaError as exc:
+            raise _UNAVAILABLE from exc
+        for row in rows:
+            patron_id = row.get("patron_id")
+            if patron_id is None:
+                continue
+            if int(patron_id) in wanted:
+                matched.append(row)
+                if len(matched) >= needed:
+                    break
+        if len(rows) < _ACADEMIC_SCAN_PAGE:
+            break
+        page += 1
+    return matched
+
+
 def _academic_directory_page(
     client,
     db: Session,
@@ -658,7 +698,7 @@ def _academic_directory_page(
     patron_ids = _academic_match_ids(db, params)
     if not patron_ids:
         return [], 0
-    if len(patron_ids) <= _ACADEMIC_LIST_CHUNK:
+    if len(patron_ids) <= _ACADEMIC_DIRECT_LIMIT:
         return _list_academic_id_set(
             client,
             patron_ids,
@@ -666,37 +706,33 @@ def _academic_directory_page(
             page=params.page,
             per_page=params.per_page,
         )
-    needed = params.page * params.per_page
-    fetch_size = min(_ACADEMIC_LIST_CHUNK, needed)
-    merged: list[dict] = []
-    total = 0
-    missing_total = False
-    for start in range(0, len(patron_ids), _ACADEMIC_LIST_CHUNK):
-        chunk = patron_ids[start : start + _ACADEMIC_LIST_CHUNK]
-        collected: list[dict] = []
-        chunk_page = 1
-        chunk_total: int | None = None
-        while len(collected) < needed:
-            rows, chunk_total = _list_academic_id_set(
-                client,
-                chunk,
-                params,
-                page=chunk_page,
-                per_page=fetch_size,
-            )
-            collected.extend(rows)
-            if len(rows) < fetch_size:
-                break
-            chunk_page += 1
-        merged.extend(collected[:needed])
-        if chunk_total is None:
-            missing_total = True
-        else:
-            total += chunk_total
-    _sort_patron_rows(merged, params.sort, params.direction)
+    total = _academic_filtered_total(client, patron_ids, params)
+    order_by = patron_order_by(params.sort, params.direction)
     page_start = (params.page - 1) * params.per_page
-    page_rows = merged[page_start : page_start + params.per_page]
-    return page_rows, None if missing_total else total
+    if total is not None and page_start >= total:
+        return [], total
+    scan_from_end = (
+        total is not None and params.page * params.per_page > (total / 2)
+    )
+    if scan_from_end and total is not None:
+        needed = total - page_start
+        matched = _scan_academic_matches(
+            client,
+            patron_ids,
+            params,
+            needed=needed,
+            order_by=_flip_patron_order(order_by),
+        )
+        matched.reverse()
+        return matched[: params.per_page], total
+    matched = _scan_academic_matches(
+        client,
+        patron_ids,
+        params,
+        needed=params.page * params.per_page,
+        order_by=order_by,
+    )
+    return matched[page_start : page_start + params.per_page], total
 
 
 def _raise_academic_error(exc: AcademicError, *, patron_id: int) -> None:

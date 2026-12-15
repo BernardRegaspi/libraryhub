@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { MoreVerticalIcon, SearchIcon } from "@hugeicons/core-free-icons";
@@ -26,7 +26,7 @@ import {
 } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { fetchApi } from "@/lib/api";
-import { clearDependentAcademicFilters } from "@/lib/academic/dependent-filters";
+import { reconcileDependentAcademicFilters } from "@/lib/academic/dependent-filters";
 import type { AcademicOptionsResponse, PatronAcademicOverlay } from "@/lib/academic/types";
 import { displayName, initials, statusBadges } from "@/lib/patrons/display";
 import {
@@ -396,7 +396,64 @@ export function PatronDirectory({
           ? `/academic/options?${academicOptionsQueryString}`
           : "/academic/options",
       ),
+    placeholderData: (previous) => previous,
   });
+  const academicOptionsReady =
+    academicOptionsQuery.isSuccess && !academicOptionsQuery.isPlaceholderData;
+  const reconciledAcademic = reconcileDependentAcademicFilters(
+    academicSlice(state),
+    {
+      departments: (academicOptionsQuery.data?.departments ?? []).map(
+        (dept) => dept.code,
+      ),
+      programs: (academicOptionsQuery.data?.programs ?? []).map(
+        (program) => program.code,
+      ),
+      years: (academicOptionsQuery.data?.years ?? []).map((year) => String(year)),
+      grades: (academicOptionsQuery.data?.grades ?? []).map((grade) => grade.code),
+      strands: (academicOptionsQuery.data?.strands ?? []).map(
+        (strand) => strand.code,
+      ),
+    },
+    academicOptionsReady,
+  );
+  const needsAcademicReconcile =
+    state.academicDepartment !== "" ||
+    state.programCode !== "" ||
+    state.yearOrGrade !== "" ||
+    state.strand !== "";
+  const academicFiltersSettled =
+    !needsAcademicReconcile ||
+    academicOptionsQuery.isError ||
+    (academicOptionsReady &&
+      reconciledAcademic.academicDepartment === state.academicDepartment &&
+      reconciledAcademic.programCode === state.programCode &&
+      reconciledAcademic.yearOrGrade === state.yearOrGrade &&
+      reconciledAcademic.strand === state.strand);
+
+  useEffect(() => {
+    if (!academicOptionsReady) {
+      return;
+    }
+    if (
+      reconciledAcademic.academicDepartment === state.academicDepartment &&
+      reconciledAcademic.programCode === state.programCode &&
+      reconciledAcademic.yearOrGrade === state.yearOrGrade &&
+      reconciledAcademic.strand === state.strand
+    ) {
+      return;
+    }
+    replaceState({
+      ...state,
+      ...reconciledAcademic,
+      page: 1,
+    });
+  }, [
+    academicOptionsReady,
+    reconciledAcademic,
+    replaceState,
+    state,
+  ]);
 
   const patronsQuery = useQuery({
     queryKey: ["patrons", "search", searchKey],
@@ -404,6 +461,7 @@ export function PatronDirectory({
       fetchApi<PatronSearchResponse>(
         `/patrons?${buildPatronApiQuery(state)}`,
       ),
+    enabled: academicFiltersSettled,
     placeholderData: (previous) => previous,
   });
 
@@ -414,6 +472,7 @@ export function PatronDirectory({
       fetchApi<PatronSummary>(
         summaryParams ? `/patrons/summary?${summaryParams}` : "/patrons/summary",
       ),
+    enabled: academicFiltersSettled,
   });
 
   const categories = optionsQuery.data?.categories ?? null;
@@ -422,8 +481,9 @@ export function PatronDirectory({
     ? libraries?.find((library) => library.id === state.libraryId)?.name
     : null;
   const scopeHint = selectedLibrary ? `at ${selectedLibrary}` : "all libraries";
-  const categoriesUnavailable = categories === null;
-  const librariesUnavailable = libraries === null;
+  const categoriesUnavailable = optionsQuery.isError;
+  const librariesUnavailable = optionsQuery.isError;
+  const academicLabels = useRef<Record<string, string>>({});
   const academicLevels = academicOptionsQuery.data?.levels ?? [];
   const academicDepartments = academicOptionsQuery.data?.departments ?? [];
   const academicPrograms = academicOptionsQuery.data?.programs ?? [];
@@ -431,11 +491,38 @@ export function PatronDirectory({
   const academicGrades = academicOptionsQuery.data?.grades ?? [];
   const academicStrands = academicOptionsQuery.data?.strands ?? [];
   const academicOptionsUnavailable = academicOptionsQuery.isError;
-  const showAcademicDepartment = state.academicLevel !== "";
-  const showAcademicProgram = academicPrograms.length > 0;
+  const showAcademicDepartment =
+    state.academicLevel !== "" || state.academicDepartment !== "";
+  const showAcademicProgram =
+    academicPrograms.length > 0 || state.programCode !== "";
   const showAcademicYearOrGrade =
-    academicYears.length > 0 || academicGrades.length > 0;
-  const showAcademicStrand = state.academicLevel === "SHS";
+    academicYears.length > 0 ||
+    academicGrades.length > 0 ||
+    state.yearOrGrade !== "";
+  const showAcademicStrand =
+    state.academicLevel === "SHS" || state.strand !== "";
+
+  useEffect(() => {
+    const options = academicOptionsQuery.data;
+    if (!options) {
+      return;
+    }
+    for (const level of options.levels ?? []) {
+      academicLabels.current[`level:${level.code}`] = level.name;
+    }
+    for (const dept of options.departments ?? []) {
+      academicLabels.current[`department:${dept.code}`] = dept.name;
+    }
+    for (const program of options.programs ?? []) {
+      academicLabels.current[`program:${program.code}`] = program.name;
+    }
+    for (const grade of options.grades ?? []) {
+      academicLabels.current[`year:${grade.code}`] = grade.name;
+    }
+    for (const strand of options.strands ?? []) {
+      academicLabels.current[`strand:${strand.code}`] = strand.name;
+    }
+  }, [academicOptionsQuery.data]);
 
   const results = patronsQuery.data;
   const page = results?.page ?? state.page;
@@ -513,7 +600,7 @@ export function PatronDirectory({
             />
             <div className="flex min-w-0 flex-col gap-2 md:flex-row md:flex-wrap">
               <Select
-                value={categoriesUnavailable ? "" : state.categoryId}
+                value={state.categoryId}
                 disabled={categoriesUnavailable}
                 onValueChange={(categoryId) => {
                   if (categoryId == null) {
@@ -549,7 +636,7 @@ export function PatronDirectory({
               </Select>
 
               <Select
-                value={librariesUnavailable ? "" : state.libraryId}
+                value={state.libraryId}
                 disabled={librariesUnavailable}
                 onValueChange={(libraryId) => {
                   if (libraryId == null) {
@@ -620,19 +707,14 @@ export function PatronDirectory({
           </div>
           <div className="mt-3 flex min-w-0 flex-col gap-2 border-t border-border pt-3 md:flex-row md:flex-wrap">
             <Select
-              value={academicOptionsUnavailable ? "" : state.academicLevel}
+              value={state.academicLevel}
               disabled={academicOptionsUnavailable}
               onValueChange={(academicLevel) => {
                 if (academicLevel == null) {
                   return;
                 }
-                const cleared = clearDependentAcademicFilters(
-                  academicSlice(state),
-                  "academicLevel",
-                );
                 replaceState({
                   ...state,
-                  ...cleared,
                   academicLevel,
                   page: 1,
                 });
@@ -643,10 +725,12 @@ export function PatronDirectory({
                   {(value: string | null) =>
                     academicOptionsUnavailable
                       ? "Unavailable"
-                      : value
-                        ? (academicLevels.find((level) => level.code === value)
-                            ?.name ?? value)
-                        : "Any level"
+                        : value
+                          ? (academicLevels.find((level) => level.code === value)
+                              ?.name ??
+                            academicLabels.current[`level:${value}`] ??
+                            value)
+                          : "Any level"
                   }
                 </SelectValue>
               </SelectTrigger>
@@ -668,13 +752,8 @@ export function PatronDirectory({
                   if (academicDepartment == null) {
                     return;
                   }
-                  const cleared = clearDependentAcademicFilters(
-                    academicSlice(state),
-                    "academicDepartment",
-                  );
                   replaceState({
                     ...state,
-                    ...cleared,
                     academicDepartment,
                     page: 1,
                   });
@@ -686,7 +765,9 @@ export function PatronDirectory({
                       value
                         ? (academicDepartments.find(
                             (dept) => dept.code === value,
-                          )?.name ?? value)
+                          )?.name ??
+                          academicLabels.current[`department:${value}`] ??
+                          value)
                         : "Any department"
                     }
                   </SelectValue>
@@ -710,13 +791,8 @@ export function PatronDirectory({
                   if (programCode == null) {
                     return;
                   }
-                  const cleared = clearDependentAcademicFilters(
-                    academicSlice(state),
-                    "programCode",
-                  );
                   replaceState({
                     ...state,
-                    ...cleared,
                     programCode,
                     page: 1,
                   });
@@ -728,7 +804,9 @@ export function PatronDirectory({
                       value
                         ? (academicPrograms.find(
                             (program) => program.code === value,
-                          )?.name ?? value)
+                          )?.name ??
+                          academicLabels.current[`program:${value}`] ??
+                          value)
                         : "Any program"
                     }
                   </SelectValue>
@@ -764,7 +842,13 @@ export function PatronDirectory({
                       const grade = academicGrades.find(
                         (g) => g.code === value,
                       );
-                      return grade?.name ?? value;
+                      if (grade?.name) {
+                        return grade.name;
+                      }
+                      if (academicLabels.current[`year:${value}`]) {
+                        return academicLabels.current[`year:${value}`];
+                      }
+                      return /^\d+$/.test(value) ? `Year ${value}` : value;
                     }}
                   </SelectValue>
                 </SelectTrigger>
@@ -800,6 +884,7 @@ export function PatronDirectory({
                     {(value: string | null) =>
                       value
                         ? (academicStrands.find((s) => s.code === value)?.name ??
+                          academicLabels.current[`strand:${value}`] ??
                           value)
                         : "Any strand"
                     }
