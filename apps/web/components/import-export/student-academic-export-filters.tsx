@@ -1,5 +1,7 @@
 "use client";
 
+import { useEffect, useRef } from "react";
+
 import { Button } from "@/components/ui/button";
 import {
   Select,
@@ -8,11 +10,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import {
-  academicSliceFromExportFilters,
-  type StudentExportFilterState,
-} from "@/lib/import-export/export-filters";
-import { clearDependentAcademicFilters } from "@/lib/academic/dependent-filters";
+import type { StudentExportFilterState } from "@/lib/import-export/export-filters";
 import type { AcademicOptionsResponse } from "@/lib/academic/types";
 import { PATRON_CLEAR_ALL_FILTERS_LABEL } from "@/lib/patrons/directory-ui";
 import type { PatronOptionsResponse } from "@/lib/patrons/types";
@@ -51,8 +49,9 @@ export function StudentAcademicExportFilters({
 }: StudentAcademicExportFiltersProps) {
   const categories = patronOptions?.categories ?? null;
   const libraries = patronOptions?.libraries ?? null;
-  const categoriesUnavailable = patronOptionsError || categories === null;
-  const librariesUnavailable = patronOptionsError || libraries === null;
+  const categoriesUnavailable = patronOptionsError;
+  const librariesUnavailable = patronOptionsError;
+  const academicLabels = useRef<Record<string, string>>({});
 
   const academicLevels = academicOptions?.levels ?? [];
   const academicDepartments = academicOptions?.departments ?? [];
@@ -62,11 +61,36 @@ export function StudentAcademicExportFilters({
   const academicStrands = academicOptions?.strands ?? [];
   const academicOptionsUnavailable = academicOptionsError;
 
-  const showAcademicDepartment = state.academicLevel !== "";
-  const showAcademicProgram = academicPrograms.length > 0;
+  const showAcademicDepartment =
+    state.academicLevel !== "" || state.academicDepartment !== "";
+  const showAcademicProgram =
+    academicPrograms.length > 0 || state.programCode !== "";
   const showAcademicYearOrGrade =
-    academicYears.length > 0 || academicGrades.length > 0;
-  const showAcademicStrand = state.academicLevel === "SHS";
+    academicYears.length > 0 ||
+    academicGrades.length > 0 ||
+    state.yearOrGrade !== "";
+  const showAcademicStrand = state.academicLevel === "SHS" || state.strand !== "";
+
+  useEffect(() => {
+    if (!academicOptions) {
+      return;
+    }
+    for (const level of academicOptions.levels ?? []) {
+      academicLabels.current[`level:${level.code}`] = level.name;
+    }
+    for (const dept of academicOptions.departments ?? []) {
+      academicLabels.current[`department:${dept.code}`] = dept.name;
+    }
+    for (const program of academicOptions.programs ?? []) {
+      academicLabels.current[`program:${program.code}`] = program.name;
+    }
+    for (const grade of academicOptions.grades ?? []) {
+      academicLabels.current[`year:${grade.code}`] = grade.name;
+    }
+    for (const strand of academicOptions.strands ?? []) {
+      academicLabels.current[`strand:${strand.code}`] = strand.name;
+    }
+  }, [academicOptions]);
 
   const controlsDisabled = disabled || academicOptionsUnavailable;
 
@@ -92,7 +116,7 @@ export function StudentAcademicExportFilters({
       </p>
       <div className="mt-3 flex min-w-0 flex-col gap-2 md:flex-row md:flex-wrap">
         <Select
-          value={categoriesUnavailable ? "" : state.categoryId}
+          value={state.categoryId}
           disabled={disabled || categoriesUnavailable}
           onValueChange={(categoryId) => {
             if (categoryId == null) {
@@ -125,7 +149,7 @@ export function StudentAcademicExportFilters({
         </Select>
 
         <Select
-          value={librariesUnavailable ? "" : state.libraryId}
+          value={state.libraryId}
           disabled={disabled || librariesUnavailable}
           onValueChange={(libraryId) => {
             if (libraryId == null) {
@@ -185,19 +209,14 @@ export function StudentAcademicExportFilters({
       </div>
       <div className="mt-3 flex min-w-0 flex-col gap-2 border-t border-border pt-3 md:flex-row md:flex-wrap">
         <Select
-          value={academicOptionsUnavailable ? "" : state.academicLevel}
+          value={state.academicLevel}
           disabled={controlsDisabled}
           onValueChange={(academicLevel) => {
             if (academicLevel == null) {
               return;
             }
-            const cleared = clearDependentAcademicFilters(
-              academicSliceFromExportFilters(state),
-              "academicLevel",
-            );
             onChange({
               ...state,
-              ...cleared,
               academicLevel,
             });
           }}
@@ -209,6 +228,7 @@ export function StudentAcademicExportFilters({
                   ? "Unavailable"
                   : value
                     ? (academicLevels.find((level) => level.code === value)?.name ??
+                      academicLabels.current[`level:${value}`] ??
                       value)
                     : "Any level"
               }
@@ -232,13 +252,8 @@ export function StudentAcademicExportFilters({
               if (academicDepartment == null) {
                 return;
               }
-              const cleared = clearDependentAcademicFilters(
-                academicSliceFromExportFilters(state),
-                "academicDepartment",
-              );
               onChange({
                 ...state,
-                ...cleared,
                 academicDepartment,
               });
             }}
@@ -248,7 +263,9 @@ export function StudentAcademicExportFilters({
                 {(value: string | null) =>
                   value
                     ? (academicDepartments.find((dept) => dept.code === value)
-                        ?.name ?? value)
+                        ?.name ??
+                      academicLabels.current[`department:${value}`] ??
+                      value)
                     : "Any department"
                 }
               </SelectValue>
@@ -272,13 +289,8 @@ export function StudentAcademicExportFilters({
               if (programCode == null) {
                 return;
               }
-              const cleared = clearDependentAcademicFilters(
-                academicSliceFromExportFilters(state),
-                "programCode",
-              );
               onChange({
                 ...state,
-                ...cleared,
                 programCode,
               });
             }}
@@ -288,7 +300,9 @@ export function StudentAcademicExportFilters({
                 {(value: string | null) =>
                   value
                     ? (academicPrograms.find((program) => program.code === value)
-                        ?.name ?? value)
+                        ?.name ??
+                      academicLabels.current[`program:${value}`] ??
+                      value)
                     : "Any program"
                 }
               </SelectValue>
@@ -322,7 +336,13 @@ export function StudentAcademicExportFilters({
                     return "Any year or grade";
                   }
                   const grade = academicGrades.find((g) => g.code === value);
-                  return grade?.name ?? value;
+                  if (grade?.name) {
+                    return grade.name;
+                  }
+                  if (academicLabels.current[`year:${value}`]) {
+                    return academicLabels.current[`year:${value}`];
+                  }
+                  return /^\d+$/.test(value) ? `Year ${value}` : value;
                 }}
               </SelectValue>
             </SelectTrigger>
@@ -358,6 +378,7 @@ export function StudentAcademicExportFilters({
                 {(value: string | null) =>
                   value
                     ? (academicStrands.find((s) => s.code === value)?.name ??
+                      academicLabels.current[`strand:${value}`] ??
                       value)
                     : "Any strand"
                 }

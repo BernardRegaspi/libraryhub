@@ -49,6 +49,7 @@ import { CatalogPagination } from "@/components/catalog/catalog-pagination";
 import { ProgramCatalogEditor } from "@/components/import-export/program-catalog-editor";
 import { StudentAcademicExportFilters } from "@/components/import-export/student-academic-export-filters";
 import { fetchApi } from "@/lib/api";
+import { reconcileDependentAcademicFilters } from "@/lib/academic/dependent-filters";
 import type { AcademicOptionsResponse } from "@/lib/academic/types";
 import {
   downloadAcademicExport,
@@ -56,6 +57,7 @@ import {
   downloadImportTemplate,
 } from "@/lib/import-export/downloads";
 import {
+  academicSliceFromExportFilters,
   buildAcademicOptionsQueryFromExportFilters,
   buildExportRequestFilters,
   EMPTY_STUDENT_EXPORT_FILTERS,
@@ -185,7 +187,42 @@ export function ImportExportDesk({ permissions }: ImportExportDeskProps) {
           ? `/academic/options?${exportAcademicOptionsQueryString}`
           : "/academic/options",
       ),
+    placeholderData: (previous) => previous,
   });
+  const exportAcademicOptionsReady =
+    exportAcademicOptionsQuery.isSuccess &&
+    !exportAcademicOptionsQuery.isPlaceholderData;
+
+  useEffect(() => {
+    if (!exportAcademicOptionsReady || !exportAcademicOptionsQuery.data) {
+      return;
+    }
+    const options = exportAcademicOptionsQuery.data;
+    const next = reconcileDependentAcademicFilters(
+      academicSliceFromExportFilters(exportFilters),
+      {
+        departments: (options.departments ?? []).map((dept) => dept.code),
+        programs: (options.programs ?? []).map((program) => program.code),
+        years: (options.years ?? []).map((year) => String(year)),
+        grades: (options.grades ?? []).map((grade) => grade.code),
+        strands: (options.strands ?? []).map((strand) => strand.code),
+      },
+      true,
+    );
+    if (
+      next.academicDepartment === exportFilters.academicDepartment &&
+      next.programCode === exportFilters.programCode &&
+      next.yearOrGrade === exportFilters.yearOrGrade &&
+      next.strand === exportFilters.strand
+    ) {
+      return;
+    }
+    setExportFilters({ ...exportFilters, ...next });
+  }, [
+    exportAcademicOptionsQuery.data,
+    exportAcademicOptionsReady,
+    exportFilters,
+  ]);
 
   const visibleSteps = useMemo(
     () => IMPORT_STEP_ORDER.filter((step) => step !== "completed"),
@@ -1044,7 +1081,7 @@ export function ImportExportDesk({ permissions }: ImportExportDeskProps) {
           <p className="mt-4 text-sm text-muted-foreground">No transfers yet.</p>
         ) : (
           <div className="mt-4 overflow-x-auto">
-            <Table>
+            <Table className="min-w-[68rem]">
               <TableHeader>
                 <TableRow>
                   <TableHead>Job ID</TableHead>
@@ -1052,7 +1089,7 @@ export function ImportExportDesk({ permissions }: ImportExportDeskProps) {
                   <TableHead>Dataset</TableHead>
                   <TableHead>File</TableHead>
                   <TableHead>Status</TableHead>
-                  <TableHead>Counts</TableHead>
+                  <TableHead className="min-w-[14rem]">Counts</TableHead>
                   <TableHead>Actor</TableHead>
                   <TableHead />
                 </TableRow>
@@ -1060,21 +1097,29 @@ export function ImportExportDesk({ permissions }: ImportExportDeskProps) {
               <TableBody>
                 {pagedHistoryItems.map((item) => (
                   <TableRow key={item.id}>
-                    <TableCell className="max-w-[8rem] truncate font-mono text-xs">
+                    <TableCell
+                      className="max-w-[8rem] truncate font-mono text-xs"
+                      title={item.id}
+                    >
                       {item.id}
                     </TableCell>
                     <TableCell className="whitespace-nowrap text-xs">
                       {formatWhen(item.created_at)}
                     </TableCell>
-                    <TableCell className="text-xs">{datasetLabel(item.dataset)}</TableCell>
-                    <TableCell className="max-w-[12rem] truncate text-xs">
+                    <TableCell className="min-w-[8rem] max-w-[11rem] whitespace-normal text-xs">
+                      {datasetLabel(item.dataset)}
+                    </TableCell>
+                    <TableCell
+                      className="max-w-[12rem] truncate text-xs"
+                      title={item.filename ?? undefined}
+                    >
                       {item.filename ?? "none"}
                     </TableCell>
                     <TableCell className="capitalize text-xs">{item.status}</TableCell>
-                    <TableCell className="max-w-[14rem] text-xs text-muted-foreground">
+                    <TableCell className="min-w-[14rem] max-w-[18rem] whitespace-normal break-words text-xs text-muted-foreground">
                       {formatCountsForJob(item.direction, item.counts)}
                     </TableCell>
-                    <TableCell className="text-xs">
+                    <TableCell className="whitespace-nowrap text-xs">
                       {item.actor?.display_name ?? "none"}
                     </TableCell>
                     <TableCell className="text-right">
