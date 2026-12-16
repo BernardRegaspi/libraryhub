@@ -68,6 +68,8 @@ npm run dev
 
 App: http://localhost:3000
 
+For development over the LAN, `apps/web/next.config.ts` allows the current host `10.5.63.107`. If that address changes, update `allowedDevOrigins` and restart the dev server.
+
 The browser must call FastAPI (`NEXT_PUBLIC_API_BASE_URL`), not PostgreSQL or Koha.
 
 ## 7. Quality commands
